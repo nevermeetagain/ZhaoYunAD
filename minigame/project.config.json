@@ -1,0 +1,11 @@
+{
+  "description": "守阿斗（暂定名）—— 文字合成守城对战微信小游戏。用微信开发者工具导入本目录。",
+  "appid": "touristappid",
+  "projectname": "zhaoyun-ad-minigame",
+  "compileType": "game",
+  "miniprogramRoot": "./",
+  "setting": {
+    "es6": true,
+    "urlCheck": true
+  }
+}

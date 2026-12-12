@@ -1,0 +1,14 @@
+# 依赖和临时文件
+node_modules/
+*.log
+
+# 之前用 WorkBuddy 做需求分析时的工作日志。GitHub 仓库是公开的，这属于个人记录，暂时不推送。
+# 想把它也放进仓库：删掉下面这行，或者在 GitHub 上把仓库改成私有（Settings → General → Danger Zone）。
+.workbuddy/
+
+# 微信开发者工具的个人配置（每个人自己的，不进仓库）
+minigame/project.private.config.json
+
+# 系统垃圾
+.DS_Store
+Thumbs.db

@@ -1,0 +1,90 @@
+'use strict';
+// 平台适配层：网页。接口和 wechat.js 完全一样，用来在电脑浏览器里快速预览和自测。
+// 微信小游戏正式运行时不使用这个文件。
+
+function WebPlatform() {
+  this._screen = null;
+  this._resize = null;
+}
+
+WebPlatform.prototype.createCanvas = function () {
+  if (!this._screen) {
+    var c = document.createElement('canvas'), self = this;
+    c.style.display = 'block';
+    c.style.touchAction = 'none';
+    document.body.appendChild(c);
+    document.body.style.margin = '0';
+    document.body.style.overflow = 'hidden';
+    document.body.style.background = '#2b2b2b';
+    this._screen = c;
+    window.addEventListener('resize', function () { if (self._resize) self._resize(); });
+    document.addEventListener('visibilitychange', function () {
+      if (self._vis) self._vis(document.visibilityState !== 'hidden');
+    });
+    this._bind(c);
+  } else {
+    return document.createElement('canvas');
+  }
+  return this._screen;
+};
+
+WebPlatform.prototype._bind = function (c) {
+  var self = this;
+  function pt(e) { var r = c.getBoundingClientRect(); return [{ x: e.clientX - r.left, y: e.clientY - r.top, id: e.pointerId }]; }
+  c.addEventListener('pointerdown', function (e) { e.preventDefault(); if (self._down) self._down(pt(e)); });
+  c.addEventListener('pointermove', function (e) { if (self._move) self._move(pt(e)); });
+  c.addEventListener('pointerup', function (e) { if (self._up) self._up(pt(e)); });
+  c.addEventListener('pointercancel', function (e) { if (self._cancel) self._cancel(pt(e)); });
+  c.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+};
+
+// 画布按手机的形状来：高度撑满窗口，宽度最多是高度的 0.47 倍（可用 #ar=0.5625 换成 16:9 的旧手机比例）。
+WebPlatform.prototype.stage = function () {
+  var h = window.innerHeight, m = /ar=([\d.]+)/.exec(window.location.hash), ar = m ? parseFloat(m[1]) : 0.47;
+  return {
+    width: Math.min(window.innerWidth, Math.round(h * ar)), height: h,
+    pixelRatio: window.devicePixelRatio || 1,
+    platform: 'web', benchmarkLevel: 50,
+    safeTop: 0, safeBottom: 0
+  };
+};
+
+WebPlatform.prototype.fit = function (c, st) {
+  c.style.width = st.width + 'px';
+  c.style.height = st.height + 'px';
+  c.style.margin = '0 auto';                   // 窗口比手机宽时居中
+};
+
+// 调试开关：网址后面加 #seed=7&map=chibi&fast=3000&auto=1 可以复现某一局、直接跳到某一帧。
+WebPlatform.prototype.debugOptions = function () {
+  var out = {}, parts = window.location.hash.replace('#', '').split('&'), i, kv;
+  for (i = 0; i < parts.length; i++) {
+    kv = parts[i].split('=');
+    if (kv[0]) out[kv[0]] = decodeURIComponent(kv[1] || '');
+  }
+  return out;
+};
+
+WebPlatform.prototype.now = function () { return (window.performance && performance.now) ? performance.now() : Date.now(); };
+WebPlatform.prototype.requestFrame = function (cb) { requestAnimationFrame(cb); };
+
+WebPlatform.prototype.onTouchStart = function (cb) { this._down = cb; };
+WebPlatform.prototype.onTouchMove = function (cb) { this._move = cb; };
+WebPlatform.prototype.onTouchEnd = function (cb) { this._up = cb; };
+WebPlatform.prototype.onTouchCancel = function (cb) { this._cancel = cb; };
+WebPlatform.prototype.onShow = function (cb) { this._show = cb; };
+WebPlatform.prototype.onHide = function (cb) { this._hide = cb; };
+WebPlatform.prototype.onResize = function (cb) { this._resize = cb; };
+WebPlatform.prototype._vis = function (visible) { if (visible) { if (this._show) this._show(); } else if (this._hide) this._hide(); };
+
+WebPlatform.prototype.storageGet = function (key) {
+  try { return window.localStorage.getItem(key); } catch (e) { return null; }
+};
+WebPlatform.prototype.storageSet = function (key, value) {
+  try { window.localStorage.setItem(key, value); return true; } catch (e) { return false; }
+};
+
+WebPlatform.prototype.vibrate = function () { /* 网页没有震动 */ };
+WebPlatform.prototype.setupShare = function () { /* 网页没有分享 */ };
+
+module.exports = { WebPlatform: WebPlatform };
