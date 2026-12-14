@@ -1876,6 +1876,7 @@ function Game(platform) {
 Game.prototype.start = function () {
   var self = this;
   if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
+  if (this.p.expose) this.p.expose(this);
   function frame() { self.p.requestFrame(frame); self.frame(); }
   this.p.requestFrame(frame);
 };
@@ -2563,7 +2564,11 @@ function boot(platform) {
 
 module.exports = {
   boot: boot,
-  bootWechat: function () { return boot(new (require('./platform/wechat.js').WechatPlatform)()); },
+  bootWechat: function () {
+    var p = new (require('./platform/wechat.js').WechatPlatform)(), game = boot(p);
+    if (p.expose) p.expose(game);
+    return game;
+  },
   // 网页版把游戏对象挂在 window 上（名字是 __zyad），方便在浏览器控制台和自动化测试里查看局面
   bootWeb: function () {
     var p = new (require('./platform/web.js').WebPlatform)(), game = boot(p);
@@ -3883,7 +3888,7 @@ Draw.prototype.battle = function (ctx, L, game, alpha) {
   bread(ctx, L.bread.x + 34, L.bread.y + L.bread.h / 2, 15);
   this.dyn(ctx, String(B0.gold), L.bread.x + 62, L.bread.y + L.bread.h / 2, 26, '#f6ead2', 'left');
   this.line(ctx, bt.map.name, W / 2, L.mapNameY, 40, RED, 'center');
-  this.line(ctx, '第' + B0.wave + '波', W / 2, L.waveY, 27, INK, 'center');
+  this.line(ctx, '第' + Math.max(1, B0.wave) + '波', W / 2, L.waveY, 27, INK, 'center');
   this.cheep(ctx, W - 92, L.mapNameY - 8, 30);
   this.staff(ctx, W - 44, L.mapNameY + 30, 30);
 

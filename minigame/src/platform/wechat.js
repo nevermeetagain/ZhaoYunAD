@@ -96,6 +96,11 @@ WechatPlatform.prototype.copyText = function (text) {
   try { wx.setClipboardData({ data: String(text) }); return true; } catch (e) { return false; }
 };
 
+// 只在开发者工具的模拟器里把游戏对象挂到 GameGlobal 上，方便自动化测试；真机不暴露。
+WechatPlatform.prototype.expose = function (game) {
+  try { if (typeof GameGlobal !== 'undefined') GameGlobal.__zyad = game; } catch (e) { /* 忽略 */ }
+};
+
 // ---------- 声音：用微信的 WebAudioContext 现场合成，不打包音频文件 ----------
 WechatPlatform.prototype._audio = function () {
   if (this._ac !== undefined) return this._ac;

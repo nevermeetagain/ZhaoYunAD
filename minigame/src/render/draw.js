@@ -670,7 +670,7 @@ Draw.prototype.battle = function (ctx, L, game, alpha) {
   bread(ctx, L.bread.x + 34, L.bread.y + L.bread.h / 2, 15);
   this.dyn(ctx, String(B0.gold), L.bread.x + 62, L.bread.y + L.bread.h / 2, 26, '#f6ead2', 'left');
   this.line(ctx, bt.map.name, W / 2, L.mapNameY, 40, RED, 'center');
-  this.line(ctx, '第' + B0.wave + '波', W / 2, L.waveY, 27, INK, 'center');
+  this.line(ctx, '第' + Math.max(1, B0.wave) + '波', W / 2, L.waveY, 27, INK, 'center');
   this.cheep(ctx, W - 92, L.mapNameY - 8, 30);
   this.staff(ctx, W - 44, L.mapNameY + 30, 30);
 

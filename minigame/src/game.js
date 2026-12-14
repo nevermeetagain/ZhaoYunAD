@@ -78,6 +78,7 @@ function Game(platform) {
 Game.prototype.start = function () {
   var self = this;
   if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
+  if (this.p.expose) this.p.expose(this);
   function frame() { self.p.requestFrame(frame); self.frame(); }
   this.p.requestFrame(frame);
 };
