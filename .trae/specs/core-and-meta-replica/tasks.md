@@ -191,6 +191,26 @@
   - 浏览器截图：`evidence/home.jpg`、`battle-yunmeng.jpg`、`shop.jpg`；控制台无错误。
   - `rubric` 自评 4/5：核心与局外闭环、无死按钮；长列表无滚动、美术非原版，独立复核待定。
 
+## Task 13: v0.4 按原版体验视频重做
+
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 10
+- **Description**:
+  - 逐帧分析用户提供的原版体验视频（432×960、24fps、115 秒）和两张截图，核对首页、公告、设置、排行榜、武器装备、匹配、战斗。
+  - 按视频重做：5×10 棋盘、左右边缘路线、斗在左上/右下、16 名武将、33 种专属武器、名字字横竖拼将且武将占一格、征兵补空位、匹配页、排行榜俸禄、武器背包、水墨风界面。
+  - 保持确定性核心、ES5、零依赖不变；重写四套测试。
+- **Completion Evidence**:
+  - `evidence/v04-home.jpg`、`v04-battle.jpg`、`v04-weapons.jpg`：浏览器实测截图，无重叠、控制台无报错。
+  - `evidence/npm-test.txt`：规则 28 + 局外 14 + 扩展 7 + 界面 67，共 116 条通过。
+  - `evidence/npm-lint.txt`：12 个逻辑核心、23 个 ES5 文件通过；`build-web.txt`：21 个文件、193 KB。
+  - `node tools/sim.js 12`：我方 7 胜 / 对手 5 胜、平均 471 秒、第 11.8 波。
+  - 修复实测发现的网页时钟 bug（`performance.now` 存档导致体力永不恢复），并把"未来时间超过 7 天"当作坏档修复（WD-40）。
+  - GitHub 仓库 `nevermeetagain/ZhaoYunAD` 已用当前版本覆盖推送（4ffd906）。
+- **Not Done**:
+  - 微信开发者工具仍停在 `Waiting for user authorization`：CLI 启动 IDE 后窗口会退出，自动化无法完成授权；真手机未验证。
+  - 排行榜为离线模拟；音乐音效无资源；地图不是逐格复制。
+
 ## Task 11: 微信开发者工具核验与交付说明
 
 - **Status**: `blocked`
