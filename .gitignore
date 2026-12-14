@@ -12,3 +12,6 @@ minigame/project.private.config.json
 # 系统垃圾
 .DS_Store
 Thumbs.db
+
+# 用户提供的原版截图/视频：只在本机做逐帧分析，不复制进公开仓库（涉及原版素材版权）
+.example/

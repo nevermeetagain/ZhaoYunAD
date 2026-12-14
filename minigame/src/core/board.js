@@ -1,74 +1,102 @@
 'use strict';
-// 一张棋盘的全部状态与规则操作。棋盘自己不推进时间，时间由 battle.js 驱动。
-var U = require('../config/units.js');
+// 一方（我方或对手）的全部状态与规则操作。
+// 棋盘 5 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
+// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 开局白格。
+// 名字字按顺序相邻（横着或竖着）会合成一个武将，武将占一格。
+// 棋盘自己不推进时间，时间由 battle.js 驱动。这里只改数据、发事件，不画任何东西。
+var Rng = require('./rng.js').Rng;
 
-var MILLI = 1000;                     // 1 格 = 1000 毫格
-var TROOP_CODE = { dao: 1, qiang: 2, qi: 3, gong: 4 };
-var heroIndex = {};
-U.HERO_ORDER.forEach(function (id, i) { heroIndex[id] = i; });
+var KIND_CODE = { troop: 1, char: 2, hero: 3, farmer: 4 };
+var CARD_CODE = { troop: 1, char: 2, shovel: 3 };
+var TROOP_CODE = { dao: 1, gong: 2, qiang: 3, qi: 4 };
 
-// 给单位和备选物品各编一个整数号，只用于计算校验和。
-function unitCode(u) {
-  if (u.kind === 'troop') return TROOP_CODE[u.type];
-  if (u.kind === 'char') return 10 + heroIndex[u.hero] * 10 + u.charIdx;
-  return 100 + heroIndex[u.hero];
-}
-function itemCode(it) {
-  if (it.kind === 'troop') return TROOP_CODE[it.type];
-  if (it.kind === 'shovel') return 9;
-  return 10 + heroIndex[it.hero] * 10 + it.charIdx;
-}
-
-// cells：0 = 锁定，1 = 已解锁可放，2 = 路线（不能放）
-// cellUnit：按格子下标存放放在上面的单位
-// hand：备选栏，每次征兵整栏刷新；tray：字库，放武将名字里的字，不会被征兵覆盖
 function Board(idx, map, cfg) {
+  var n = map.cols * map.rows, i;
   this.idx = idx;
   this.map = map;
   this.cfg = cfg;
   this.gold = cfg.eco.startGold;
   this.summons = 0;
-  this.adouHp = cfg.eco.adouHp;
+  this.hearts = cfg.eco.hearts;
   this.dead = false;
   this.kills = 0;
+  this.wave = 0;
   this.cells = [];
   this.cellUnit = [];
-  var i;
-  for (i = 0; i < map.cols * map.rows; i++) {
-    this.cells.push(map.pathCells[i] ? 2 : 0);
+  // 自己这一半：我方是第 5–9 行，对手是第 0–4 行。格子状态照抄地图。
+  for (i = 0; i < n; i++) {
+    this.cells.push(map.cells[i]);
     this.cellUnit.push(null);
   }
-  for (i = 0; i < map.start.length; i++) this.cells[map.start[i]] = 1;
   this.units = [];
   this.nextUnitId = 1;
-  this.hand = [];
-  for (i = 0; i < cfg.eco.handSize; i++) this.hand.push(null);
-  this.tray = [];
-  for (i = 0; i < cfg.eco.traySize; i++) this.tray.push(null);
+  this.bench = [];
+  for (i = 0; i < cfg.eco.handSize; i++) this.bench.push(null);
   this.enemies = [];
   this.nextEnemyId = 1;
-  this.spawnPtr = 0;                   // 已出生到出怪表的第几项
-  this.wave = 0;                       // 当前是第几波
-  this.cleared = false;                // 常规波次的敌人是否已经全部清完（加时赛判定用）
-  this.clearTick = {};                 // 加时赛里每一波是第几帧清完的（波次 → 帧）
-  this.rng = null;                     // 征兵用的随机源，由 Battle 注入
-  this.aiRng = null;                   // AI 决策用的随机源，由 Battle 注入
+  this.spawnLeft = 0;
+  this.bossLeft = 0;
+  this.spawnTick = 0;
+  this.nextWaveTick = cfg.enemies.WAVES.firstDelayTicks;
+  this.bossCount = 0;
+  this.rng = null;
+  this.aiRng = null;
+  this.heroWeapons = {};   // 武将 id → {d, q}
+  this.unlocked = {};      // 已解锁的隐藏武将
+  this.trainLeft = cfg.eco.lianbingCharges;  // 练兵次数
+  this.autoPlaced = 0;     // 开局自动布了几个
 }
 
-Board.prototype.summonCost = function () {
-  var eco = this.cfg.eco;
-  return eco.summonBaseCost + eco.summonStepCost * this.summons;
+Board.prototype.mine = function (c) {
+  var cols = this.map.cols, row = Math.floor(c / cols);
+  return c >= 0 && c < this.cells.length && (this.idx === 0 ? row >= 5 : row < 5);
 };
 
-Board.prototype.cellCenter = function (c) {
-  return { x: (c % this.map.cols) * MILLI + 500, y: Math.floor(c / this.map.cols) * MILLI + 500 };
+Board.prototype.buildable = function (c) {
+  return this.mine(c) && this.cells[c] >= 2;
 };
+
+Board.prototype.summonCost = function () {
+  return this.cfg.eco.summonBaseCost + this.cfg.eco.summonStepCost * this.summons;
+};
+
+Board.prototype.openedCount = function () {
+  var k = 0, i;
+  for (i = 0; i < this.cells.length; i++) if (this.mine(i) && this.cells[i] >= 2) k++;
+  return k;
+};
+
+Board.prototype.freeCells = function () {
+  var out = [], i;
+  for (i = 0; i < this.cells.length; i++) if (this.buildable(i) && !this.cellUnit[i]) out.push(i);
+  return out;
+};
+
+Board.prototype.wasteCells = function () {
+  var out = [], i;
+  for (i = 0; i < this.cells.length; i++) if (this.mine(i) && this.cells[i] === 1) out.push(i);
+  return out;
+};
+
+// 给单位和卡各编一个整数号，只用于计算校验和。
+function unitCode(cfg, u) {
+  if (u.kind === 'troop') return 10 + TROOP_CODE[u.type];
+  if (u.kind === 'farmer') return 20;
+  if (u.kind === 'char') return 30 + cfg.units.CHARS.indexOf(u.ch);
+  return 100 + cfg.units.HERO_ORDER.indexOf(u.hero);
+}
+function cardCode(cfg, it) {
+  if (it.kind === 'char') return 30 + cfg.units.CHARS.indexOf(it.ch);
+  if (it.kind === 'shovel') return CARD_CODE.shovel;
+  return 10 + TROOP_CODE[it.type];
+}
 
 Board.prototype.addUnit = function (u) {
   u.id = this.nextUnitId++;
-  u.code = unitCode(u);
+  u.code = unitCode(this.cfg, u);
   u.cd = 0;
-  u.skillCd = 0;
+  if (u.kind === 'farmer') u.timer = 0;
+  if (u.kind === 'hero') { u.hits = 0; u.exp = 0; }
   this.units.push(u);
   this.cellUnit[u.cell] = u;
   return u;
@@ -80,173 +108,382 @@ Board.prototype.removeUnit = function (u) {
   if (this.cellUnit[u.cell] === u) this.cellUnit[u.cell] = null;
 };
 
-// 还没凑成武将的名字字：场上的、字库里的、备选栏里的都算。
-Board.prototype.looseChars = function () {
-  var r = [], i;
-  for (i = 0; i < this.units.length; i++) if (this.units[i].kind === 'char') r.push(this.units[i]);
-  for (i = 0; i < this.tray.length; i++) if (this.tray[i]) r.push(this.tray[i]);
-  for (i = 0; i < this.hand.length; i++) if (this.hand[i] && this.hand[i].kind === 'char') r.push(this.hand[i]);
-  return r;
+Board.prototype.hasHero = function (id) {
+  for (var i = 0; i < this.units.length; i++) if (this.units[i].kind === 'hero' && this.units[i].hero === id) return true;
+  return false;
 };
 
-Board.prototype.rollTroop = function () {
-  var order = this.cfg.units.TROOP_ORDER, type = order[this.rng.int(order.length)];
-  return { kind: 'troop', type: type, code: TROOP_CODE[type] };
+// 这一方可以抽到哪些名字字。隐藏武将（孙尚香/甄宓/貂蝉/马忠）没解锁时，他们的字不会出现。
+Board.prototype.charPool = function () {
+  var pool = [], i, id, h;
+  for (i = 0; i < this.cfg.units.HERO_ORDER.length; i++) {
+    id = this.cfg.units.HERO_ORDER[i];
+    h = this.cfg.units.HEROES[id];
+    if (h.hidden && !this.unlocked[id]) continue;
+    pool.push(id);
+  }
+  return pool;
 };
 
-// 掷出一个备选物品：兵种字、铲子，或武将名字里的一个字。
-// 抽名字字时，如果手上还有"没搭档"的散字，有一定概率直接抽到同一个武将相邻的字，让凑将不那么靠运气。
-// 已经凑齐一对的字不再配对，免得抽出一堆重复的。
-Board.prototype.rollItem = function () {
-  var w = this.cfg.eco.itemWeights, heroes = this.cfg.units.HERO_ORDER;
-  var r = this.rng.int(w.troop + w.shovel + w.char);
-  if (r < w.troop) return this.rollTroop();
-  if (r < w.troop + w.shovel) return { kind: 'shovel', code: 9 };
-  var hero, idx, loose = this.looseChars(), singles = [], i, j, a, b, paired;
-  for (i = 0; i < loose.length; i++) {
-    a = loose[i];
-    paired = false;
-    for (j = 0; j < loose.length; j++) {
-      b = loose[j];
-      if (b !== a && b.hero === a.hero && (b.charIdx === a.charIdx + 1 || b.charIdx === a.charIdx - 1)) paired = true;
+Board.prototype.rollTroopCard = function () {
+  return { kind: 'troop', type: this.cfg.units.TROOP_ORDER[this.rng.int(this.cfg.units.TROOP_ORDER.length)], level: 1 };
+};
+
+// 场上和征兵栏里"落单的"名字字：找不到搭档的是哪几个（每个字一张）。
+Board.prototype.looseSingles = function () {
+  var ids = this.charPool(), counts = {}, paired = {}, out = [], i, id, h, cs, k, left, it;
+  for (i = 0; i < this.units.length; i++) if (this.units[i].kind === 'char') counts[this.units[i].ch] = (counts[this.units[i].ch] || 0) + 1;
+  for (i = 0; i < this.bench.length; i++) {
+    it = this.bench[i];
+    if (it && it.kind === 'char') counts[it.ch] = (counts[it.ch] || 0) + 1;
+  }
+  // 只有两字武将参与"落单"配对（三字武将先不偏向，避免干扰判断）
+  for (i = 0; i < ids.length; i++) {
+    h = this.cfg.units.HEROES[ids[i]];
+    cs = h.chars;
+    if (cs.length !== 2 || this.hasHero(ids[i])) continue;
+    var m = Math.min(counts[cs[0]] || 0, counts[cs[1]] || 0);
+    paired[cs[0]] = (paired[cs[0]] || 0) + m;
+    paired[cs[1]] = (paired[cs[1]] || 0) + m;
+  }
+  for (var ch in counts) {
+    left = counts[ch] - (paired[ch] || 0);
+    for (i = 0; i < left; i++) out.push(ch);
+  }
+  return out;
+};
+
+// 抽一张名字字：一定概率直接抽"场上落单的字"的搭档，否则在可抽的字里等概率。
+Board.prototype.rollCharCard = function () {
+  var pool = this.charPool(), chars = [], i, j, id, h, cs, k, s, singles, mates = [], x;
+  for (i = 0; i < pool.length; i++) {
+    h = this.cfg.units.HEROES[pool[i]];
+    for (k = 0; k < h.chars.length; k++) if (chars.indexOf(h.chars[k]) < 0) chars.push(h.chars[k]);
+  }
+  if (this.rng.int(100) < this.cfg.eco.partnerBiasPct) {
+    singles = this.looseSingles();
+    if (singles.length) {
+      s = singles[this.rng.int(singles.length)];
+      for (i = 0; i < pool.length; i++) {
+        id = pool[i];
+        h = this.cfg.units.HEROES[id];
+        if (h.chars.length === 2 && !this.hasHero(id)) {
+          if (h.chars[0] === s && mates.indexOf(h.chars[1]) < 0) mates.push(h.chars[1]);
+          if (h.chars[1] === s && mates.indexOf(h.chars[0]) < 0) mates.push(h.chars[0]);
+        }
+      }
+      if (mates.length) return { kind: 'char', ch: mates[this.rng.int(mates.length)], level: 1 };
     }
-    if (!paired) singles.push(a);
   }
-  if (singles.length && this.rng.int(100) < this.cfg.eco.partnerBiasPct) {
-    var pick = singles[this.rng.int(singles.length)], len = this.cfg.units.HEROES[pick.hero].name.length;
-    hero = pick.hero;
-    idx = (pick.charIdx + 1) % len;
-  } else {
-    hero = heroes[this.rng.int(heroes.length)];
-    idx = this.rng.int(this.cfg.units.HEROES[hero].name.length);
-  }
-  return { kind: 'char', hero: hero, charIdx: idx, code: 10 + heroIndex[hero] * 10 + idx };
+  return { kind: 'char', ch: chars[this.rng.int(chars.length)], level: 1 };
 };
 
-// 征兵：花馒头，备选栏整栏换成新的（没放上阵的备选被覆盖）。
-// 抽到的名字字不进备选栏，而是放进字库；字库满了就改成一个兵种字，不让它白白丢掉。
-Board.prototype.doSummon = function () {
-  var cost = this.summonCost();
+Board.prototype.rollCard = function () {
+  var w = this.cfg.eco.rollWeights, total = w.troop + w.char + w.shovel, r = this.rng.int(total);
+  if (r < w.troop) return this.rollTroopCard();
+  if (r < w.troop + w.char) return this.rollCharCard();
+  return { kind: 'shovel', level: 1 };
+};
+
+// 征兵：花馒头，把空着的格子补满新卡（已经有卡的位置不动）。
+Board.prototype.doSummon = function (battle) {
+  var cost = this.summonCost(), i, filled = 0;
   if (this.gold < cost) return 'gold';
   this.gold -= cost;
   this.summons++;
-  for (var i = 0; i < this.hand.length; i++) {
-    var it = this.rollItem();
-    if (it.kind === 'char') {
-      var slot = this.tray.indexOf(null);
-      if (slot >= 0) { this.tray[slot] = it; it = this.rollTroop(); }
-    }
-    this.hand[i] = it;
+  for (i = 0; i < this.bench.length; i++) {
+    if (!this.bench[i]) { this.bench[i] = this.rollCard(); filled++; }
   }
+  battle.emit({ t: 'summon', b: this.idx, cost: cost, n: filled });
   return 'ok';
 };
 
-// from：0 = 备选栏，1 = 字库
-Board.prototype.doPlace = function (battle, from, h, c) {
-  var list = from === 1 ? this.tray : this.hand;
-  if (h < 0 || h >= list.length || !list[h]) return 'none';
-  if (c < 0 || c >= this.cells.length) return 'cell';
-  var r = this.placeItem(battle, list[h], c);
-  if (r === 'ok') list[h] = null;
+// 开局：发 4 张卡，再在开好的白格里自动放 3 个兵（原版开局就有一小队人马）。
+Board.prototype.dealStart = function (battle) {
+  var eco = this.cfg.eco, i, c, card, start = this.map.start[this.idx].slice(), troops = 0;
+  // 手牌：保证至少 2 个小兵，其余随机
+  for (i = 0; i < eco.benchStart; i++) {
+    if (i < 2) { this.bench[i] = this.rollTroopCard(); troops++; }
+    else this.bench[i] = this.rollCard();
+  }
+  // 自动布阵：从白格里随机挑 3 个，放小兵
+  while (start.length && this.autoPlaced < eco.autoPlace) {
+    c = start.splice(this.rng.int(start.length), 1)[0];
+    card = this.rollTroopCard();
+    this.putDown(battle, card, c);
+    this.autoPlaced++;
+  }
+};
+
+// ---------- 预判（只读）----------
+Board.prototype.clone = function () {
+  var b = new Board(this.idx, this.map, this.cfg), i, u, c, k;
+  b.gold = this.gold;
+  b.summons = this.summons;
+  b.hearts = this.hearts;
+  b.dead = this.dead;
+  b.kills = this.kills;
+  b.wave = this.wave;
+  b.spawnLeft = this.spawnLeft;
+  b.bossLeft = this.bossLeft;
+  b.spawnTick = this.spawnTick;
+  b.nextWaveTick = this.nextWaveTick;
+  b.bossCount = this.bossCount;
+  b.trainLeft = this.trainLeft;
+  b.autoPlaced = this.autoPlaced || 0;
+  for (i = 0; i < this.cells.length; i++) b.cells[i] = this.cells[i];
+  b.nextUnitId = this.nextUnitId;
+  b.units = [];
+  for (i = 0; i < this.units.length; i++) {
+    c = {};
+    u = this.units[i];
+    for (k in u) c[k] = u[k];
+    b.units.push(c);
+    b.cellUnit[c.cell] = c;
+  }
+  b.bench = [];
+  for (i = 0; i < this.bench.length; i++) {
+    c = null;
+    if (this.bench[i]) { c = {}; for (k in this.bench[i]) c[k] = this.bench[i][k]; }
+    b.bench.push(c);
+  }
+  b.enemies = this.enemies;
+  b.rng = new Rng(this.rng.s);
+  b.unlocked = {};
+  for (k in this.unlocked) b.unlocked[k] = this.unlocked[k];
+  b.heroWeapons = {};
+  for (k in this.heroWeapons) b.heroWeapons[k] = this.heroWeapons[k];
+  return b;
+};
+
+// 同一种兵、同等级、没满级才能叠。
+function stackable(a, b, maxLv) {
+  return a.kind === 'troop' && b.kind === 'troop' && a.type === b.type && a.level === b.level && b.level < maxLv;
+}
+function toCard(u) {
+  var card = { kind: u.kind, level: u.level };
+  if (u.kind === 'troop') card.type = u.type;
+  if (u.kind === 'char') { card.kind = 'char'; card.ch = u.ch; }
+  if (u.kind === 'hero') { card.kind = 'hero'; card.hero = u.hero; }
+  return card;
+}
+
+// 把征兵栏第 h 格的卡放到格子 c 上。
+Board.prototype.doPlace = function (battle, h, c) {
+  var it = this.bench[h], r, cur;
+  if (!it) return 'none';
+  if (!this.mine(c)) return 'cell';
+  if (it.kind === 'shovel') {
+    r = this.dig(battle, c);
+    if (r === 'ok') this.bench[h] = null;
+    return r;
+  }
+  cur = this.cellUnit[c];
+  if (cur && cur.kind !== 'hero' && !this.canStack(it, cur, c)) return this.swapWithBench(battle, h, c);
+  r = this.putDown(battle, it, c);
+  if (r === 'ok') this.bench[h] = null;
   return r;
 };
 
-// 把一个备选物品放到格子 c 上。返回 'ok' 或失败原因。
-Board.prototype.placeItem = function (battle, it, c) {
-  var maxLv = this.cfg.eco.maxLevel, cur = this.cellUnit[c], u;
-  if (it.kind === 'shovel') {
-    if (this.cells[c] !== 0) return 'cell';
-    this.cells[c] = 1;
-    battle.emit({ t: 'shovel', b: this.idx, c: c });
-    return 'ok';
-  }
-  // 备选栏里的兵都是 1 级，拖到同兵种的 1 级单位上即合成
-  if (it.kind === 'troop' && cur && cur.kind === 'troop' && cur.type === it.type && cur.level === 1 && cur.level < maxLv) {
-    cur.level += 1;
-    battle.emit({ t: 'merge', b: this.idx, c: c, level: cur.level });
-    return 'ok';
-  }
-  if (cur || this.cells[c] !== 1) return 'cell';
-  u = { kind: it.kind, cell: c, level: 1 };
-  if (it.kind === 'troop') u.type = it.type;
-  else { u.hero = it.hero; u.charIdx = it.charIdx; }
-  this.addUnit(u);
-  battle.emit({ t: 'place', b: this.idx, c: c, kind: it.kind });
-  if (it.kind === 'char') this.tryFormHero(battle);
+Board.prototype.canStack = function (card, cur, c) {
+  return stackable(card, cur, this.cfg.eco.maxLevel);
+};
+
+Board.prototype.swapWithBench = function (battle, h, c) {
+  var card = this.bench[h], u = this.cellUnit[c];
+  this.bench[h] = toCard(u);
+  this.removeUnit(u);
+  this.placeNew(battle, card, c);
+  battle.emit({ t: 'swap', b: this.idx, f: c, h: h });
   return 'ok';
 };
 
-// 把格子 f 上的单位拖到格子 c：空格就是移动；同兵种同等级就合成；否则两个单位交换位置。
+Board.prototype.dig = function (battle, c) {
+  if (!this.mine(c) || this.cells[c] !== 1) return 'cell';
+  this.cells[c] = 2;
+  battle.emit({ t: 'shovel', b: this.idx, c: c });
+  return 'ok';
+};
+
+Board.prototype.mergeInto = function (battle, u, c) {
+  var keep = this.cellUnit[c];
+  this.removeUnit(u);
+  keep.level += 1;
+  battle.emit({ t: 'merge', b: this.idx, c: c, level: keep.level, kind: keep.kind });
+};
+
+// 一张卡落到格子 c 上：空地就放；同类同级就合；别的交给 doPlace 去交换。
+Board.prototype.putDown = function (battle, card, c) {
+  var maxLv = this.cfg.eco.maxLevel, cur = this.cellUnit[c];
+  if (cur) {
+    if (stackable(card, cur, maxLv)) {
+      cur.level += 1;
+      battle.emit({ t: 'merge', b: this.idx, c: c, level: cur.level, kind: cur.kind });
+      return 'ok';
+    }
+    return 'cell';
+  }
+  if (this.cells[c] < 2) return 'cell';
+  return this.placeNew(battle, card, c);
+};
+
+Board.prototype.placeNew = function (battle, card, c) {
+  var u = this.addUnit({ kind: card.kind, cell: c, level: card.level,
+    type: card.kind === 'troop' ? card.type : undefined,
+    ch: card.kind === 'char' ? card.ch : undefined,
+    hero: card.kind === 'hero' ? card.hero : undefined });
+  battle.emit({ t: 'place', b: this.idx, c: c, kind: card.kind });
+  if (card.kind === 'char') this.tryFormHero(battle, c);
+  return 'ok';
+};
+
+// 把格子 f 上的单位挪到格子 c。
 Board.prototype.doMove = function (battle, f, c) {
-  var n = this.cells.length;
-  if (f === c || f < 0 || c < 0 || f >= n || c >= n) return 'cell';
   var u = this.cellUnit[f], cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
-  if (!u) return 'none';
-  if (this.cells[c] === 0 || this.cells[c] === 2) return 'cell';
+  if (!u || f === c) return 'none';
+  if (!this.mine(c)) return 'cell';
+  if (u.kind === 'hero') {
+    if (this.cells[c] < 2 || cur) return 'cell';
+    this.cellUnit[f] = null;
+    this.cellUnit[c] = u;
+    u.cell = c;
+    battle.emit({ t: 'move', b: this.idx, f: f, c: c });
+    return 'ok';
+  }
+  if (this.cells[c] < 2) return 'cell';
   if (!cur) {
     this.cellUnit[f] = null;
     this.cellUnit[c] = u;
     u.cell = c;
     battle.emit({ t: 'move', b: this.idx, f: f, c: c });
-    if (u.kind === 'char') this.tryFormHero(battle);
+    if (u.kind === 'char') this.tryFormHero(battle, c);
     return 'ok';
   }
-  if (u.kind === 'troop' && cur.kind === 'troop' && cur.type === u.type && cur.level === u.level && cur.level < maxLv) {
-    this.removeUnit(u);
-    cur.level += 1;
-    battle.emit({ t: 'merge', b: this.idx, c: c, level: cur.level });
+  if (cur.kind === 'hero') return 'cell';
+  if (stackable(u, cur, maxLv)) {
+    this.mergeInto(battle, u, c);
     return 'ok';
   }
-  // 交换位置。棋盘摆满以后，靠换位把名字字调到一起。
-  this.cellUnit[f] = cur;
-  cur.cell = f;
-  this.cellUnit[c] = u;
-  u.cell = c;
+  this.cellUnit[f] = cur; cur.cell = f;
+  this.cellUnit[c] = u; u.cell = c;
   battle.emit({ t: 'move', b: this.idx, f: f, c: c, swap: true });
-  if (u.kind === 'char' || cur.kind === 'char') this.tryFormHero(battle);
+  if (u.kind === 'char') this.tryFormHero(battle, c);
+  if (cur.kind === 'char') this.tryFormHero(battle, f);
   return 'ok';
 };
 
-// 检查是否凑成了武将：名字里的每个字都在场上，后一个字在前一个字的右边或下边（像读书一样按顺序摆）。
-// 凑成后这些字合成一个武将，放在第一个字的位置。
-Board.prototype.tryFormHero = function (battle) {
-  var heroes = this.cfg.units.HEROES, order = this.cfg.units.HERO_ORDER, k, s;
-  for (k = 0; k < order.length; k++) {
-    var H = order[k], len = heroes[H].name.length, chain = null, starts = this.charsOf(H, 0);
-    for (s = 0; s < starts.length && !chain; s++) chain = this.extendChain(H, len, 1, [starts[s]]);
-    if (!chain) continue;
-    var cell = chain[0].cell, i;
-    for (i = 0; i < chain.length; i++) this.removeUnit(chain[i]);
-    var hero = this.addUnit({ kind: 'hero', hero: H, level: 1, cell: cell });
-    hero.skillCd = heroes[H].skill.every || 0;
-    battle.emit({ t: 'hero', b: this.idx, c: cell, hero: H });
-    return true;
+Board.prototype.doBack = function (battle, f, h) {
+  var u = this.cellUnit[f], it;
+  if (!u) return 'none';
+  if (u.kind === 'hero') return 'kind';
+  if (h < 0 || h >= this.bench.length) return 'cell';
+  it = this.bench[h];
+  if (it) {
+    if (it.kind === 'shovel') return 'cell';
+    if (it.kind === 'hero') return 'kind';
+    this.bench[h] = toCard(u);
+    this.removeUnit(u);
+    this.placeNew(battle, it, f);
+    battle.emit({ t: 'swap', b: this.idx, f: f, h: h });
+    return 'ok';
+  }
+  this.removeUnit(u);
+  this.bench[h] = toCard(u);
+  battle.emit({ t: 'back', b: this.idx, f: f, h: h });
+  return 'ok';
+};
+
+// 撤兵：卖掉场上一个单位，退还等级 × 2 个馒头。
+Board.prototype.doSell = function (battle, c) {
+  var u = this.cellUnit[c], refund;
+  if (!u) return 'none';
+  refund = u.level * this.cfg.eco.sellRefundPerLevel;
+  this.removeUnit(u);
+  this.gold += refund;
+  battle.emit({ t: 'sell', b: this.idx, c: c, g: refund });
+  return 'ok';
+};
+
+// 练兵：把场上等级最低的一个兵升 1 级，每局 2 次。
+Board.prototype.doTrain = function (battle) {
+  var best = null, i, u, maxLv = this.cfg.eco.maxLevel;
+  if (this.trainLeft <= 0) return 'charge';
+  for (i = 0; i < this.units.length; i++) {
+    u = this.units[i];
+    if (u.kind !== 'troop' || u.level >= maxLv) continue;
+    if (!best || u.level < best.level) best = u;
+  }
+  if (!best) return 'cell';
+  best.level += 1;
+  this.trainLeft--;
+  battle.emit({ t: 'train', b: this.idx, c: best.cell, level: best.level });
+  return 'ok';
+};
+
+// 农：在一个空白的可放格上放一个农民。
+Board.prototype.doFarmer = function (battle, c) {
+  var cost = this.cfg.eco.farmerCost;
+  if (this.gold < cost) return 'gold';
+  if (!this.buildable(c) || this.cellUnit[c]) return 'cell';
+  this.gold -= cost;
+  this.addUnit({ kind: 'farmer', cell: c, level: 1 });
+  battle.emit({ t: 'farmer', b: this.idx, c: c });
+  return 'ok';
+};
+
+// 只读：这个格子上放一张卡会发生什么（给提示用）：'merge' | 'hero' | 'place' | 'swap' | ''
+Board.prototype.whatIf = function (card, c) {
+  var cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
+  if (!this.mine(c)) return '';
+  if (card.kind === 'shovel') return this.cells[c] === 1 ? 'dig' : '';
+  if (!cur) return this.cells[c] >= 2 ? 'place' : '';
+  if (stackable(cur, card, maxLv)) return 'merge';
+  if (card.kind === 'char' && cur.kind === 'char') return 'char';
+  return 'swap';
+};
+
+// 格子 c 上刚放好或挪好一个名字字：横着或竖着找能组成名字的连续字。
+// 两字名要两个字、三字名要三个字，且必须按名字的先后顺序。合成后占最左边/最上边那一格。
+Board.prototype.tryFormHero = function (battle, c) {
+  var cols = this.map.cols, names = this.cfg.units.NAMES, rows = this.map.rows;
+  var dirs = [[1, 0], [0, 1]], d, len, off, start, row, col, chs, list, uu, k, cell, id, lv, at, hero, load;
+  if (!this.cellUnit[c] || this.cellUnit[c].kind !== 'char') return false;
+  for (d = 0; d < dirs.length; d++) {
+    for (len = 2; len <= 3; len++) {
+      for (off = len - 1; off >= 0; off--) {
+        start = c - off * (dirs[d][0] + dirs[d][1] * cols);
+        row = Math.floor(start / cols);
+        col = start % cols;
+        if (row < 0 || row >= rows) continue;
+        if (d === 0 && col + len > cols) continue;
+        if (d === 1 && row + len > rows) continue;
+        chs = '';
+        list = [];
+        for (k = 0; k < len; k++) {
+          cell = start + k * (dirs[d][0] + dirs[d][1] * cols);
+          uu = this.cellUnit[cell];
+          if (!uu || uu.kind !== 'char') { chs = ''; break; }
+          chs += uu.ch;
+          list.push(uu);
+        }
+        if (!chs || !names[chs]) continue;
+        id = names[chs];
+        if (this.hasHero(id)) continue;
+        at = list[0].cell;
+        lv = 1;
+        for (k = 0; k < list.length; k++) {
+          if (list[k].level > lv) lv = list[k].level;
+          this.removeUnit(list[k]);
+        }
+        load = this.heroWeapons[id];
+        hero = this.addUnit({ kind: 'hero', hero: id, level: lv, cell: at,
+          weapon: load ? load.d : null, weaponQuality: load ? load.q : 'white' });
+        battle.emit({ t: 'hero', b: this.idx, c: at, hero: id });
+        return true;
+      }
+    }
   }
   return false;
 };
 
-Board.prototype.charsOf = function (H, idx) {
-  var r = [];
-  for (var i = 0; i < this.units.length; i++) {
-    var u = this.units[i];
-    if (u.kind === 'char' && u.hero === H && u.charIdx === idx) r.push(u);
-  }
-  return r;
-};
-
-Board.prototype.extendChain = function (H, len, nextIdx, acc) {
-  if (nextIdx >= len) return acc;
-  var cols = this.map.cols, last = acc[acc.length - 1], cands = this.charsOf(H, nextIdx);
-  for (var i = 0; i < cands.length; i++) {
-    var u = cands[i];
-    if (acc.indexOf(u) >= 0) continue;
-    var dr = Math.floor(u.cell / cols) - Math.floor(last.cell / cols);
-    var dc = (u.cell % cols) - (last.cell % cols);
-    if (!((dr === 0 && dc === 1) || (dr === 1 && dc === 0))) continue;
-    var r = this.extendChain(H, len, nextIdx + 1, acc.concat([u]));
-    if (r) return r;
-  }
-  return null;
-};
-
-module.exports = { Board: Board, unitCode: unitCode, itemCode: itemCode };
+module.exports = { Board: Board, unitCode: unitCode, cardCode: cardCode };

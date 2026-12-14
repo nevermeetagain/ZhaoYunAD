@@ -1,167 +1,176 @@
 'use strict';
-// AI 对手。它和真人走同一条路：读棋盘、下命令。它从不直接改棋盘上的任何数据，
-// 所以真人局、人机局、模拟器用的是同一套规则，AI 的行为也可以被原样回放。
-var CHAR_RANGE = 1300;   // 给名字字挑位置时按近战射程估覆盖率
+// 电脑对手。和真人走同一条路：读棋盘、下命令，从不直接改棋盘数据。
+// 每次决策先拿一份棋盘副本，在副本上用同一份规则代码预演；预演不通的命令不会发出去。
+// 这样电脑下的命令一定合法，而且同一局可以原样重演。
+var Rng = require('../core/rng.js').Rng;
+
+var DUMMY = { emit: function () {} };
 
 function AI(controller, cfg) {
   this.name = controller.difficulty;
   this.cfg = cfg.eco.ai[controller.difficulty] || cfg.eco.ai.normal;
 }
 
-// 每次决策按"铲子 → 名字字 → 合成 → 兵种字 → 征兵"的顺序考虑，最多下 maxCmds 条命令。
-AI.prototype.decide = function (battle, bi) {
-  var B = battle.boards[bi], cfg = this.cfg, rules = battle.cfg, maxLv = rules.eco.maxLevel;
-  if (B.dead) return 0;
-  if (B.aiRng.int(100) < cfg.idlePct) return 0;       // 偶尔走神，这是难度差异之一
+function tryCmd(B, cmd) {
+  if (cmd.t === 'place') return B.doPlace(DUMMY, cmd.h, cmd.c);
+  if (cmd.t === 'move') return B.doMove(DUMMY, cmd.f, cmd.c);
+  if (cmd.t === 'back') return B.doBack(DUMMY, cmd.f, cmd.h);
+  if (cmd.t === 'summon') return B.doSummon(DUMMY);
+  if (cmd.t === 'train') return B.doTrain(DUMMY);
+  if (cmd.t === 'farmer') return B.doFarmer(DUMMY, cmd.c);
+  return 'none';
+}
 
-  var issued = 0, reserved = {}, n = B.cells.length, i;
+AI.prototype.decide = function (battle, bi) {
+  var R = battle.boards[bi], cfg = this.cfg, rules = battle.cfg, names = rules.units.NAMES, maxLv = rules.eco.maxLevel;
+  if (R.dead) return 0;
+  if (R.aiRng.int(100) < cfg.idlePct) return 0;
+
+  var B = R.clone(), issued = 0, n = B.cells.length, cols = B.map.cols, h, c, i, j;
+  B.rng = new Rng(R.rng.s);
+  B.aiRng = new Rng(R.aiRng.s);
 
   function go(cmd) {
+    if (tryCmd(B, cmd) !== 'ok') return false;
     battle.addCommand(bi, cmd);
     issued++;
     return issued < cfg.maxCmds;
   }
-  // 本轮还没被占用的空格、没被占用的锁格
   function empties() {
-    var r = [];
-    for (var c = 0; c < n; c++) if (B.cells[c] === 1 && !B.cellUnit[c] && !reserved[c]) r.push(c);
+    var r = [], x;
+    for (x = 0; x < n; x++) if (B.buildable(x) && !B.cellUnit[x]) r.push(x);
     return r;
   }
-  function lockeds() {
-    var r = [];
-    for (var c = 0; c < n; c++) if (B.cells[c] === 0 && !reserved[c]) r.push(c);
+  function wastes() {
+    var r = [], x;
+    for (x = 0; x < n; x++) if (B.mine(x) && B.cells[x] === 1) r.push(x);
     return r;
   }
-  function unlockedCount() {
-    var k = 0;
-    for (var c = 0; c < n; c++) if (B.cells[c] === 1) k++;
+  function benchWhere(pred) {
+    for (var x = 0; x < B.bench.length; x++) if (B.bench[x] && pred(B.bench[x])) return x;
+    return -1;
+  }
+  function benchCount() {
+    var k = 0, x;
+    for (x = 0; x < B.bench.length; x++) if (B.bench[x]) k++;
     return k;
   }
-  function handWhere(pred) {
-    for (var h = 0; h < B.hand.length; h++) if (B.hand[h] && pred(B.hand[h])) return h;
-    return -1;
-  }
   function unitWhere(pred) {
-    for (var c = 0; c < n; c++) if (B.cellUnit[c] && pred(B.cellUnit[c])) return c;
+    var x;
+    for (x = 0; x < n; x++) if (B.cellUnit[x] && B.cellUnit[x].cell === x && pred(B.cellUnit[x])) return x;
     return -1;
   }
-  // 选位置：带 sloppPct 的难度有一定概率随手乱放
-  function pick(free, range, best) {
-    if (cfg.sloppPct && B.aiRng.int(100) < cfg.sloppPct) return free[B.aiRng.int(free.length)];
-    return battle.pickCell(free, range, best);
-  }
-  function put(src, h, cell) {
-    reserved[cell] = true;
-    return go({ t: 'place', src: src, h: h, c: cell });
+  function charAt(x) { var u = B.cellUnit[x]; return u && u.kind === 'char' ? u.ch : ''; }
+  // 找一个能给两个字并排的位置。返回 {a: 放第一个字的格, b: 第二个字应该放的格}
+  function pairSpot(chA, chB) {
+    var free = empties(), k, cell, right, down;
+    for (k = 0; k < free.length; k++) {
+      cell = free[k];
+      right = cell + 1;
+      down = cell + cols;
+      if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) return { a: cell, b: right };
+      if (Math.floor(down / cols) < 10 && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
+    }
+    return null;
   }
 
-  // 1 铲子：格子不够时优先开地
   var more = true;
-  if (unlockedCount() < cfg.targetCells) {
-    var hs = handWhere(function (it) { return it.kind === 'shovel'; }), locked = lockeds();
-    if (hs >= 0 && locked.length) more = put(0, hs, pick(locked, 1600, true));
+
+  // 1 凑武将：征兵栏里两个字能拼成两字名，就并排放下（一次最多下两条命令）
+  if (more) {
+    var h1, h2, ca, cb, spot;
+    for (h1 = 0; h1 < B.bench.length && more; h1++) {
+      ca = B.bench[h1];
+      if (!ca || ca.kind !== 'char') continue;
+      for (h2 = 0; h2 < B.bench.length && more; h2++) {
+        if (h2 === h1) continue;
+        cb = B.bench[h2];
+        if (!cb || cb.kind !== 'char' || !names[ca.ch + cb.ch]) continue;
+        if (B.hasHero(names[ca.ch + cb.ch])) continue;
+        spot = pairSpot(ca.ch, cb.ch);
+        if (!spot) continue;
+        if (go({ t: 'place', h: h1, c: spot.a })) {
+          // 第一个字放好了，第二个字放到旁边
+          more = go({ t: 'place', h: h2, c: spot.b });
+        }
+      }
+    }
   }
 
-  // 2 名字字：先放"搭档已经在场上"的，再放"和字库里另一个字凑成一对"的。一次只放一个，
-  //    因为命令要过两帧才落位，搭档得等下一次决策再贴着它放。
-  if (more) {
+  // 2 场上有落单的字：把搭档放到它旁边（左、右、上、下）
+  if (more && issued < cfg.maxCmds) {
+    var placed = false;
+    for (h = 0; h < B.bench.length && more && !placed; h++) {
+      var card = B.bench[h];
+      if (!card || card.kind !== 'char') continue;
+      for (c = 0; c < n && more && !placed; c++) {
+        var mateCh = charAt(c);
+        if (!mateCh || mateCh === card.ch) continue;
+        var opts = [];
+        if (names[card.ch + mateCh] && !B.hasHero(names[card.ch + mateCh])) {
+          if (c % cols > 0) opts.push(c - 1);
+          if (c - cols >= 0) opts.push(c - cols);
+        }
+        if (names[mateCh + card.ch] && !B.hasHero(names[mateCh + card.ch])) {
+          if (c % cols < cols - 1) opts.push(c + 1);
+          if (c + cols < n) opts.push(c + cols);
+        }
+        for (i = 0; i < opts.length; i++) {
+          if (!B.buildable(opts[i]) || B.cellUnit[opts[i]]) continue;
+          if (go({ t: 'place', h: h, c: opts[i] })) placed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // 3 格子满了：先合成同级小兵，再铲荒地
+  if (more && empties().length === 0) {
+    var merged = false;
+    for (h = 0; h < B.bench.length && more && !merged; h++) {
+      var it0 = B.bench[h];
+      if (!it0 || it0.kind !== 'troop') continue;
+      var buddy = unitWhere(function (x) { return x.kind === 'troop' && x.type === it0.type && x.level === it0.level && x.level < maxLv; });
+      if (buddy >= 0) { if (go({ t: 'place', h: h, c: buddy })) merged = true; }
+    }
+    if (more && !merged) {
+      var hs = benchWhere(function (x) { return x.kind === 'shovel'; }), ws = wastes(), dig = -1, best = -1, sc;
+      for (i = 0; i < ws.length; i++) {
+        sc = battle.coverage(bi, ws[i], 'dao') + battle.coverage(bi, ws[i], 'gong');
+        if (sc > best) { best = sc; dig = ws[i]; }
+      }
+      if (hs >= 0 && dig >= 0) go({ t: 'place', h: hs, c: dig });
+    }
+  }
+
+  // 4 上阵：小兵放到最能打到敌人路线的空格；名字字在空格宽裕时才拿出来
+  if (more && issued < cfg.maxCmds) {
     var free = empties();
-    if (free.length) {
-      var pickIdx = -1, nextTo = -1, after = true, k, other, ch, ch2, prev, nxt;
-      for (i = 0; i < B.tray.length && pickIdx < 0; i++) {
-        ch = B.tray[i];
-        if (!ch) continue;
-        prev = unitWhere(function (v) { return v.kind === 'char' && v.hero === ch.hero && v.charIdx === ch.charIdx - 1; });
-        nxt = prev >= 0 ? -1 : unitWhere(function (v) { return v.kind === 'char' && v.hero === ch.hero && v.charIdx === ch.charIdx + 1; });
-        if (prev >= 0 || nxt >= 0) { pickIdx = i; nextTo = prev >= 0 ? prev : nxt; after = prev >= 0; }
+    for (h = 0; h < B.bench.length && more; h++) {
+      var it = B.bench[h];
+      if (!it) continue;
+      if (it.kind === 'troop') {
+        if (!free.length) continue;
+        var buddy2 = unitWhere(function (x) { return x.kind === 'troop' && x.type === it.type && x.level === it.level && x.level < maxLv; });
+        if (free.length <= 1 && buddy2 >= 0) { more = go({ t: 'place', h: h, c: buddy2 }); continue; }
+        more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, it.type, true) });
+        free = empties();
+      } else if (it.kind === 'char' && (free.length >= 4 || benchCount() >= B.bench.length)) {
+        more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, 'dao', false) });
+        free = empties();
       }
-      if (pickIdx < 0) {
-        for (i = 0; i < B.tray.length && pickIdx < 0; i++) {
-          ch2 = B.tray[i];
-          if (!ch2) continue;
-          for (k = 0; k < B.tray.length; k++) {
-            other = B.tray[k];
-            if (other && other !== ch2 && other.hero === ch2.hero && (other.charIdx === ch2.charIdx - 1 || other.charIdx === ch2.charIdx + 1)) pickIdx = i;
-          }
-        }
-      }
-      if (pickIdx >= 0) {
-        var spot = -1;
-        if (nextTo >= 0) {
-          // 要放的字排在场上那个字的后面：放在它右边或下边；排在前面：放在它左边或上边
-          var cols = B.map.cols, col = nextTo % cols, row = Math.floor(nextTo / cols), want = [];
-          if (after) { if (col < B.map.cols - 1) want.push(nextTo + 1); if (row < B.map.rows - 1) want.push(nextTo + cols); }
-          else { if (col > 0) want.push(nextTo - 1); if (row > 0) want.push(nextTo - cols); }
-          for (k = 0; k < want.length && spot < 0; k++) if (free.indexOf(want[k]) >= 0) spot = want[k];
-        }
-        if (spot < 0) spot = pick(free, CHAR_RANGE, false);
-        more = put(1, pickIdx, spot);
-      }
+    }
+    // 空着两个以上的格子、馒头也宽裕时，放一个农民
+    if (more && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
+      go({ t: 'farmer', c: battle.pickCell(bi, free, 'dao', false) });
     }
   }
 
-  // 2b 场上两个名字字能凑成武将却没摆对位置：把后一个字挪到前一个字的右边或下边。
-  //    那两个位置没有空格时，和其中的一个兵换位。
+  // 5 征兵：馒头够（留一点余量）或者征兵栏空了
   if (more) {
-    var heroes = rules.units.HEROES, order = rules.units.HERO_ORDER, cols = B.map.cols, moved = false;
-    for (var hk = 0; hk < order.length && !moved; hk++) {
-      var len = heroes[order[hk]].name.length;
-      for (var ci = 0; ci < len - 1 && !moved; ci++) {
-        var first = unitWhere(function (v) { return v.kind === 'char' && v.hero === order[hk] && v.charIdx === ci; });
-        var second = unitWhere(function (v) { return v.kind === 'char' && v.hero === order[hk] && v.charIdx === ci + 1; });
-        if (first < 0 || second < 0) continue;
-        var col = first % cols, row = Math.floor(first / cols);
-        if ((second === first + 1 && col < B.map.cols - 1) || second === first + cols) continue;
-        var open = empties(), want = [], target = -1, q, w;
-        if (col < B.map.cols - 1) want.push(first + 1);
-        if (row < B.map.rows - 1) want.push(first + cols);
-        for (q = 0; q < want.length && target < 0; q++) if (open.indexOf(want[q]) >= 0) target = want[q];
-        for (q = 0; q < want.length && target < 0; q++) {
-          w = B.cellUnit[want[q]];
-          if (w && w.kind === 'troop') target = want[q];
-        }
-        if (target >= 0) {
-          reserved[target] = true;
-          more = go({ t: 'move', f: second, c: target });
-          moved = true;
-        }
-      }
-    }
+    var cost = B.summonCost();
+    if (B.gold >= cost + cfg.summonReserve || (benchCount() === 0 && B.gold >= cost)) go({ t: 'summon' });
   }
-
-  // 3 合成：空格紧张时见对就合，否则只合 2 级以上的对
-  if (more) {
-    var tight = empties().length <= 1;
-    for (i = 0; i < n && more; i++) {
-      var u = B.cellUnit[i];
-      if (!u || u.kind !== 'troop' || u.level >= maxLv) continue;
-      var mate = -1, j;
-      for (j = 0; j < n && mate < 0; j++) {
-        var v = B.cellUnit[j];
-        if (v && v !== u && v.kind === 'troop' && v.type === u.type && v.level === u.level) mate = j;
-      }
-      if (mate >= 0 && (tight || u.level >= 2)) more = go({ t: 'move', f: i, c: mate });
-    }
-  }
-
-  // 4 兵种字（以及字库满了时落在备选栏里的名字字）
-  for (i = 0; i < B.hand.length && more; i++) {
-    var it = B.hand[i], free2 = empties();
-    if (!it || !free2.length) continue;
-    if (it.kind === 'troop') {
-      var mateCell = unitWhere(function (v) { return v.kind === 'troop' && v.type === it.type && v.level === 1; });
-      if (free2.length > 2 || mateCell < 0) more = put(0, i, pick(free2, rules.units.TROOPS[it.type].levels[0].range, true));
-      else more = put(0, i, mateCell);
-    } else if (it.kind === 'char') {
-      more = put(0, i, pick(free2, CHAR_RANGE, false));
-    }
-  }
-
-  // 5 征兵：手里没东西了，或者馒头充裕
-  var cost = B.summonCost(), left = 0;
-  for (i = 0; i < B.hand.length; i++) if (B.hand[i]) left++;
-  left -= issued;
-  if (more && (B.gold >= cost + cfg.summonReserve || (left <= 0 && B.gold >= cost))) go({ t: 'summon' });
   return issued;
 };
 

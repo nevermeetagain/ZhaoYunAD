@@ -1,57 +1,70 @@
 'use strict';
 // 游戏外壳：界面切换、触屏操作、固定节拍推进、把对局事件变成画面效果。
-// 规则本身都在 core 里，这里只负责"什么时候推一帧"和"把命令递进去"。
+// 规则都在 core 里；这里只负责"什么时候推一帧"和"把命令递进去"。
+// 我方是 boards[0]（棋盘下半），对手是 boards[1]（棋盘上半）。
 var cfg = require('./config/index.js');
+var metaCfg = require('./config/meta.js');
 var Battle = require('./core/battle.js').Battle;
 var layout = require('./render/layout.js');
 var Draw = require('./render/draw.js').Draw;
 var hints = require('./hints.js');
 var save = require('./save.js');
+var meta = require('./meta.js');
 
-var MAX_FX = 90;            // 同屏特效上限，防止越攒越多拖慢手机
+var MAX_FX = 80;
+var MATCH_MS = 1700;
+var INTRO_MS = 1500;
 
 function Game(platform) {
   this.p = platform;
-  this.data = save.load(platform);
+  this.data = meta.normalize(save.load(platform), platform.now());
   this.canvas = platform.createCanvas();
   this.ctx = this.canvas.getContext('2d');
   this.draw = new Draw(platform);
-  this.k = 1;               // 画布实际像素 / 设计宽度
-  this.sx = 1;              // 屏幕逻辑像素 → 设计坐标 的换算比例
-  this.L = null;            // 布局
-  this.screen = 'home';     // home | battle
-  this.overlay = 'home';    // home | help | pause | result | none
-  this.helpBack = 'home';   // 关掉玩法说明后回到哪一层
-  this.buttons = [];        // 当前这一层上的按钮，点击时用
+  this.k = 1;
+  this.sx = 1;
+  this.L = null;
+  this.screen = 'home';
+  this.overlay = null;
+  this.buttons = [];
   this.battle = null;
-  this.match = null;        // 这一局的种子、地图、难度
+  this.match = null;
+  this.matchAt = 0;
   this.result = null;
   this.resultAt = 0;
   this.resultShown = false;
-  this.acc = 0;             // 距离上一个逻辑帧过去的时间
+  this.acc = 0;
   this.time = 0;
   this.last = platform.now();
   this.hidden = false;
-  this.quiet = false;       // 快速推进时不产生画面效果
+  this.quiet = false;
   this.touchId = null;
-  this.drag = null;         // 正在拖的东西 { from, idx, x, y, sx, sy, moved, cell }
-  this.selected = null;     // 轻点选中的东西 { from, idx }
-  this.pickCur = null;      // 这一帧用于画提示的：正在拖的，或选中的
+  this.drag = null;
+  this.selected = null;
+  this.pickCur = null;
+  this.hintCache = { key: '', val: null };
+  this.pre = [{}, {}];
+  this.poses = [{}, {}];
   this.fx = [];
   this.toastMsg = null;
   this.toastAt = 0;
   this.banner = null;
   this.bannerAt = 0;
-  this.shake = [0, 0];      // 两块棋盘各自的震动强度
+  this.introT = 0;
+  this.metaPage = 0;
+  this.metaSel = 0;
+  this.rankTab = 'total';
+  this.resetAsk = false;
+  this.farmerMode = false;
   var self = this;
   platform.onTouchStart(function (pts) { self.touchStart(pts && pts[0]); });
   platform.onTouchMove(function (pts) { self.touchMove(pts && pts[0]); });
   platform.onTouchEnd(function (pts) { self.touchEnd(pts && pts[0]); });
-  platform.onTouchCancel(function () { self.drag = null; self.touchId = null; });
+  platform.onTouchCancel(function () { self.drag = null; self.touchId = null; self.farmerMode = false; });
   platform.onShow(function () { self.hidden = false; self.last = platform.now(); });
   platform.onHide(function () {
     self.hidden = true;
-    if (self.screen === 'battle' && self.overlay === 'none') self.overlay = 'pause';
+    if (self.screen === 'battle' && self.overlay === null) self.overlay = 'pause';
   });
   platform.onResize(function () { self.resize(); });
   this.resize();
@@ -59,8 +72,7 @@ function Game(platform) {
 
 Game.prototype.start = function () {
   var self = this;
-  if (this.p.setupShare) this.p.setupShare('守阿斗：文字合成守城，来比比谁守得久');
-  // 先约下一帧再画这一帧：就算某一帧出错，循环也不会停
+  if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
   function frame() { self.p.requestFrame(frame); self.frame(); }
   this.p.requestFrame(frame);
 };
@@ -81,165 +93,314 @@ Game.prototype.frame = function () {
   var now = this.p.now(), dt = now - this.last, n = 0;
   this.last = now;
   if (dt < 0) dt = 0;
-  if (dt > 250) dt = 250;                       // 切到后台再回来：不要一口气补几百帧
+  if (dt > 250) dt = 250;
   this.time += dt;
-  if (this.screen === 'battle' && this.overlay === 'none' && !this.hidden && !this.battle.ended) {
+  if (this.screen === 'match' && now >= this.matchAt) {
+    this.screen = 'battle';
+    this.overlay = 'intro';
+    this.introT = 0;
+  }
+  if (this.overlay === 'intro') {
+    this.introT += dt;
+    if (this.introT >= INTRO_MS) this.overlay = null;
+  }
+  if (this.screen === 'battle' && this.overlay === null && !this.hidden && this.battle && !this.battle.ended) {
     this.acc += dt;
     while (this.acc >= cfg.eco.tickMs && n < 5) { this.acc -= cfg.eco.tickMs; this.step(); n++; }
-    if (n >= 5) this.acc = 0;                   // 机器跟不上就丢掉时间，不要越积越多
+    if (n >= 5) this.acc = 0;
   }
   this.updateFx(dt);
   if (this.result && !this.resultShown && now >= this.resultAt) { this.resultShown = true; this.overlay = 'result'; }
   this.pickCur = this.drag && this.drag.moved ? this.drag : this.selected;
-  this.render(this.battle && this.battle.ended ? 1 : this.acc / cfg.eco.tickMs);
+  this.render(this.acc / cfg.eco.tickMs);
 };
 
 Game.prototype.step = function () {
-  var bt = this.battle, evs, i;
+  var bt = this.battle, evs, i, b, e, es;
+  for (b = 0; b < 2; b++) {
+    es = bt.boards[b].enemies;
+    for (i = 0; i < es.length; i++) { e = es[i]; this.pre[b][e.id] = [e.x, e.y]; }
+  }
   bt.step();
+  if (bt.ended) this.finish();
   if (this.quiet) return;
   evs = bt.events;
   for (i = 0; i < evs.length; i++) this.onEvent(evs[i]);
-  if (bt.ended) this.finish();
 };
+
+Game.prototype.prevOf = function (b, id) {
+  var p = this.pre[b][id];
+  return p ? { x: p[0], y: p[1] } : null;
+};
+Game.prototype.poseOf = function (b, c) { return this.poses[b][c] || null; };
 
 Game.prototype.render = function (alpha) {
   var ctx = this.ctx;
   ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
-  this.draw.background(ctx, this.L);
-  if (this.screen === 'home') {
-    this.buttons = this.draw.home(ctx, this.L, this);
-    if (this.overlay === 'help') this.buttons = this.draw.help(ctx, this.L, this);
-  } else this.buttons = this.draw.battle(ctx, this.L, this, alpha);
+  this.draw.background(ctx, this.L, this.screen === 'weapons' ? 'green' : this.screen === 'match' ? 'blue' : 'paper');
+  this.draw.capture = [];
+  if (this.screen === 'home') this.buttons = this.draw.home(ctx, this.L, this);
+  else if (this.screen === 'match') this.buttons = this.draw.match(ctx, this.L, this);
+  else if (this.screen === 'battle') this.buttons = this.draw.battle(ctx, this.L, this, alpha);
+  else if (this.screen === 'weapons') this.buttons = this.draw.weapons(ctx, this.L, this);
+  else if (this.screen === 'rank') this.buttons = this.draw.rank(ctx, this.L, this);
+  else if (this.screen === 'settings') this.buttons = this.draw.settings(ctx, this.L, this);
+  else if (this.screen === 'notice') this.buttons = this.draw.notice(ctx, this.L, this);
+  else if (this.screen === 'taoyuan') this.buttons = this.draw.taoyuan(ctx, this.L, this);
+  this.visibleText = this.draw.capture.join('|');
+  if (this.screen === 'home') this.homeText = this.visibleText;
 };
 
 // ---------- 画面效果 ----------
 Game.prototype.addFx = function (f) {
   f.t = 0;
-  if (this.fx.length >= MAX_FX) this.fx.shift();
+  var q = this.data && this.data.settings ? this.data.settings.quality : 'auto';
+  var cap = q === 'low' ? 26 : q === 'medium' ? 48 : MAX_FX;
+  if (this.fx.length >= cap) this.fx.shift();
   this.fx.push(f);
 };
 Game.prototype.updateFx = function (dt) {
-  var fx = this.fx, keep = [], i;
+  var fx = this.fx, keep = [], i, b, c, pose;
   for (i = 0; i < fx.length; i++) { fx[i].t += dt; if (fx[i].t < fx[i].dur) keep.push(fx[i]); }
   this.fx = keep;
-  this.shake[0] = Math.max(0, this.shake[0] - dt / 450);
-  this.shake[1] = Math.max(0, this.shake[1] - dt / 450);
-};
-Game.prototype.toast = function (msg, ms) { this.toastMsg = msg; this.toastAt = this.time + (ms || 1600); };
-Game.prototype.showBanner = function (msg, ms) { this.banner = msg; this.bannerAt = this.time + (ms || 1600); };
-
-Game.prototype.onEvent = function (ev) {
-  var b = ev.b, name;
-  if (ev.t === 'shoot') {
-    this.addFx({ k: 'shot', b: b, x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, mode: ev.mode, hero: !!ev.hero, dur: ev.hero ? 220 : 150 });
-  } else if (ev.t === 'death') {
-    this.addFx({ k: 'die', b: b, x: ev.x, y: ev.y, big: ev.k === 'jiang', dur: 320 });
-  } else if (ev.t === 'merge') {
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: C_GOLD, dur: 340 });
-  } else if (ev.t === 'shovel') {
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: C_GREEN, dur: 340 });
-  } else if (ev.t === 'hero') {
-    name = cfg.units.HEROES[ev.hero].name;
-    this.match.heroes[b]++;
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: C_GOLD, big: 1, dur: 700 });
-    if (b === 1) { this.toast('召唤武将「' + name + '」！', 1800); this.p.vibrate(); }
-    else this.toast('对手召唤了「' + name + '」', 1400);
-  } else if (ev.t === 'skill') {
-    if (ev.k === 'aoe' || ev.k === 'stun') {
-      this.addFx({ k: 'area', b: b, x: ev.x, y: ev.y, r: ev.r, color: ev.k === 'stun' ? 'rgba(47,111,208,0.22)' : 'rgba(184,50,39,0.22)', dur: 420 });
-    } else if (ev.k === 'line') {
-      this.addFx({ k: 'beam', b: b, x: ev.x, y: ev.y, x2: ev.x2, y2: ev.y2, w: ev.w, dur: 260 });
-    } else if (ev.k === 'gold') {
-      this.addFx({ k: 'text', b: b, x: ev.x, y: ev.y, text: '+' + ev.n, dur: 800 });
+  for (b = 0; b < 2; b++) {
+    for (c in this.poses[b]) {
+      pose = this.poses[b][c];
+      pose.t += dt;
+      if (pose.t >= pose.dur) delete this.poses[b][c];
     }
-  } else if (ev.t === 'adou') {
-    this.addFx({ k: 'adou', b: b, dur: 380 });
-    this.shake[b] = 1;
-    if (b === 1) this.toast('阿斗被碰到了！命 −' + cfg.enemies.ENEMIES[ev.k].adouDamage + '，补偿 ' + ev.g + ' 馒头', 1800);
-  } else if (ev.t === 'overtime') {
-    this.showBanner('命一样多，进入加时赛：每一波谁先把怪清完，谁就赢', 3200);
-  } else if (ev.t === 'wave' && b === 1) {
-    var count = cfg.enemies.WAVES.count;
-    if (ev.n > count) { if (this.battle.phase === 2) this.showBanner('加时第 ' + (ev.n - count) + ' 波', 1500); }
-    else this.showBanner(ev.n % cfg.enemies.WAVES.eliteEvery === 0 ? '第 ' + ev.n + ' 波 · 敌将来袭！' : '第 ' + ev.n + ' 波', 1500);
   }
 };
 
-// 波次的显示文字：常规是"3 / 12"，加时赛是"加时 1"
-Game.prototype.waveText = function (B) {
-  var n = cfg.enemies.WAVES.count;
-  return B.wave > n ? '加时 ' + (B.wave - n) : B.wave + ' / ' + n;
-};
-var C_GOLD = '#c8922a', C_GREEN = '#3f9a52';
+function attackStyle(ev) {
+  var w = ev.weapon && cfg.units.WEAPONS[ev.weapon];
+  if (w) return w.cls;
+  if (ev.unitType === 'qiang') return 'qiang';
+  if (ev.unitType === 'qi') return 'qi';
+  if (ev.unitType === 'gong') return 'gong';
+  return 'dao';
+}
 
-// ---------- 一局的开始与结束 ----------
+Game.prototype.onEvent = function (ev) {
+  var b = ev.b, name, hero, style, dx, dy, len, pose, i;
+  if (ev.t === 'shoot') {
+    style = attackStyle(ev);
+    dx = ev.x2 - ev.x1; dy = ev.y2 - ev.y1;
+    len = Math.sqrt(dx * dx + dy * dy) || 1;
+    pose = { t: 0, dur: ev.hero ? 280 : 200, ux: dx / len, uy: dy / len };
+    this.poses[b][ev.c] = pose;
+    if (style === 'gong') {
+      this.addFx({ k: 'proj', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 220 });
+    } else if (style === 'dao') {
+      this.addFx({ k: 'slash', x2: ev.x2, y2: ev.y2, dur: 240 });
+    } else {
+      this.addFx({ k: 'thrust', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 200 });
+    }
+    this.addFx({ k: 'spark', x2: ev.x2, y2: ev.y2, dur: 170 });
+  } else if (ev.t === 'damage') {
+    if (this.data.settings.damage) this.addFx({ k: 'dmg', x2: ev.x, y2: ev.y, n: ev.n, seed: (ev.n + ev.x) % 3 - 1, size: ev.n >= 8 ? 24 : 18, dur: 560 });
+  } else if (ev.t === 'death') {
+    this.addFx({ k: 'spark', x2: ev.x, y2: ev.y, color: 'rgba(240,220,160,0.9)', dur: 260 });
+  } else if (ev.t === 'merge') {
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: metaCfg.QUALITIES.purple.color, dur: 320 });
+  } else if (ev.t === 'shovel') {
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: '#8a9a6a', dur: 320 });
+  } else if (ev.t === 'hero') {
+    name = cfg.units.HEROES[ev.hero].name;
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 640 });
+    this.addFx({ k: 'text', b: b, c: ev.c, text: '合成武将', color: GOLD, dur: 900 });
+    if (b === 0) {
+      this.toast('合成武将「' + name + '」！', 1800);
+      if (this.data.settings.vibrate) this.p.vibrate();
+    } else this.toast('对手合成了「' + name + '」', 1400);
+  } else if (ev.t === 'skill') {
+    hero = heroByName(ev.hero);
+    if (ev.k === 'stun' || ev.k === 'burst' || ev.k === 'spears') {
+      this.addFx({ k: 'area', x2: ev.x, y2: ev.y, color: 'rgba(184,120,40,0.20)', dur: 380 });
+    } else {
+      this.addFx({ k: 'ring', b: b, x2: ev.x, y2: ev.y, color: GOLD, dur: 340 });
+    }
+    this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 30, text: hero && hero.skill ? hero.skill.name : '技能', color: GOLD, dur: 760 });
+  } else if (ev.t === 'levelup') {
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: GREEN, dur: 340 });
+    if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '升级', color: GREEN, dur: 760 });
+  } else if (ev.t === 'bun') {
+    if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '+1', color: '#8a6a20', dur: 700 });
+  } else if (ev.t === 'adou') {
+    this.addFx({ k: 'adou', b: b, dur: 420 });
+    if (b === 0) this.toast('阿斗被打到了！补 ' + cfg.eco.hitGold + ' 个馒头', 1600);
+    else this.toast('对手的阿斗被打到了', 1200);
+  } else if (ev.t === 'wave') {
+    if (ev.n === 1) return;
+    if (b === 0) this.showBanner(ev.n % cfg.enemies.WAVES.bossEvery === 0 ? '第 ' + ev.n + ' 波 · 敌将来袭' : '第 ' + ev.n + ' 波', 1400);
+  } else if (ev.t === 'train') {
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 360 });
+  } else if (ev.t === 'sell') {
+    this.addFx({ k: 'text', b: b, c: ev.c, text: '+' + ev.g, color: '#8a6a20', dur: 700 });
+  }
+};
+var GOLD = '#d9a63c', GREEN = '#3f9a52';
+
+function heroByName(name) {
+  var i;
+  for (i = 0; i < cfg.units.HERO_ORDER.length; i++) if (cfg.units.HEROES[cfg.units.HERO_ORDER[i]].name === name) return cfg.units.HEROES[cfg.units.HERO_ORDER[i]];
+  return null;
+}
+
+Game.prototype.tipText = function () { return ''; };
+Game.prototype.toast = function (msg, ms) { this.toastMsg = msg; this.toastAt = this.time + (ms || 1600); };
+Game.prototype.showBanner = function (msg, ms) { this.banner = msg; this.bannerAt = this.time + (ms || 1500); };
+
+// ---------- 开局与结算 ----------
 Game.prototype.startMatch = function () {
-  var t = this.p.now(), dbg = this.p.debugOptions ? this.p.debugOptions() : null, i;
-  // 种子只在这里取一次（用的是真实时间）。取完之后整局都由种子决定，可以原样重演。
-  var seed = ((Math.floor(t) % 1000000007) * 31 + this.data.plays * 7 + Math.floor((t % 1) * 1000)) >>> 0;
+  var now = this.p.now(), st = meta.spendStamina(this.data, now), dbg = (this.p.debugOptions ? this.p.debugOptions() : null) || {}, i;
+  if (!st.ok) {
+    this.toast(st.error === 'time_rollback' ? '设备时间异常，暂时不能开局' : '体力不够了，等一会儿或看广告…本原型没有广告，只能等');
+    return;
+  }
+  this.persist();
+  var seed = ((Math.floor(now) % 1000000007) * 31 + this.data.plays * 7 + Math.floor((now % 1) * 1000)) >>> 0;
   if (!seed) seed = 1;
   var mapId = cfg.MAP_ORDER[seed % cfg.MAP_ORDER.length];
-  if (dbg) { if (dbg.seed) seed = dbg.seed >>> 0; if (cfg.MAPS[dbg.map]) mapId = dbg.map; }
-  var mine = dbg && dbg.auto ? { difficulty: 'normal' } : null;      // 调试用：让自己的棋盘也由电脑代打
-  this.match = { seed: seed, mapId: mapId, difficulty: this.data.difficulty, heroes: [0, 0] };
-  this.battle = new Battle(cfg, { seed: seed, mapId: mapId, controllers: [{ difficulty: this.data.difficulty }, mine] });
+  if (dbg.seed) seed = dbg.seed >>> 0;
+  if (dbg.map && cfg.MAPS[dbg.map]) mapId = dbg.map;
+  var mine = dbg.auto ? { difficulty: 'normal' } : null;
+  this.match = {
+    seed: seed, mapId: mapId, id: String(now) + '-' + this.data.plays,
+    oppStars: 200 + (seed % 260),
+    oppRate: (50 + (seed % 45)) + '.' + (seed % 10),
+    oppRank: meta.rankOf({ stars: 200 + (seed % 260) }).name
+  };
+  var enemyWeapons = {}, heroId;
+  for (i = 0; i < 12; i++) {
+    heroId = cfg.units.HERO_ORDER[i];
+    enemyWeapons[heroId] = { d: cfg.units.HEROES[heroId].weapon, q: 'white' };
+  }
+  this.battle = new Battle(cfg, { seed: seed, mapId: mapId, controllers: [mine, { difficulty: 'normal' }], loadouts: [this.makeLoadout(), { weapons: enemyWeapons, unlocked: null }] });
   var self = this;
   this.battle.onCommandResult = function (bi, cmd, ok, reason) {
-    if (bi === 1 && !ok && !self.quiet) self.toast(self.reasonText(cmd, reason));
+    if (bi === 0 && !ok && !self.quiet) self.toast(self.reasonText(reason));
   };
-  this.screen = 'battle';
-  this.overlay = 'none';
+  this.screen = 'match';
+  this.overlay = null;
+  this.matchAt = now + MATCH_MS;
   this.acc = 0;
   this.result = null;
   this.resultShown = false;
   this.fx.length = 0;
+  this.pre = [{}, {}];
+  this.poses = [{}, {}];
+  this.hintCache = { key: '', val: null };
   this.drag = null;
   this.selected = null;
+  this.farmerMode = false;
   this.toastMsg = null;
   this.banner = null;
-  this.shake[0] = 0;
-  this.shake[1] = 0;
-  this.data.plays++;
-  var first = !this.data.seenHelp;
   this.data.seenHelp = true;
-  save.save(this.p, this.data);
-  if (dbg && dbg.fast) {                      // 调试用：直接跳到第 N 帧
+  this.data.plays++;
+  this.persist();
+  if (dbg.fast) {
     this.quiet = true;
     for (i = 0; i < dbg.fast && !this.battle.ended; i++) this.battle.step();
     this.quiet = false;
     this.battle.events.length = 0;
   }
   if (this.battle.ended) this.finish();
-  else if (this.battle.tick === 0) this.showBanner('敌人 ' + Math.round(cfg.enemies.WAVES.firstWaveDelayTicks * cfg.eco.tickMs / 1000) + ' 秒后来袭，先布好阵');
-  if (first) { this.helpBack = 'none'; this.overlay = 'help'; }
 };
+
+Game.prototype.makeLoadout = function () {
+  var weapons = {}, unlocked = [], heroId, inst;
+  for (heroId in this.data.equipped) {
+    inst = this.data.weapons[this.data.equipped[heroId]];
+    if (inst) weapons[heroId] = { d: inst.d, q: inst.q };
+  }
+  for (heroId in this.data.heroUnlocked) if (this.data.heroUnlocked[heroId]) unlocked.push(heroId);
+  return { weapons: weapons, unlocked: unlocked };
+};
+
 Game.prototype.finish = function () {
   if (this.result) return;
-  var bt = this.battle, r = bt.result, wave = Math.min(bt.boards[1].wave, cfg.enemies.WAVES.count);
+  var bt = this.battle, r = bt.result, B = bt.boards[0], heroes = [], i;
+  for (i = 0; i < B.units.length; i++) if (B.units[i].kind === 'hero') heroes.push(B.units[i].hero);
+  r.heroes = heroes;
+  r.metaReward = meta.settleMatch(this.data, {
+    matchId: this.match.id, started: true, win: r.winner === 0, tick: r.tick,
+    wave: B.wave, heroes: heroes, kills: B.kills, summons: B.summons
+  }, this.p.now());
   this.result = r;
-  this.resultAt = this.p.now() + 1500;        // 稍等一下再弹结算，让最后一击的画面演完
-  if (r.winner === 1) this.data.wins++;
-  if (wave > this.data.bestWave) this.data.bestWave = wave;
+  this.resultAt = this.p.now() + 1400;
   this.drag = null;
   this.selected = null;
-  save.save(this.p, this.data);
-  if (!this.quiet) this.showBanner(r.winner === 1 ? '胜利！' : r.winner === -1 ? '平局' : '阿斗被抢走了…', 1400);
+  this.persist();
 };
 
 Game.prototype.goHome = function () {
+  this.persist();
   this.screen = 'home';
-  this.overlay = 'home';
+  this.overlay = null;
   this.battle = null;
+  this.match = null;
   this.result = null;
   this.fx.length = 0;
   this.drag = null;
   this.selected = null;
+  this.farmerMode = false;
+};
+
+Game.prototype.persist = function () {
+  this.data.lastAt = this.p.now();
+  this.data = meta.normalize(this.data, this.p.now());
+  save.save(this.p, this.data);
+};
+
+// ---------- 查询（给绘制用） ----------
+Game.prototype.staminaInfo = function () { return meta.staminaInfo(this.data, this.p.now()); };
+Game.prototype.rank = function () { return meta.rankOf(this.data); };
+Game.prototype.partners = function (ch) { return require('./hints.js').partnersOf(ch); };
+Game.prototype.weaponList = function () {
+  var out = [], id, inst, equipped = {}, heroId;
+  for (heroId in this.data.equipped) equipped[this.data.equipped[heroId]] = heroId;
+  for (id in this.data.weapons) {
+    inst = this.data.weapons[id];
+    out.push({ id: id, d: inst.d, q: inst.q, equippedTo: equipped[id] || '' });
+  }
+  out.sort(function (a, b) {
+    var qa = metaCfg.QUALITY_ORDER.indexOf(a.q), qb = metaCfg.QUALITY_ORDER.indexOf(b.q);
+    if (qa !== qb) return qb - qa;
+    return a.d < b.d ? -1 : a.d > b.d ? 1 : 0;
+  });
+  return out;
+};
+Game.prototype.weaponEquippedTo = function (instId) {
+  var heroId;
+  for (heroId in this.data.equipped) if (this.data.equipped[heroId] === instId) return heroId;
+  return '';
+};
+Game.prototype.leaderRows = function (tab) {
+  return meta.leaderboardRows(this.data, tab === 'province' ? 'province' : 'total', '北京');
+};
+Game.prototype.myRankRow = function (tab) {
+  var rows = this.leaderRows(tab), i;
+  for (i = 0; i < rows.length; i++) if (rows[i].me) return rows[i];
+  return null;
+};
+Game.prototype.salaryInfo = function () { return meta.salaryInfo(this.data, this.p.now()); };
+Game.prototype.oppRankName = function () { return this.match ? this.match.oppRank : '大帝'; };
+Game.prototype.myRate = function () {
+  var plays = this.data.plays, wins = this.data.wins;
+  if (!plays) return '0.0';
+  return (wins / plays * 100).toFixed(1);
 };
 
 // ---------- 触屏 ----------
 Game.prototype.isPicked = function (from, idx) {
   return !!(this.pickCur && this.pickCur.from === from && this.pickCur.idx === idx);
+};
+Game.prototype.hintsFor = function (pick) {
+  if (!pick || !this.battle) return null;
+  var key = pick.from + ':' + pick.idx + '@' + this.battle.tick;
+  if (this.hintCache.key !== key) this.hintCache = { key: key, val: hints.targets(this.battle, pick) };
+  return this.hintCache.val;
 };
 
 Game.prototype.touchStart = function (pt) {
@@ -247,16 +408,17 @@ Game.prototype.touchStart = function (pt) {
   var x = pt.x * this.sx, y = pt.y * this.sx;
   this.touchId = pt.id;
   this.drag = null;
-  if (this.screen !== 'battle' || this.overlay !== 'none') return;
-  var L = this.L, B = this.battle.boards[1], i;
+  if (this.screen !== 'battle' || this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help') return;
+  var L = this.L, bt = this.battle, B = bt.boards[0], i, c;
+  if (!bt || bt.ended) return;
   for (i = 0; i < L.hand.length; i++) {
-    if (B.hand[i] && layout.hitRect(L.hand[i], x, y)) { this.drag = { from: 0, idx: i, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 }; return; }
+    if (B.bench[i] && layout.hitRect(L.hand[i], x, y)) {
+      this.drag = { from: 'bench', idx: i, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 };
+      return;
+    }
   }
-  for (i = 0; i < L.tray.length; i++) {
-    if (B.tray[i] && layout.hitRect(L.tray[i], x, y)) { this.drag = { from: 1, idx: i, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 }; return; }
-  }
-  var c = layout.hitCell(L.mine, x, y, this.battle.map);
-  if (c >= 0 && B.cellUnit[c]) this.drag = { from: 2, idx: c, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 };
+  c = layout.hitCell(L.board, x, y);
+  if (c >= 0 && B.cellUnit[c]) this.drag = { from: 'board', idx: c, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 };
 };
 
 Game.prototype.touchMove = function (pt) {
@@ -265,89 +427,199 @@ Game.prototype.touchMove = function (pt) {
   this.drag.x = x;
   this.drag.y = y;
   if (!this.drag.moved && (Math.abs(x - this.drag.sx) > 10 || Math.abs(y - this.drag.sy) > 10)) this.drag.moved = true;
-  this.drag.cell = this.drag.moved ? layout.hitCell(this.L.mine, x, y, this.battle.map) : -1;
+  this.drag.cell = this.drag.moved ? layout.hitCell(this.L.board, x, y) : -1;
 };
 
 Game.prototype.touchEnd = function (pt) {
   if (!pt || pt.id !== this.touchId) return;
-  var x = pt.x * this.sx, y = pt.y * this.sx, d = this.drag, c;
+  var x = pt.x * this.sx, y = pt.y * this.sx, d = this.drag, bt = this.battle, c, i;
   this.drag = null;
   this.touchId = null;
-  if (this.screen !== 'battle' || this.overlay !== 'none') { this.tap(x, y); return; }
+  if (this.screen !== 'battle') { this.tap(x, y); return; }
+  if (this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help' || this.overlay === 'camp') { this.tap(x, y); return; }
+  if (!bt || bt.ended) return;
   if (d) {
-    if (!d.moved) {                           // 轻点：选中或取消选中（点一下字，再点格子也行）
+    if (!d.moved) {
       this.selected = this.isPicked(d.from, d.idx) ? null : { from: d.from, idx: d.idx };
       return;
     }
     this.selected = null;
-    c = layout.hitCell(this.L.mine, x, y, this.battle.map);
-    if (c >= 0 && !(d.from === 2 && c === d.idx)) this.tryPlace(d.from, d.idx, c);
+    c = layout.hitCell(this.L.board, x, y);
+    if (c >= 0) { this.tryDrop(d, c); return; }
+    if (d.from === 'board') {
+      for (i = 0; i < this.L.hand.length; i++) if (layout.hitRect(this.L.hand[i], x, y)) { this.tryBack(d.idx, i); return; }
+    }
     return;
   }
-  // 没按在字上：看是不是按钮，或者是"选中后再点的目标格"
-  if (layout.hitRect(this.L.summon, x, y)) { this.doSummon(); return; }
-  var P = this.L.pause, dx = x - P.x, dy = y - P.y, rr2 = (P.r + 12) * (P.r + 12);
-  if (dx * dx + dy * dy < rr2) { this.overlay = 'pause'; return; }
-  if (this.selected) {
-    c = layout.hitCell(this.L.mine, x, y, this.battle.map);
-    if (c >= 0 && !(this.selected.from === 2 && c === this.selected.idx)) this.tryPlace(this.selected.from, this.selected.idx, c);
-    this.selected = null;
-  }
+  this.tap(x, y);
 };
 
-Game.prototype.tryPlace = function (from, idx, c) {
-  var tg = hints.targets(this.battle, { from: from, idx: idx });
-  if (!tg || (!tg.soft[c] && !tg.gold[c])) { this.toast(this.rejectText(from, idx, c)); return; }
-  if (from === 2) this.battle.addCommand(1, { t: 'move', f: idx, c: c });
-  else this.battle.addCommand(1, { t: 'place', src: from, h: idx, c: c });
+Game.prototype.tryDrop = function (pick, c) {
+  var bt = this.battle, why;
+  if (pick.from === 'board' && pick.idx === c) return;
+  why = hints.rejectText(bt, pick, c);
+  if (why) { this.toast(why); return; }
+  bt.addCommand(0, pick.from === 'board' ? { t: 'move', f: pick.idx, c: c } : { t: 'place', h: pick.idx, c: c });
 };
 
-// 为什么放不了：在手指松开的那一刻就告诉玩家，不用等命令生效
-Game.prototype.rejectText = function (from, idx, c) {
-  var B = this.battle.boards[1];
-  var item = from === 2 ? B.cellUnit[idx] : from === 1 ? B.tray[idx] : B.hand[idx];
-  if (!item) return '';
-  if (item.kind === 'shovel') return '铲子只能用在锁着的格子上';
-  if (B.cells[c] === 2) return '路线上不能放字';
-  if (B.cells[c] === 0) return '这个格子还锁着，要用铲子打开';
-  if (B.cellUnit[c]) return '这里已经有字了：一样的字才能合在一起';
-  return '这里放不了';
+Game.prototype.tryBack = function (f, h) {
+  var bt = this.battle, why = bt.would(0, { t: 'back', f: f, h: h });
+  if (why === 'ok') { bt.addCommand(0, { t: 'back', f: f, h: h }); return; }
+  this.toast(why === 'kind' ? '武将不能放回征兵栏' : why === 'none' ? '这里已经空了' : '这个位置放不回去');
 };
 
-// 命令生效时才发现失败（很少见）用的简短提示
-Game.prototype.reasonText = function (cmd, reason) {
+Game.prototype.reasonText = function (reason) {
   if (reason === 'gold') return '馒头不够';
+  if (reason === 'charge') return '练兵次数用完了';
   if (reason === 'none') return '这里已经空了';
   return '这里放不了';
 };
 
-Game.prototype.doSummon = function () {
-  var B = this.battle.boards[1], cost = B.summonCost();
-  if (this.battle.ended) return;
-  if (B.gold < cost) { this.toast('馒头不够：征兵要 ' + cost + ' 个，现在只有 ' + B.gold + ' 个'); return; }
-  this.selected = null;                       // 征兵会换掉整个备选栏
-  this.battle.addCommand(1, { t: 'summon' });
-};
-
-// ---------- 按钮层 ----------
+// ---------- 按钮 ----------
 Game.prototype.tap = function (x, y) {
-  var bs = this.buttons, i;
+  var bs = this.buttons, i, b;
   for (i = 0; i < bs.length; i++) {
-    if (layout.hitRect(bs[i], x, y)) { this.action(bs[i].id); return; }
+    b = bs[i];
+    if (b.r !== undefined) {
+      if (layout.hitCircle(b, x, y)) { this.action(b.id, b, x, y); return; }
+    } else if (layout.hitRect(b, x, y)) { this.action(b.id, b, x, y); return; }
   }
 };
 
-Game.prototype.action = function (id) {
-  if (id === 'start' || id === 'restart') this.startMatch();
-  else if (id === 'diff:easy' || id === 'diff:normal') { this.data.difficulty = id.slice(5); save.save(this.p, this.data); }
-  else if (id === 'help') { this.helpBack = this.overlay; this.overlay = 'help'; }
-  else if (id === 'closeHelp') {
-    this.overlay = this.helpBack;
-    // 开局先看说明的：关掉说明时重新提示一次，横幅刚才在说明底下已经播完了
-    if (this.overlay === 'none' && this.battle && this.battle.tick === 0) this.showBanner('敌人 ' + Math.round(cfg.enemies.WAVES.firstWaveDelayTicks * cfg.eco.tickMs / 1000) + ' 秒后来袭，先布好阵');
+Game.prototype.action = function (id, b, x, y) {
+  var now = this.p.now(), r, i;
+  if (id === 'start' || id === 'restart') {
+    if (this.result) this.goHome();
+    this.startMatch();
+  } else if (id === 'skipMatch') {
+    if (this.screen === 'match') { this.screen = 'battle'; this.overlay = 'intro'; this.introT = 0; }
+  } else if (id === 'help') { this.helpBack = this.overlay; this.overlay = 'help'; }
+  else if (id === 'closeHelp' || id === 'closeHelpBattle') {
+    this.overlay = this.helpBack !== undefined ? this.helpBack : null;
+    if (this.screen === 'battle' && this.battle && this.battle.ended && this.resultShown) this.overlay = 'result';
   }
-  else if (id === 'resume') { this.overlay = 'none'; this.last = this.p.now(); }
+  else if (id === 'resume') { this.overlay = null; this.last = now; }
   else if (id === 'home') this.goHome();
+  else if (id === 'pause') this.overlay = 'pause';
+  else if (id === 'camp') this.overlay = 'camp';
+  else if (id === 'closeCamp') this.overlay = null;
+  else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
+  else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
+  else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
+  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaSel = 0; this.overlay = null; }
+  else if (id === 'taoyuan') { this.screen = 'taoyuan'; }
+  else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; }
+  else if (id === 'noticeRead') this.screen = 'home';
+  else if (id === 'share') {
+    var shared = this.p.share && this.p.share('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
+    this.toast(shared ? '已打开分享' : '分享没有奖励，也不会组队');
+  }
+  else if (id === 'buyStamina') {
+    if (this.data.coins < 30) { this.toast('刀币不够'); return; }
+    if (this.data.energy >= metaCfg.META_ECON.maxStamina) { this.toast('体力已经满了'); return; }
+    this.data.coins -= 30;
+    this.data.energy = Math.min(metaCfg.META_ECON.maxStamina, this.data.energy + 5);
+    this.persist();
+    this.toast('体力 +5');
+  }
+  else if (id.indexOf('tab:') === 0) { this.rankTab = id.slice(4); this.persist(); }
+  else if (id === 'claimSalary') {
+    r = meta.claimSalary(this.data, now);
+    this.toast(r.ok ? '俸禄 +' + r.coins + ' 刀币' : r.error === 'time_rollback' ? '设备时间异常' : '今天已经领过了');
+    this.persist();
+  }
+  else if (id.indexOf('w:') === 0) { this.metaSel = +id.slice(2); this.overlay = 'detail'; }
+  else if (id === 'closeDetail') this.overlay = null;
+  else if (id === 'equip') {
+    var list = this.weaponList(), inst = list[this.metaSel || 0], heroId, ok = false;
+    if (!inst) return;
+    for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
+      heroId = cfg.units.HERO_ORDER[i];
+      if (cfg.units.HEROES[heroId].weapon !== inst.d || !this.data.heroUnlocked[heroId]) continue;
+      r = meta.equipWeapon(this.data, heroId, inst.id);
+      if (r.ok) { ok = true; break; }
+    }
+    this.toast(ok ? '已装备给 ' + cfg.units.HEROES[heroId].name : '这件武器没有可装备的武将');
+    this.persist();
+  }
+  else if (id === 'pagePrev' || id === 'pageNext') {
+    var total = Math.max(1, Math.ceil(this.weaponList().length / 30));
+    this.metaPage = ((this.metaPage || 0) + (id === 'pageNext' ? 1 : -1) + total) % total;
+    this.metaSel = 0;
+  }
+  else if (id === 'recycle') {
+    var ids = [], wl = this.weaponList(), k;
+    for (k = 0; k < wl.length; k++) if (!wl[k].equippedTo) ids.push(wl[k].id);
+    r = meta.recycleWeapons(this.data, ids);
+    this.toast(r.ok ? '回收 ' + r.count + ' 件，得 ' + r.coins + ' 刀币' : '没有可回收的武器');
+    this.metaSel = 0;
+    this.persist();
+  }
+  else if (id === 'toggleDamage') { this.data.settings.damage = !this.data.settings.damage; this.persist(); }
+  else if (id === 'toggleSmooth') { this.data.settings.smooth = !this.data.settings.smooth; this.persist(); }
+  else if (id === 'toggleVibrate') { this.data.settings.vibrate = !this.data.settings.vibrate; this.persist(); }
+  else if (id === 'musicMinus' || id === 'musicPlus') {
+    this.data.settings.music = Math.max(0, Math.min(100, this.data.settings.music + (id === 'musicPlus' ? 10 : -10)));
+    this.persist();
+  } else if (id === 'soundMinus' || id === 'soundPlus') {
+    this.data.settings.sound = Math.max(0, Math.min(100, this.data.settings.sound + (id === 'soundPlus' ? 10 : -10)));
+    this.persist();
+  } else if (id === 'copyUid') {
+    if (this.p.copyText) { this.p.copyText(this.data.uid); this.toast('uid 已复制'); }
+    else this.toast('uid：' + this.data.uid);
+  } else if (id === 'resetAsk') this.resetAsk = true;
+  else if (id === 'resetNo') this.resetAsk = false;
+  else if (id === 'resetYes') {
+    this.data = meta.resetProfile(now);
+    this.resetAsk = false;
+    this.screen = 'home';
+    this.persist();
+    this.toast('本地存档已清除');
+  }
+  else if (id === 'summon') {
+    var B = this.battle.boards[0];
+    if (this.battle.ended) return;
+    if (B.gold < B.summonCost()) { this.toast('馒头不够：征兵要 ' + B.summonCost() + ' 个'); return; }
+    this.battle.addCommand(0, { t: 'summon' });
+  }
+  else if (id === 'train') {
+    var B2 = this.battle.boards[0];
+    if (B2.trainLeft <= 0) { this.toast('练兵次数用完了'); return; }
+    this.battle.addCommand(0, { t: 'train' });
+  }
+  else if (id === 'farmer') {
+    this.farmerMode = !this.farmerMode;
+    this.toast(this.farmerMode ? '点一个空格放农民（' + cfg.eco.farmerCost + ' 馒头）' : '');
+  }
+  else if (id === 'sell') {
+    if (this.selected && this.selected.from === 'board') {
+      this.battle.addCommand(0, { t: 'sell', c: this.selected.idx });
+      this.selected = null;
+    } else this.toast('先点一下自己的单位，再点撤兵');
+  }
+  else if (id === 'board') {
+    var c = layout.hitCell(this.L.board, x, y), B3 = this.battle.boards[0];
+    if (c < 0) return;
+    if (this.farmerMode) {
+      this.battle.addCommand(0, { t: 'farmer', c: c });
+      this.farmerMode = false;
+      return;
+    }
+    if (this.selected) {
+      if (!(this.selected.from === 'board' && c === this.selected.idx)) this.tryDrop(this.selected, c);
+      this.selected = null;
+      return;
+    }
+    if (B3.cellUnit[c]) this.selected = { from: 'board', idx: c };
+    return;
+  }
+  else if (id.indexOf('bench:') === 0) {
+    var hi = +id.slice(6), B4 = this.battle.boards[0];
+    if (!B4.bench[hi]) return;
+    this.selected = this.isPicked('bench', hi) ? null : { from: 'bench', idx: hi };
+    return;
+  }
+  else if (id === 'board-cell') { return; }
 };
 
 module.exports = { Game: Game };

@@ -1,21 +1,19 @@
 'use strict';
-// 本地存档：设置和战绩。带版本号，版本对不上时不读旧数据，避免用错结构把游戏弄崩。
+// 本地存档读取。字段迁移由 meta.normalize 统一负责；这里只做 JSON 解析和版本保护。
 var KEY = 'zyad_save';
-var VERSION = 1;
+var VERSION = 3;
 
 function defaults() {
-  return { v: VERSION, difficulty: 'easy', seenHelp: false, plays: 0, wins: 0, bestWave: 0 };
+  return { v: VERSION, coins: 600, stars: 0, plays: 0, wins: 0, bestWave: 0 };
 }
 
 function load(platform) {
   var raw = platform.storageGet(KEY), data;
   if (!raw) return defaults();
   try { data = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return defaults(); }
-  if (!data || data.v !== VERSION) return defaults();
-  var out = defaults(), k;
-  for (k in out) if (data[k] !== undefined && typeof data[k] === typeof out[k]) out[k] = data[k];
-  if (out.difficulty !== 'easy' && out.difficulty !== 'normal') out.difficulty = 'easy';
-  return out;
+  if (!data || typeof data !== 'object') return defaults();
+  if (typeof data.v === 'number' && data.v > VERSION) return defaults();
+  return data;
 }
 
 function save(platform, data) {

@@ -4,7 +4,7 @@
   "private": true,
   "description": "守阿斗（暂定名）—— 文字合成守城对战微信小游戏，可玩原型",
   "scripts": {
-    "test": "node test/run.js && node test/ui.js",
+    "test": "node test/run.js && node test/meta.js && node test/expand.js && node test/ui.js",
     "lint": "node tools/lint-core.js && node tools/lint-es5.js",
     "sim": "node tools/sim.js 12",
     "tune": "node tools/tune.js",

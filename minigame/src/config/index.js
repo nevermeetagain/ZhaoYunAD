@@ -4,45 +4,26 @@ var units = require('./units.js');
 var enemies = require('./enemies.js');
 var maps = require('./maps.js');
 var eco = require('./economy.js');
+var meta = require('./meta.js');
 
-var CONFIG_VERSION = '0.1.0';
+var CONFIG_VERSION = '0.4.0';
 
-// 标出路线经过的格子（这些格子不能放单位）。路线由水平或垂直的线段首尾相连。
-function markPathCells(map) {
-  var cells = new Array(map.cols * map.rows), p, s, a, b, i;
-  for (i = 0; i < cells.length; i++) cells[i] = false;
-  for (p = 0; p < map.paths.length; p++) {
-    var pts = map.paths[p];
-    for (s = 0; s < pts.length - 1; s++) {
-      a = pts[s]; b = pts[s + 1];
-      // 线段经过的格子全部标为路径：起点向下取整，终点向上取整，被擦到一角的格子也算。
-      if (a[0] === b[0]) {
-        var col = Math.floor(a[0] / 1000);
-        for (i = Math.max(0, Math.floor(Math.min(a[1], b[1]) / 1000)); i < Math.min(map.rows, Math.ceil(Math.max(a[1], b[1]) / 1000)); i++) cells[i * map.cols + col] = true;
-      } else {
-        var row = Math.floor(a[1] / 1000);
-        for (i = Math.max(0, Math.floor(Math.min(a[0], b[0]) / 1000)); i < Math.min(map.cols, Math.ceil(Math.max(a[0], b[0]) / 1000)); i++) cells[row * map.cols + i] = true;
-      }
-    }
-  }
-  map.pathCells = cells;
-}
+// 每种攻击方式一个编号，从 0 开始不重复（电脑算格子覆盖率时用它做缓存下标）
+var coverId = 0;
+units.TROOP_ORDER.forEach(function (t) { units.TROOPS[t].coverId = coverId++; });
+units.HERO_ORDER.forEach(function (h) { units.HEROES[h].coverId = coverId++; });
 
-var mapById = {};
-maps.MAP_ORDER.forEach(function (id) {
-  var map = maps.MAPS[id];
-  markPathCells(map);
-  var placeable = 0;
-  for (var i = 0; i < map.pathCells.length; i++) if (!map.pathCells[i]) placeable++;
-  map.placeable = placeable;
-  mapById[id] = map;
-});
+// 五种品质的顺序：白→绿→蓝→紫→金。武器实例上的 q 用这里的字符串。
+units.qualityOrder = ['white', 'green', 'blue', 'purple', 'gold'];
+units.QUALITY_COLORS = { white: '#e8e8e8', green: '#7acb6a', blue: '#5aa8e8', purple: '#b078e8', gold: '#f0b840' };
+units.QUALITY_NAMES = { white: '白', green: '绿', blue: '蓝', purple: '紫', gold: '金' };
 
 module.exports = {
   version: CONFIG_VERSION,
   units: units,
   enemies: enemies,
   eco: eco,
+  meta: meta,
   MAP_ORDER: maps.MAP_ORDER,
-  MAPS: mapById
+  MAPS: maps.MAPS
 };

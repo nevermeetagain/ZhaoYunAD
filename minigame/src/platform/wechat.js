@@ -77,10 +77,23 @@ WechatPlatform.prototype.vibrate = function () {
 
 // 分享：只提供中性的转发入口，不带任何奖励（微信禁止用奖励诱导分享）。
 WechatPlatform.prototype.setupShare = function (title) {
+  this.shareTitle = title;
   try {
     wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage'] });
     wx.onShareAppMessage(function () { return { title: title }; });
   } catch (e) { /* 低版本基础库不支持 */ }
+};
+
+// 只提供中性转发，不承诺体力、刀币或道具奖励。
+WechatPlatform.prototype.share = function (title) {
+  try {
+    wx.shareAppMessage({ title: title || this.shareTitle || '守阿斗：文字合成守城' });
+    return true;
+  } catch (e) { return false; }
+};
+
+WechatPlatform.prototype.copyText = function (text) {
+  try { wx.setClipboardData({ data: String(text) }); return true; } catch (e) { return false; }
 };
 
 module.exports = { WechatPlatform: WechatPlatform };

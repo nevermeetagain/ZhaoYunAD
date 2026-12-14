@@ -6,7 +6,7 @@ var Battle = require('./battle.js').Battle;
 
 // replay 的结构见 Battle.prototype.getReplay。onTick 每推进一帧被调用一次。
 function runReplay(replay, onTick) {
-  var battle = new Battle(cfg, { seed: replay.seed, mapId: replay.mapId, controllers: replay.controllers });
+  var battle = new Battle(cfg, { seed: replay.seed, mapId: replay.mapId, controllers: replay.controllers, loadouts: replay.loadouts, replayMeta: replay.replayMeta });
   var next = 0, cmds = replay.cmds;
   while (!battle.ended && battle.tick < 40000) {
     while (next < cmds.length && cmds[next][0] <= battle.tick + 1) {

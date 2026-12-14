@@ -65,7 +65,12 @@ WebPlatform.prototype.debugOptions = function () {
   return out;
 };
 
-WebPlatform.prototype.now = function () { return (window.performance && performance.now) ? performance.now() : Date.now(); };
+// 把游戏对象挂到 window.__zyad 上，方便在浏览器控制台里查看局面（微信版没有这个）
+WebPlatform.prototype.expose = function (game) { window.__zyad = game; };
+
+// 网页版：帧间隔和存档时间都用真实时钟。以前这里用 performance.now()（页面启动后的毫秒数），
+// 会把"上次玩的页面运行时长"存进存档，下次打开时被当成时间回拨，体力永远不恢复。
+WebPlatform.prototype.now = function () { return Date.now(); };
 WebPlatform.prototype.requestFrame = function (cb) { requestAnimationFrame(cb); };
 
 WebPlatform.prototype.onTouchStart = function (cb) { this._down = cb; };
@@ -86,5 +91,12 @@ WebPlatform.prototype.storageSet = function (key, value) {
 
 WebPlatform.prototype.vibrate = function () { /* 网页没有震动 */ };
 WebPlatform.prototype.setupShare = function () { /* 网页没有分享 */ };
+WebPlatform.prototype.share = function () { return false; };
+WebPlatform.prototype.copyText = function (text) {
+  try {
+    if (navigator.clipboard) { navigator.clipboard.writeText(text); return true; }
+  } catch (e) { /* 忽略 */ }
+  return false;
+};
 
 module.exports = { WebPlatform: WebPlatform };

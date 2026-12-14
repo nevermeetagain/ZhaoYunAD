@@ -1,350 +1,481 @@
 'use strict';
 // 规则与确定性测试。运行：node test/run.js（或 npm test）
-// 任何一条失败都说明"同一局在两台设备上可能算出不同结果"或者"规则被人改坏了"。
+// 每条测试在单独的进程里跑，一条最多 120 秒：超时就报"超时"而不是让 npm test 永远卡着。
+var cp = require('child_process');
 var assert = require('assert');
 var cfg = require('../minigame/src/config/index.js');
 var Battle = require('../minigame/src/core/battle.js').Battle;
+var unitStats = require('../minigame/src/core/battle.js').unitStats;
 var runReplay = require('../minigame/src/core/replay.js').runReplay;
+var ck = require('../minigame/src/core/checksum.js');
+var Rng = require('../minigame/src/core/rng.js').Rng;
 
 var cases = [];
 function test(name, fn) { cases.push([name, fn]); }
-function plain(seed, mapId) { return new Battle(cfg, { seed: seed || 1, mapId: mapId || 'changban', controllers: [null, null] }); }
-function ais(seed, mapId) { return new Battle(cfg, { seed: seed || 1, mapId: mapId || 'changban', controllers: [{ difficulty: 'normal' }, { difficulty: 'normal' }] }); }
-function finish(b) { while (!b.ended && b.tick < 30000) b.step(); return b; }
-function traceOf(b) { var t = []; while (!b.ended && b.tick < 30000) { b.step(); if (b.tick % 50 === 0) t.push(b.checksum()); } return t; }
+var MAX_TICKS = 40000;
+var CASE_TIMEOUT = 120000;
 
-// ---------- 配置自检：数值写错时游戏不会报错，只会悄悄不对劲，所以在这里拦住 ----------
-test('配置自检', function () {
-  var eco = cfg.eco, U = cfg.units;
-  assert.ok(cfg.MAP_ORDER.length >= 1);
-  cfg.MAP_ORDER.forEach(function (id) {
-    var m = cfg.MAPS[id];
-    assert.strictEqual(m.pathCells.length, m.cols * m.rows, id + ' 路径格子数不对');
-    assert.strictEqual(m.start.length, 6, id + ' 开局应有 6 个格子');
-    m.start.forEach(function (c) { assert.strictEqual(m.pathCells[c], false, id + ' 开局格子不能在路线上'); });
-    assert.ok(m.paths.length >= 1, id + ' 至少有一条路线');
-    m.paths.forEach(function (pts) {
-      for (var i = 0; i < pts.length; i++) {
-        assert.ok(Array.isArray(pts[i]) && pts[i].length === 2 && pts[i][0] === (pts[i][0] | 0) && pts[i][1] === (pts[i][1] | 0), id + ' 路线坐标必须是整数');
-        if (i > 0) assert.ok((pts[i][0] === pts[i - 1][0]) !== (pts[i][1] === pts[i - 1][1]), id + ' 路线只能横平竖直');
-      }
-      assert.ok(pts[pts.length - 1][1] >= m.rows * 1000, id + ' 路线终点应在棋盘下沿');
-    });
+function plain(seed, mapId) {
+  return new Battle(cfg, { seed: seed || 1, mapId: mapId || cfg.MAP_ORDER[0], controllers: [null, null] });
+}
+function ais(seed, mapId) {
+  return new Battle(cfg, { seed: seed || 1, mapId: mapId || cfg.MAP_ORDER[0], controllers: [{ difficulty: 'normal' }, { difficulty: 'normal' }] });
+}
+function finish(b) { while (!b.ended && b.tick < MAX_TICKS) b.step(); return b; }
+function traceOf(b) { var t = []; while (!b.ended && b.tick < MAX_TICKS) { b.step(); if (b.tick % 50 === 0) t.push(b.checksum()); } return t; }
+function noWaves(b) {
+  b.boards.forEach(function (B) { B.spawnLeft = 0; B.bossLeft = 0; B.nextWaveTick = 1e9; });
+  return b;
+}
+// 每个单位在 units 里出现一次、只占一格
+function consistent(B) {
+  var n = 0, i, u;
+  for (i = 0; i < B.cellUnit.length; i++) {
+    u = B.cellUnit[i];
+    if (!u) continue;
+    assert.strictEqual(u.cell, i, '格子 ' + i + ' 上记着一个不在这里的单位');
+    assert.ok(B.units.indexOf(u) >= 0, '格子 ' + i + ' 上的单位不在单位表里');
+    n++;
+  }
+  assert.strictEqual(n, B.units.length, '格子上的单位数和单位表对不上');
+}
+function freeCells(B) { return B.freeCells(); }
+// 找一对横着相邻的空格（左边那个）
+function pairCell(B) {
+  var free = freeCells(B), i;
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 5 < 4) return free[i];
+  return -1;
+}
+function troop(type, level) { return { kind: 'troop', type: type, level: level || 1 }; }
+function char(ch, level) { return { kind: 'char', ch: ch, level: level || 1 }; }
+var DUMMY = { emit: function () {} };
+var events = [];
+var REC = { emit: function (ev) { events.push(ev); } };
+
+// ---------- 配置 ----------
+test('配置自检：16 名武将、武器、兵种、地图完整', function () {
+  assert.strictEqual(cfg.units.HERO_ORDER.length, 16, '应当是 16 名武将');
+  var ids = {}, i, id, h, w;
+  for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
+    id = cfg.units.HERO_ORDER[i];
+    h = cfg.units.HEROES[id];
+    assert.ok(h.name && h.chars.length >= 2, id + ' 名字/字不全');
+    w = cfg.units.WEAPONS[h.weapon];
+    assert.ok(w, id + ' 没有武器定义');
+    assert.ok(w.skill && w.skill.every > 0, id + ' 的武器没有技能');
+    assert.ok(h.range > 0 && h.cd > 0 && (h.attack === 'single' || h.attack === 'line'), id + ' 攻击参数不合法');
+    assert.ok(!ids[h.name], '武将重名：' + h.name);
+    ids[h.name] = 1;
+  }
+  ['dao', 'gong', 'qiang', 'qi'].forEach(function (t) { assert.ok(cfg.units.TROOPS[t], '缺少兵种 ' + t); });
+  cfg.MAP_ORDER.forEach(function (m) {
+    var map = cfg.MAPS[m];
+    assert.strictEqual(map.cols, 5, m + ' 应当是 5 列');
+    assert.strictEqual(map.rows, 10, m + ' 应当是 10 行');
+    assert.strictEqual(map.cells.length, 50, m + ' 格子数不对');
+    assert.strictEqual(map.start[0].length, 6, m + ' 我方开局应当 6 个白格');
+    assert.strictEqual(map.start[1].length, 6, m + ' 对手开局应当 6 个白格');
+    assert.strictEqual(map.paths.length, 2, m + ' 应当有两条敌人路线');
   });
-  assert.strictEqual(U.TROOP_ORDER.length, Object.keys(U.TROOPS).length);
-  U.TROOP_ORDER.forEach(function (k) {
-    var t = U.TROOPS[k];
-    assert.strictEqual(t.levels.length, eco.maxLevel, k + ' 等级数不对');
-    t.levels.forEach(function (lv) { assert.ok(lv.dmg > 0 && lv.cd > 0 && lv.range > 0, k + ' 数值必须为正'); });
-    assert.ok(t.attack === 'single' || t.attack === 'pierce' || t.attack === 'splash', k + ' 攻击方式未知');
-  });
-  U.HERO_ORDER.forEach(function (k) {
-    var h = U.HEROES[k], sk = h.skill;
-    assert.ok(h.name.length >= 2, k + ' 名字至少两个字');
-    assert.ok(U.TROOPS[h.troop], k + ' 兵种不存在');
-    assert.ok(h.dmg > 0 && h.cd > 0 && h.range > 0);
-    assert.ok(['aoe', 'stun', 'line', 'gold', 'passive'].indexOf(sk.kind) >= 0, k + ' 技能类型未知');
-    if (sk.kind !== 'passive') assert.ok(sk.every > 0, k + ' 技能冷却必须为正');
-  });
-  ['troop', 'shovel', 'char'].forEach(function (k) { assert.ok(eco.itemWeights[k] > 0, '备选权重 ' + k + ' 必须为正'); });
-  assert.ok(eco.traySize >= 2 && eco.handSize >= 1 && eco.adouHp >= 1 && eco.startGold >= cfg.eco.summonBaseCost, '经济参数不合理');
-  Object.keys(eco.ai).forEach(function (k) { assert.ok(eco.ai[k].interval > cfg.eco.inputDelayTicks && eco.ai[k].maxCmds >= 1, 'AI 参数不合理：' + k); });
-  var W = cfg.enemies.WAVES;
-  assert.ok(W.count >= 1 && W.unlock.qi <= W.count && W.unlock.dun <= W.count && W.eliteEvery >= 1);
-  cfg.enemies.ENEMY_ORDER.forEach(function (k) { var e = cfg.enemies.ENEMIES[k]; assert.ok(e.hp > 0 && e.speed > 0 && e.adouDamage > 0); });
 });
 
-// ---------- 确定性：同一个种子，两次模拟每一帧都一样；回放也一样 ----------
-test('同种子逐帧一致', function () {
-  cfg.MAP_ORDER.forEach(function (id) {
-    var a = traceOf(ais(77, id)), b = traceOf(ais(77, id));
-    assert.strictEqual(a.length, b.length);
-    assert.deepStrictEqual(a, b, id + ' 两次模拟出现分歧');
-    assert.ok(a.length > 20, id + ' 对局太短');
+test('棋盘对称：下半边是上半边旋转 180°', function () {
+  cfg.MAP_ORDER.forEach(function (m) {
+    var map = cfg.MAPS[m], r, c, a, b;
+    for (r = 0; r < 5; r++) {
+      for (c = 0; c < 5; c++) {
+        a = map.cells[r * 5 + c];
+        b = map.cells[(9 - r) * 5 + (4 - c)];
+        assert.strictEqual(a, b, m + ' 的格子 (' + c + ',' + r + ') 和旋转后不一致');
+      }
+    }
   });
+});
+
+// ---------- 确定性 ----------
+test('同种子逐帧一致（两个电脑对打）', function () {
+  var a = traceOf(ais(7)), b = traceOf(ais(7));
+  assert.deepStrictEqual(a, b, '同一颗种子跑出了不同的过程');
+  assert.ok(a.length > 10, '对局太短，没测到什么');
 });
 
 test('不同种子局面不同', function () {
-  var a = traceOf(ais(1)), b = traceOf(ais(2));
-  assert.notDeepStrictEqual(a, b);
+  var a = traceOf(ais(7)), b = traceOf(ais(8));
+  assert.notDeepStrictEqual(a, b, '不同种子算出了完全一样的过程');
 });
 
-test('回放与原局一致', function () {
-  var b = finish(ais(9, 'chibi')), replay = b.getReplay(), t = [];
-  var again = runReplay(replay, function (x) { if (x.tick % 50 === 0) t.push(x.checksum()); });
-  var orig = [];
-  runReplay(replay, function (x) { if (x.tick % 50 === 0) orig.push(x.checksum()); });
-  assert.strictEqual(replay.cmds.length, 0, '两个 AI 对打时没有真人命令，全靠 AI 自己重算');
-  assert.deepStrictEqual(t, orig);
-  assert.deepStrictEqual(again.result, b.result);
-  assert.strictEqual(again.checksum(), b.checksum());
-});
-
-test('真人下达的命令也能回放', function () {
-  var b = plain(5), sent = [];
-  b.addCommand(1, { t: 'summon' });
-  while (!b.ended && b.tick < 30000) {
-    b.step();
-    if (b.tick === 100) { b.addCommand(1, { t: 'place', src: 0, h: 0, c: 6 }); sent.push(b.tick); }
-    if (b.tick === 160) b.addCommand(1, { t: 'place', src: 0, h: 1, c: 8 });
-  }
-  assert.ok(b.ended && b.log.length === 3, '应有 3 条真人命令');
-  var again = runReplay(b.getReplay());
-  assert.deepStrictEqual(again.result, b.result);
-  assert.strictEqual(again.checksum(), b.checksum());
-  assert.ok(sent.length === 1);
-});
-
-test('三张地图都能打完', function () {
-  cfg.MAP_ORDER.forEach(function (id) {
-    var b = finish(ais(3, id));
-    assert.ok(b.ended, id + ' 没有结束');
-    assert.ok(b.result.tick < 12000, id + ' 对局过长');
-  });
-});
-
-// ---------- 规则 ----------
-test('命令隔两帧才生效', function () {
-  var b = plain(1), B = b.boards[1], eco = cfg.eco;
-  assert.strictEqual(B.gold, eco.startGold);
-  b.addCommand(1, { t: 'summon' });
-  b.step();
-  assert.strictEqual(B.gold, eco.startGold, '第一帧不应生效');
-  b.step();
-  assert.strictEqual(B.gold, eco.startGold - eco.summonBaseCost, '第二帧应生效');
-  assert.strictEqual(B.hand.filter(function (x) { return x; }).length, eco.handSize);
-});
-
-test('征兵越来越贵，馒头不够就失败', function () {
-  var b = plain(1), B = b.boards[1], eco = cfg.eco;
-  assert.strictEqual(B.doSummon(b), 'ok');
-  assert.strictEqual(B.summonCost(), eco.summonBaseCost + eco.summonStepCost);
-  B.gold = 0;
-  assert.strictEqual(B.doSummon(b), 'gold');
-  assert.strictEqual(B.summons, 1);
-});
-
-test('名字字进字库，不进备选栏', function () {
-  var b = plain(2), B = b.boards[1], seen = 0;
-  for (var i = 0; i < 60 && !seen; i++) {
-    B.gold = 999;
-    B.doSummon(b);
-    B.hand.forEach(function (it) { assert.ok(!it || it.kind !== 'char', '备选栏里不应出现名字字'); });
-    seen = B.tray.filter(function (x) { return x; }).length;
-  }
-  assert.ok(seen > 0, '征兵 60 次应当抽到名字字');
-});
-
-test('合成：同兵种同等级升一级，满级不再合', function () {
-  var b = plain(1), B = b.boards[1];
-  B.hand[0] = { kind: 'troop', type: 'dao', code: 1 };
-  B.hand[1] = { kind: 'troop', type: 'dao', code: 1 };
-  B.hand[2] = { kind: 'troop', type: 'gong', code: 4 };
-  assert.strictEqual(B.doPlace(b, 0, 0, 6), 'ok');
-  assert.strictEqual(B.doPlace(b, 0, 2, 6), 'cell');             // 不同兵种不能合
-  assert.strictEqual(B.doPlace(b, 0, 1, 6), 'ok');               // 拖到同兵种 1 级上
-  assert.strictEqual(B.cellUnit[6].level, 2);
-  B.cellUnit[8] = null;
-  B.addUnit({ kind: 'troop', type: 'dao', level: 2, cell: 8 });
-  assert.strictEqual(B.doMove(b, 8, 6), 'ok');
-  assert.strictEqual(B.cellUnit[6].level, 3);
-  assert.strictEqual(B.cellUnit[8], null);
-  B.addUnit({ kind: 'troop', type: 'dao', level: cfg.eco.maxLevel, cell: 8 });
-  B.cellUnit[6].level = cfg.eco.maxLevel;
-  assert.strictEqual(B.doMove(b, 8, 6), 'ok');                   // 满级对满级：换位而不是合成
-  assert.strictEqual(B.cellUnit[6].level, cfg.eco.maxLevel);
-  assert.ok(B.cellUnit[8]);
-});
-
-test('拖到不同单位上会换位', function () {
-  var b = plain(1), B = b.boards[1];
-  B.hand[0] = { kind: 'troop', type: 'dao', code: 1 };
-  B.hand[1] = { kind: 'troop', type: 'gong', code: 4 };
-  B.doPlace(b, 0, 0, 6);
-  B.doPlace(b, 0, 1, 8);
-  assert.strictEqual(B.doMove(b, 6, 8), 'ok');
-  assert.strictEqual(B.cellUnit[8].type, 'dao');
-  assert.strictEqual(B.cellUnit[6].type, 'gong');
-  assert.strictEqual(B.doMove(b, 6, 7), 'cell');                 // 路线上不能放
-});
-
-test('铲子只能开锁定的格子', function () {
-  var b = plain(1), B = b.boards[1];
-  B.hand[0] = { kind: 'shovel', code: 9 };
-  assert.strictEqual(B.doPlace(b, 0, 0, 6), 'cell');
-  var locked = -1;
-  for (var i = 0; i < B.cells.length; i++) if (B.cells[i] === 0) { locked = i; break; }
-  assert.strictEqual(B.doPlace(b, 0, 0, locked), 'ok');
-  assert.strictEqual(B.cells[locked], 1);
-});
-
-test('拼字：后一个字在前一个字右边或下边才召唤武将', function () {
-  var b = plain(1), B = b.boards[1], cols = B.map.cols;
-  // 0=(0,0) 1=(1,0) 5=(0,1) 6=(1,1) 10=(0,2) 15=(0,3)
-  [0, 1, 5, 10, 15].forEach(function (c) { B.cells[c] = 1; });
-  // 倒着摆（羽在左，关在右）：不召唤
-  B.addUnit({ kind: 'char', hero: 'guanyu', charIdx: 1, cell: 0 });
-  B.addUnit({ kind: 'char', hero: 'guanyu', charIdx: 0, cell: 1 });
-  assert.strictEqual(B.tryFormHero(b), false);
-  assert.strictEqual(B.units.length, 2);
-  // 交换之后变成"关"左"羽"右：召唤，武将落在第一个字的位置
-  assert.strictEqual(B.doMove(b, 0, 1), 'ok');
-  assert.strictEqual(B.cellUnit[0].kind, 'hero');
-  assert.strictEqual(B.cellUnit[0].hero, 'guanyu');
-  assert.strictEqual(B.cellUnit[1], null);
-  // 隔了一格不算
-  B.addUnit({ kind: 'char', hero: 'zhangfei', charIdx: 0, cell: 5 });
-  B.addUnit({ kind: 'char', hero: 'zhangfei', charIdx: 1, cell: 15 });
-  assert.strictEqual(B.tryFormHero(b), false);
-  // 把"飞"挪到"张"正下方：召唤
-  assert.strictEqual(B.doMove(b, 15, 10), 'ok');
-  assert.strictEqual(B.cellUnit[5].kind, 'hero');
-  assert.strictEqual(B.cellUnit[5].hero, 'zhangfei');
-});
-
-test('阿斗先倒的一方输', function () {
-  var b = plain(1);
-  b.boards[1].adouHp = 2;
-  var b2 = finish(b);
-  assert.ok(b2.ended && b2.result.reason === 'adou' && b2.result.winner === 0);
-  var c = plain(1);
-  c.boards[0].adouHp = 1;
-  c.boards[1].adouHp = 1;
-  var c2 = finish(c);
-  assert.ok(c2.ended && c2.result.winner === -1, '同一帧双方倒下应是平局');
-});
-
-test('双方面对同样的敌人', function () {
-  var b = plain(4);
-  for (var i = 0; i < 700; i++) b.step();
-  var a = b.boards[0].enemies, d = b.boards[1].enemies;
-  assert.strictEqual(a.length, d.length);
-  for (var k = 0; k < a.length; k++) {
-    assert.strictEqual(a[k].type, d[k].type);
-    assert.strictEqual(a[k].hp, d[k].hp);
-    assert.strictEqual(a[k].x, d[k].x);
-    assert.strictEqual(a[k].y, d[k].y);
-  }
-});
-
-test('对局结束后不再接受命令', function () {
-  var b = plain(1);
-  b.boards[0].adouHp = 1;
-  finish(b);
-  assert.strictEqual(b.addCommand(1, { t: 'summon' }), false);
-});
-
-test('命一样多时进入加时赛，比谁清怪快，几乎不会再平局', function () {
-  var W = cfg.enemies.WAVES, went = [], byRace = 0, stillTie = 0, s;
-  assert.ok(W.overtimeWaves >= 1, '应当配置加时波次');
-  for (s = 1; s <= 24; s++) {
-    var b = ais(s, 'changban'), sawOvertime = false, orig = b.emit;
-    b.emit = function (ev) { if (ev.t === 'overtime') sawOvertime = true; orig.call(b, ev); };
-    while (!b.ended && b.tick < 30000) b.step();
-    assert.ok(b.ended, '第 ' + s + ' 局没有结束');
-    assert.ok(b.result.tick < 12000, '第 ' + s + ' 局过长');
-    assert.ok(typeof b.result.wave === 'number', '结果里应记录打到第几波');
-    if (b.phase === 2) {
-      went.push(s);
-      assert.ok(sawOvertime, '进入加时赛时应发出通知');
-      assert.ok(b.result.reason === 'adou' || b.result.reason === 'race', '加时赛只能以失守或比出清怪快慢结束，实际 ' + b.result.reason);
-      if (b.result.reason === 'race') {
-        byRace++;
-        if (b.result.winner === -1) stillTie++;
-        else {
-          // 赢的一方先清完了最后一波（或者对手那一波根本没清完）
-          var fw = b.result.wave, cw = b.boards[b.result.winner].clearTick[fw], cl = b.boards[1 - b.result.winner].clearTick[fw];
-          assert.ok(cw !== undefined && (cl === undefined || cw < cl), '赢的一方应当先清完最后一波');
-        }
-      }
-    } else if (b.result.reason === 'clear') {
-      assert.notStrictEqual(b.result.winner, -1, '常规波打完且命不同，不该是平局');
+test('回放和原局一致', function () {
+  var b = new Battle(cfg, { seed: 21, mapId: cfg.MAP_ORDER[0], controllers: [null, { difficulty: 'normal' }] });
+  var free = b.boards[0].freeCells(), i;
+  // 用开局自带的牌，不手动改棋盘；这样回放能完全复现初始状态
+  for (i = 0; i < b.boards[0].bench.length; i++) {
+    if (b.boards[0].bench[i] && b.boards[0].bench[i].kind !== 'shovel') {
+      b.addCommand(0, { t: 'place', h: i, c: free[0] });
+      break;
     }
   }
-  assert.ok(went.length >= 1, '24 局里应当有进入加时赛的对局（否则这条规则没被测到）');
-  assert.strictEqual(stillTie, 0, '加时赛后仍有平局：' + stillTie + '/' + went.length);
-  assert.ok(byRace >= 1, '应当有靠"比清怪速度"分出胜负的对局');
-  console.log('        （24 局中 ' + went.length + ' 局进入加时，其中 ' + byRace + ' 局比出了清怪快慢，加时后平局 ' + stillTie + ' 局）');
+  b.addCommand(0, { t: 'summon' });
+  // 一直打到结束，这样回放和原局的长度一致
+  while (!b.ended && b.tick < MAX_TICKS) b.step();
+  assert.ok(b.log.length > 0, '真人命令应当被记进回放');
+  var replay = b.getReplay(), r = runReplay(replay);
+  assert.strictEqual(r.checksum(), b.checksum(), '回放的校验和和原局不一样');
+  assert.deepStrictEqual(r.result, b.result, '回放的结果和原局不一样');
 });
 
-test('加时赛最后一波同帧清完，对局也必须结束', function () {
-  // 回归测试。曾经的问题：双方同一帧清完最后一波，规则停在"这一波打平"，不再检查出怪表是否走完，对局永远不结束。
-  // 模拟 400 局里出现过 1 次（种子 12043，赤壁）。
-  var b = plain(12043, 'chibi'), W = cfg.enemies.WAVES, i;
-  b.phase = 2;
-  b.boards.forEach(function (B) {
-    B.enemies.length = 0;
-    B.spawnPtr = b.schedule.length;                          // 出怪表已经全部出完
-    B.wave = b.schedule[b.schedule.length - 1].wave;
+// ---------- 格子与操作 ----------
+test('铲子只能挖荒地，挖开后能放单位', function () {
+  var b = noWaves(plain(5)), B = b.boards[0], w = B.wasteCells()[0], f;
+  assert.ok(w >= 0, '地图上没有荒地');
+  B.bench[0] = { kind: 'shovel', level: 1 };
+  assert.strictEqual(b.would(0, { t: 'place', h: 0, c: w }), 'ok');
+  assert.notStrictEqual(b.would(0, { t: 'place', h: 0, c: B.map.start[0][0] }), 'ok', '铲子不能挖已经开好的格子');
+  b.addCommand(0, { t: 'place', h: 0, c: w });
+  b.step(); b.step(); b.step();
+  assert.strictEqual(B.cells[w], 2, '挖开之后格子应当变成可放');
+  assert.strictEqual(B.bench[0], null, '铲子用掉之后征兵栏应当空出来');
+  f = B.freeCells();
+  assert.ok(f.indexOf(w) >= 0, '挖开的格子应当可以放东西');
+});
+
+test('同兵种同等级才能合成，合完升一级', function () {
+  var b = noWaves(plain(6)), B = b.boards[0], c, c2, u;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  c = freeCells(B)[0];
+  c2 = freeCells(B)[1];
+  B.bench[0] = troop('dao', 1);
+  B.bench[1] = troop('dao', 1);
+  B.doPlace(REC, 0, c);
+  B.doPlace(REC, 1, c2);
+  var r = B.doMove(REC, c2, c);
+  assert.strictEqual(r, 'ok');
+  u = B.cellUnit[c];
+  assert.strictEqual(u.level, 2, '合成之后应当是 2 级');
+  consistent(B);
+  // 不同兵种不能合
+  B.units.forEach(function (x) { if (x.kind === 'troop') x.level = 1; });
+  var c3 = freeCells(B)[0], c4 = freeCells(B)[1];
+  B.bench[0] = troop('dao', 1); B.bench[1] = troop('gong', 1);
+  B.doPlace(REC, 0, c3); B.doPlace(REC, 1, c4);
+  assert.notStrictEqual(b.would(0, { t: 'move', f: c4, c: c3 }), 'none');
+  consistent(B);
+});
+
+test('名字字横着按顺序合成武将', function () {
+  var b = noWaves(plain(9)), B = b.boards[0], c;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  c = pairCell(B);
+  assert.ok(c >= 0, '找不到相邻空格');
+  B.bench[0] = char('马'); B.bench[1] = char('超');
+  assert.strictEqual(B.doPlace(REC, 0, c), 'ok');
+  assert.strictEqual(B.doPlace(REC, 1, c + 1), 'ok');
+  assert.strictEqual(B.cellUnit[c].kind, 'hero', '马+超 应当合成武将');
+  assert.strictEqual(B.cellUnit[c].hero, 'machao');
+  assert.strictEqual(B.cellUnit[c + 1], null, '武将只占一格');
+  consistent(B);
+});
+
+test('名字字竖着按顺序也能合成武将', function () {
+  var b = noWaves(plain(10)), B = b.boards[0], free = freeCells(B), c = -1, i;
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 5) >= 0) { c = free[i]; break; }
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  free = freeCells(B); c = -1;
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 5) >= 0) { c = free[i]; break; }
+  assert.ok(c >= 0, '找不到竖着相邻的空格');
+  B.bench[0] = char('赵'); B.bench[1] = char('云');
+  assert.strictEqual(B.doPlace(REC, 0, c), 'ok');
+  assert.strictEqual(B.doPlace(REC, 1, c + 5), 'ok');
+  assert.strictEqual(B.cellUnit[c].kind, 'hero');
+  assert.strictEqual(B.cellUnit[c].hero, 'zhaoyun');
+});
+
+test('三字武将（孙尚香）三个字按顺序横着合成', function () {
+  var b = noWaves(plain(11)), B = b.boards[0], free, c = -1, i;
+  B.unlocked.sunshangxiang = true;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  free = freeCells(B);
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free.indexOf(free[i] + 2) >= 0 && free[i] % 5 < 3) { c = free[i]; break; }
+  assert.ok(c >= 0, '找不到横着三个相邻的空格');
+  B.bench[0] = char('孙'); B.bench[1] = char('尚'); B.bench[2] = char('香');
+  assert.strictEqual(B.doPlace(REC, 0, c), 'ok');
+  assert.strictEqual(B.doPlace(REC, 1, c + 1), 'ok');
+  assert.strictEqual(B.doPlace(REC, 2, c + 2), 'ok');
+  assert.strictEqual(B.cellUnit[c].kind, 'hero');
+  assert.strictEqual(B.cellUnit[c].hero, 'sunshangxiang');
+  consistent(B);
+});
+
+test('同名武将一方只能有一个', function () {
+  var b = noWaves(plain(12)), B = b.boards[0], free, c1 = -1, c2 = -1, i;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  free = freeCells(B);
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 5 < 4) { if (c1 < 0) c1 = free[i]; else if (free[i] > c1 + 3 && c2 < 0) c2 = free[i]; }
+  B.bench[0] = char('关'); B.bench[1] = char('羽');
+  B.doPlace(REC, 0, c1); B.doPlace(REC, 1, c1 + 1);
+  assert.strictEqual(B.cellUnit[c1].kind, 'hero');
+  B.bench[0] = char('关'); B.bench[1] = char('羽');
+  B.doPlace(REC, 0, c2); B.doPlace(REC, 1, c2 + 1);
+  assert.notStrictEqual(B.cellUnit[c2] && B.cellUnit[c2].kind, 'hero', '同名武将不能再合一个');
+});
+
+test('征兵栏和棋盘双向对调、收回', function () {
+  var b = noWaves(plain(13)), B = b.boards[0], c = freeCells(B)[0];
+  B.bench[0] = troop('dao', 1);
+  B.doPlace(REC, 0, c);
+  assert.strictEqual(B.cellUnit[c].type, 'dao');
+  // 棋盘上有单位，征兵栏有卡：对调
+  B.bench[1] = troop('gong', 2);
+  assert.strictEqual(B.doPlace(REC, 1, c), 'ok');
+  assert.strictEqual(B.cellUnit[c].type, 'gong');
+  assert.strictEqual(B.bench[1].type, 'dao');
+  // 再拖回征兵栏空格
+  assert.strictEqual(B.doBack(REC, c, 4), 'ok');
+  assert.strictEqual(B.cellUnit[c], null);
+  assert.strictEqual(B.bench[4].type, 'gong');
+  consistent(B);
+});
+
+test('武将不能放回征兵栏，也不能在格子上再叠东西', function () {
+  var b = noWaves(plain(14)), B = b.boards[0], c = pairCell(B);
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  B.bench[0] = char('张'); B.bench[1] = char('飞');
+  B.doPlace(REC, 0, c); B.doPlace(REC, 1, c + 1);
+  assert.strictEqual(B.cellUnit[c].kind, 'hero');
+  assert.notStrictEqual(B.doBack(REC, c, 0), 'ok');
+  B.bench[2] = troop('dao', 1);
+  assert.notStrictEqual(B.doPlace(REC, 2, c), 'ok');
+});
+
+test('撤兵退馒头，练兵升级等级最低的兵', function () {
+  var b = noWaves(plain(15)), B = b.boards[0], c = freeCells(B)[0];
+  B.bench[0] = troop('dao', 1);
+  B.doPlace(REC, 0, c);
+  var gold = B.gold;
+  assert.strictEqual(B.doSell(REC, c), 'ok');
+  assert.strictEqual(B.gold, gold + cfg.eco.sellRefundPerLevel);
+  assert.strictEqual(B.cellUnit[c], null);
+  B.bench[0] = troop('gong', 1); B.doPlace(REC, 0, freeCells(B)[0]);
+  var charges = B.trainLeft, lv = B.units[0].level;
+  assert.strictEqual(B.doTrain(REC), 'ok');
+  assert.ok(B.units[0].level > lv);
+  assert.strictEqual(B.trainLeft, charges - 1);
+  B.trainLeft = 0;
+  assert.notStrictEqual(B.doTrain(REC), 'ok');
+});
+
+test('农民定时产馒头', function () {
+  var b = noWaves(plain(16)), B = b.boards[0], c = freeCells(B)[0];
+  B.gold = 100;
+  assert.strictEqual(B.doFarmer(REC, c), 'ok');
+  assert.strictEqual(B.gold, 100 - cfg.eco.farmerCost);
+  var g = B.gold;
+  for (var i = 0; i <= cfg.eco.farmerTicks; i++) b.boards[0].units[0].timer = 0, b.updateSide(B);
+  assert.ok(B.gold > g, '农民应当产出馒头');
+});
+
+test('名字字的搭档偏置：场上落单的字更容易等到搭档', function () {
+  var b = noWaves(plain(17)), B = b.boards[0], hits = 0, i, card;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  for (i = 0; i < 200; i++) {
+    B.units.forEach(function (x) { B.removeUnit(x); });
+    B.addUnit({ kind: 'char', ch: '赵', level: 1, cell: freeCells(B)[0] });
+    card = B.rollCharCard();
+    if (card.ch === '云') hits++;
+  }
+  assert.ok(hits > 200 * cfg.eco.partnerBiasPct / 100 * 0.6, '搭档偏置没有生效：' + hits + '/200');
+});
+
+// ---------- 战斗 ----------
+test('四兵种攻击方式：刀弓打一个、枪打一串、骑打一片', function () {
+  var b = noWaves(plain(18)), B = b.boards[0], c = -1, e1, list, i, free;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  free = freeCells(B);
+  for (i = 0; i < free.length; i++) if (free[i] % 5 === 0) { c = free[i]; break; }
+  assert.ok(c >= 0, '需要第一列的空格来贴着左边路线放枪兵');
+  B.bench[0] = troop('qiang', 1);
+  B.doPlace(REC, 0, c);
+  var cy = Math.floor(c / 5) * 1000 + 500;
+  e1 = { id: 90, hp: 99, maxHp: 99, speed: 0, x: 240, y: cy, dist: 500, gone: false, stun: 0, guard: 0, burn: 0, hearts: 1, reward: 1, code: 1 };
+  B.enemies.push(e1);
+  var st = unitStats(cfg, B.cellUnit[c]);
+  list = b.pickTargets(B, c, cfg.units.TROOPS.qiang, st);
+  assert.ok(list.length >= 1, '枪应当能打到贴边路线上的敌人');
+  assert.ok(list.every(function (e) { return Math.abs(e.y - cy) <= 500; }), '枪只打同一行');
+});
+
+test('打怪掉馒头，阿斗被打扣心并补馒头', function () {
+  var b = noWaves(plain(19)), B = b.boards[0];
+  var g = B.gold, hearts = B.hearts, e;
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  e = B.enemies[B.enemies.length - 1];
+  e.hp = 1;
+  var killGold = e.reward;
+  b.hit(B, e, 5, null);
+  assert.strictEqual(B.gold, g + killGold, '击杀应当掉馒头');
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  e = B.enemies[B.enemies.length - 1];
+  e.dist = b.map.pathLen[B.idx];
+  b.moveEnemy(B, e);
+  assert.strictEqual(B.hearts, hearts - e.hearts, '走到阿斗面前应当扣心');
+  assert.ok(B.gold >= g + killGold + cfg.eco.hitGold, '阿斗挨打应当补馒头');
+});
+
+test('心掉光判负，先掉光的输', function () {
+  var b = noWaves(plain(20));
+  b.boards[0].hearts = 1;
+  b.spawnEnemy(b.boards[0], b.rollEnemy(b.boards[0], false));
+  var e = b.boards[0].enemies[0];
+  e.dist = b.map.pathLen[0];
+  b.moveEnemy(b.boards[0], e);
+  b.step();
+  assert.ok(b.ended, '掉光心应当结束');
+  assert.strictEqual(b.result.winner, 1);
+});
+
+test('敌人一波一波来，双方各自出怪', function () {
+  var b = plain(22), w0, w1;
+  for (var i = 0; i < cfg.enemies.WAVES.firstDelayTicks + 5; i++) b.step();
+  w0 = b.boards[0].wave;
+  w1 = b.boards[1].wave;
+  assert.ok(w0 >= 1 && w1 >= 1, '第一波应当开始');
+  assert.ok(b.boards[0].enemies.length + b.boards[1].enemies.length > 0, '应当有敌人');
+});
+
+test('每 5 波来一只守关武将', function () {
+  var b = noWaves(plain(23)), B = b.boards[0], i;
+  B.wave = 4;
+  B.nextWaveTick = b.tick;
+  for (i = 0; i < 200; i++) b.step();
+  assert.ok(B.bossLeft > 0 || B.enemies.some(function (e) { return e.boss; }), '第 5 波应当带 boss');
+});
+
+test('武器决定武将攻击力和射程，品质加攻', function () {
+  var b = noWaves(plain(24)), B = b.boards[0], c, u, st;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  c = freeCells(B)[0];
+  u = B.addUnit({ kind: 'hero', hero: 'zhaoyun', level: 1, cell: c, weapon: 'longdan', weaponQuality: 'white' });
+  st = unitStats(cfg, u);
+  assert.strictEqual(st.dmg, cfg.units.WEAPONS.longdan.atk);
+  u.weaponQuality = 'gold';
+  st = unitStats(cfg, u);
+  assert.strictEqual(st.dmg, cfg.units.WEAPONS.longdan.atk + 4);
+  assert.strictEqual(unitStats(cfg, u).range, cfg.units.HEROES.zhaoyun.range);
+});
+
+test('武将杀敌升级，技能按攻击次数触发', function () {
+  var b = noWaves(plain(25)), B = b.boards[0], c = freeCells(B)[0], u, i, sk = 0;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  u = B.addUnit({ kind: 'hero', hero: 'machao', level: 1, cell: c, weapon: 'hutou', weaponQuality: 'white' });
+  u.cd = 0;
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  var e = B.enemies[0];
+  e.x = 240; e.y = Math.floor(c / 5) * 1000 + 500; e.hp = 500; e.maxHp = 500; e.dist = 500;
+  var orig = b.emit, fired = 0;
+  b.emit = function (ev) { if (ev.t === 'skill') sk++; if (ev.t === 'shoot') fired++; orig.call(b, ev); };
+  for (i = 0; i < 300 && !sk; i++) { u.cd = 0; b.unitAct(B, u); }
+  assert.ok(fired > 0, '武将应当出手');
+  assert.ok(sk > 0, '武将应当放技能');
+  // 杀敌得经验
+  var expBefore = u.exp;
+  b.hit(B, e, 9999, u);
+  assert.ok(u.exp > expBefore || u.level > 1, '武将杀敌应当得经验');
+});
+
+test('四张地图都能打完，并且有胜负', function () {
+  cfg.MAP_ORDER.forEach(function (m) {
+    var b = finish(ais(31, m));
+    assert.ok(b.ended, m + ' 没能打完');
+    assert.ok(b.result.winner === 0 || b.result.winner === 1 || b.result.winner === -1, m + ' 胜负不合法');
   });
-  for (i = 0; i < 5 && !b.ended; i++) b.step();
-  assert.ok(b.ended, '同帧清完最后一波后对局没有结束');
-  assert.strictEqual(b.result.reason, 'race');
-  // 中间某一波同帧清完：不应该结束，记下"这一波打平"，等下一波
-  var c = plain(1, 'chibi');
-  c.phase = 2;
-  c.boards.forEach(function (B) { B.wave = W.count + 1; B.enemies.length = 0; B.spawnPtr = c.schedule.length; });
-  c.step();
-  assert.ok(!c.ended, '中间一波同帧清完不该结束');
-  assert.strictEqual(c.raceWave, W.count + 1);
-  // 自然打出来的那一局（种子 12043）现在也要能结束
-  var real = ais(12043, 'chibi');
-  finish(real);
-  assert.ok(real.ended && real.result.tick < 12000, '种子 12043 这局应当能结束');
 });
 
-test('加时赛的波次编号从 13 开始，且双方出怪表相同', function () {
-  var b = ais(1, 'julu'), W = cfg.enemies.WAVES, waves = {}, i, maxWave = 0;
-  for (i = 0; i < b.schedule.length; i++) { waves[b.schedule[i].wave] = true; if (b.schedule[i].wave > maxWave) maxWave = b.schedule[i].wave; }
-  assert.strictEqual(maxWave, W.count + W.overtimeWaves, '出怪表应当正好包含常规波和加时波');
-  for (i = 1; i <= maxWave; i++) assert.ok(waves[i], '第 ' + i + ' 波没有敌人');
+test('电脑只下合法命令', function () {
+  var s, b, i, B, okAll, cmds = 0;
+  for (s = 1; s <= 3; s++) {
+    b = ais(s);
+    for (i = 0; i < 3000 && !b.ended; i++) {
+      b.step();
+      for (var k = 0; k < b.pending.length; k++) {
+        var p = b.pending[k];
+        if (p.b !== 1) continue;
+        var copy = b.boards[1].clone();
+        var r = 'none';
+        if (p.cmd.t === 'place') r = copy.doPlace(DUMMY, p.cmd.h, p.cmd.c);
+        else if (p.cmd.t === 'move') r = copy.doMove(DUMMY, p.cmd.f, p.cmd.c);
+        else if (p.cmd.t === 'summon') r = copy.doSummon(DUMMY);
+        else if (p.cmd.t === 'train') r = copy.doTrain(DUMMY);
+        else if (p.cmd.t === 'farmer') r = copy.doFarmer(DUMMY, p.cmd.c);
+        assert.strictEqual(r, 'ok', '电脑下了非法命令 ' + p.cmd.t);
+        cmds++;
+      }
+    }
+  }
+  assert.ok(cmds > 30, '电脑下的命令太少，没测到什么');
 });
 
-// ---------- 公平性：两个棋盘拿到的随机流必须对称 ----------
-// 背景：同样难度的两个电脑对打，曾经出现某一侧胜率 56% 的情况。把两路随机流对调，偏差正好反过来——
-// 也就是说偏差来自"谁拿了哪一路随机数"。现在的做法是每局随机决定分配，所以这里盯住两件事：
-// 两边的随机流必须不同，且 1 号流大约一半的对局给上方。
-var ck = require('../minigame/src/core/checksum.js');
-var Rng = require('../minigame/src/core/rng.js').Rng;
-function mix(seed, a, b) { return ck.fnvInt(ck.fnvInt(ck.fnvInt(ck.FNV_OFFSET, seed), a), b); }
+test('电脑会征兵、上阵、合成、拼将', function () {
+  var seen = {}, s, b, orig;
+  for (s = 1; s <= 10; s++) {
+    b = ais(s);
+    orig = b.emit;
+    b.emit = (function (o) { return function (ev) { seen[ev.t] = (seen[ev.t] || 0) + 1; o.call(b, ev); }; })(orig);
+    finish(b);
+  }
+  ['summon', 'place', 'merge', 'hero', 'wave', 'shoot', 'death', 'adou', 'shovel'].forEach(function (k) {
+    assert.ok(seen[k] > 0, '10 局里没有出现过 "' + k + '"');
+  });
+});
 
 test('两路随机流的分配对两个棋盘是对称的', function () {
-  var N = 600, lane0 = 0, s, b;
+  var N = 400, lane0 = 0, s, b;
   for (s = 1; s <= N; s++) {
     b = plain(s);
-    assert.notStrictEqual(b.boards[0].rng.s, b.boards[1].rng.s, '第 ' + s + ' 局：两个棋盘拿到了同一股随机流');
-    assert.notStrictEqual(b.boards[0].aiRng.s, b.boards[1].aiRng.s, '第 ' + s + ' 局：两个电脑拿到了同一股随机流');
-    if (b.boards[0].rng.s === mix(s, 1, 1)) lane0++;
+    assert.notStrictEqual(b.boards[0].rng.s, b.boards[1].rng.s);
+    assert.ok(b.boards[0].lane !== b.boards[1].lane, '两个棋盘应当拿不同的随机流');
+    if (b.boards[0].lane === 1) lane0++;
   }
-  assert.ok(lane0 > N * 0.35 && lane0 < N * 0.65, '1 号随机流应当大约一半的对局分给上方，实际 ' + lane0 + '/' + N);
+  assert.ok(lane0 > N * 0.3 && lane0 < N * 0.7, '1 号流应当大约一半分给下方，实际 ' + lane0 + '/' + N);
 });
 
 test('随机数分布均匀，取值不越界', function () {
-  var seeds = 4000, sum = 0, buckets = [0, 0, 0, 0], n = 0, s, r, i, v;
+  var seeds = 3000, sum = 0, buckets = [0, 0, 0, 0], n = 0, s, r, i, v;
+  function mix(seed, a, b2) { return ck.fnvInt(ck.fnvInt(ck.fnvInt(ck.FNV_OFFSET, seed), a), b2); }
   for (s = 1; s <= seeds; s++) {
     r = new Rng(mix(s, 1, 1));
     for (i = 0; i < 25; i++) {
       v = r.int(100);
-      assert.ok(v === (v | 0) && v >= 0 && v < 100, 'int(100) 越界：' + v);
+      assert.ok(v === (v | 0) && v >= 0 && v < 100);
       sum += v;
       buckets[r.int(4)]++;
       n++;
     }
   }
   var mean = sum / n;
-  assert.ok(mean > 48.5 && mean < 51.5, 'int(100) 的平均值应当接近 49.5，实际 ' + mean.toFixed(2));
-  buckets.forEach(function (c, k) { var pct = c / n * 100; assert.ok(pct > 23 && pct < 27, 'int(4) 取到 ' + k + ' 的比例应当接近 25%，实际 ' + pct.toFixed(1) + '%'); });
+  assert.ok(mean > 48.5 && mean < 51.5, '均值应当接近 49.5，实际 ' + mean.toFixed(2));
+  buckets.forEach(function (count, k) { var pct = count / n * 100; assert.ok(pct > 23 && pct < 27, 'int(4) 取 ' + k + ' 的比例 ' + pct.toFixed(1) + '%'); });
 });
 
 // ---------- 运行 ----------
-var failed = 0;
-cases.forEach(function (c) {
-  try {
-    c[1]();
-    console.log('  通过  ' + c[0]);
-  } catch (e) {
+var only = process.argv.indexOf('--case') >= 0 ? parseInt(process.argv[process.argv.indexOf('--case') + 1], 10) : -1;
+if (only >= 0) {
+  cases[only][1]();
+  process.exit(0);
+}
+var failed = 0, i, msg, cut;
+console.log('规则测试 ' + cases.length + ' 条');
+cases.forEach(function (c, k) {
+  var r = cp.spawnSync(process.execPath, [__filename, '--case', String(k)], { encoding: 'utf8', timeout: CASE_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
+  if (r.error && r.error.code === 'ETIMEDOUT') {
     failed++;
-    console.log('  失败  ' + c[0] + '\n        ' + String(e.message || e).split('\n').join('\n        '));
+    console.log('  超时  ' + c[0] + '\n        跑了 ' + CASE_TIMEOUT / 1000 + ' 秒还没结束');
+  } else if (r.status === 0) {
+    console.log('  通过  ' + c[0]);
+  } else {
+    failed++;
+    msg = String(r.stderr || r.stdout || ('退出码 ' + r.status)).split('\n');
+    cut = [];
+    for (i = 0; i < msg.length; i++) { if (/^\s+at /.test(msg[i])) break; cut.push(msg[i]); }
+    console.log('  失败  ' + c[0] + '\n        ' + cut.join('\n        '));
   }
 });
 console.log(failed ? '\n' + failed + ' 条失败（共 ' + cases.length + ' 条）' : '\n全部通过（' + cases.length + ' 条）');

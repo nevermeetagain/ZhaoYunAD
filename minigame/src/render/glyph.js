@@ -15,13 +15,14 @@ Glyphs.prototype.setK = function (k) {
 };
 
 // 取（或生成）一张文字小图。text 会按 size 号粗体字、居中画在图上。
+// 字体优先用楷体/宋体，贴近原版的水墨书法；系统没有时退回 serif，最后才是 sans-serif。
 Glyphs.prototype.get = function (text, size, color, stroke) {
   var k = this.k;
-  size = Math.round(size);                     // 同一个字号只存一张图
+  size = Math.round(size);
   var key = text + '|' + size + '|' + color + '|' + (stroke || '');
   var g = this.cache[key];
   if (g) return g;
-  var m = this.mctx, font = 'bold ' + Math.round(size * k) + 'px sans-serif';
+  var m = this.mctx, font = 'bold ' + Math.round(size * k) + 'px "KaiTi","STKaiti","Kaiti SC","SimSun",serif';
   m.font = font;
   var w = Math.ceil(m.measureText(text).width) + Math.ceil(8 * k);
   var h = Math.ceil(size * 1.4 * k);
