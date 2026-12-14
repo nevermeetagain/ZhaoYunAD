@@ -54,13 +54,13 @@ node tools/serve.js
 
 ```powershell
 npm run lint      # 规则代码确定性检查 + ES5 写法检查
-npm test          # 规则 28 + 局外 14 + 扩展 7 + 界面 67，共 116 条
+npm test          # 规则 28 + 局外 14 + 扩展 7 + 界面 70，共 119 条
 npm run sim       # 两个电脑对打 12 局，看时长和胜负
 npm run build:web # 把 minigame/src 打包成 web/bundle.js
 npm run preview   # 本机 8080 端口预览
 ```
 
-最近一次结果：lint 通过；116 条测试全部通过；12 局模拟我方 7 胜 / 对手 5 胜、平均 471 秒、第 11.8 波；网页包 21 个文件 192 KB。
+最近一次结果：lint 通过；119 条测试全部通过；12 局模拟我方 7 胜 / 对手 5 胜、平均 471 秒、第 11.8 波；网页包 21 个文件 199 KB。声音用 WebAudio 现场合成，没有音频文件。
 
 ## 五、代码位置
 

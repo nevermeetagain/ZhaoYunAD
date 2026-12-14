@@ -96,4 +96,55 @@ WechatPlatform.prototype.copyText = function (text) {
   try { wx.setClipboardData({ data: String(text) }); return true; } catch (e) { return false; }
 };
 
+// ---------- 声音：用微信的 WebAudioContext 现场合成，不打包音频文件 ----------
+WechatPlatform.prototype._audio = function () {
+  if (this._ac !== undefined) return this._ac;
+  try { this._ac = wx.createWebAudioContext ? wx.createWebAudioContext() : null; } catch (e) { this._ac = null; }
+  return this._ac;
+};
+WechatPlatform.prototype.audioInit = function () {
+  var ac = this._audio();
+  try { if (ac && ac.resume) ac.resume(); } catch (e) { /* 忽略 */ }
+};
+WechatPlatform.prototype.sound = function (name, volume) {
+  var ac = this._audio(), freqs = { tap: 520, merge: 680, hero: 880, hit: 170, coin: 980, win: 990, lose: 150 };
+  var dur = name === 'hero' || name === 'win' ? 0.34 : 0.12, osc, gain;
+  if (!ac || !volume) return;
+  try {
+    osc = ac.createOscillator();
+    gain = ac.createGain();
+    osc.type = name === 'hit' ? 'sawtooth' : 'sine';
+    osc.frequency.value = freqs[name] || 440;
+    gain.gain.setValueAtTime(0.0001, ac.currentTime);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, 0.16 * volume), ac.currentTime + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start();
+    osc.stop(ac.currentTime + dur + 0.03);
+  } catch (e) { /* 低版本基础库不支持就算了 */ }
+};
+WechatPlatform.prototype.music = function (volume) {
+  var self = this, notes = [392, 440, 523, 440, 349, 392, 294, 349], i = 0;
+  if (this._musicTimer) { clearInterval(this._musicTimer); this._musicTimer = null; }
+  if (!volume) return;
+  this._musicTimer = setInterval(function () {
+    var ac = self._audio(), osc, gain;
+    if (!ac) return;
+    try {
+      osc = ac.createOscillator();
+      gain = ac.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = notes[i++ % notes.length];
+      gain.gain.setValueAtTime(0.0001, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.001, 0.045 * volume), ac.currentTime + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 1.1);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 1.2);
+    } catch (e) { /* 忽略 */ }
+  }, 1200);
+};
+
 module.exports = { WechatPlatform: WechatPlatform };

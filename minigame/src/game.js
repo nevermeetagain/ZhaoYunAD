@@ -77,6 +77,22 @@ Game.prototype.start = function () {
   this.p.requestFrame(frame);
 };
 
+// 声音：第一次点屏幕时再初始化，绕开浏览器的自动播放限制
+Game.prototype.audioReady = function () {
+  if (this.p.audioInit) this.p.audioInit();
+};
+Game.prototype.playSound = function (name) {
+  var v = this.data.settings.sound / 100;
+  if (v <= 0 || !this.p.sound) return;
+  this.audioReady();
+  this.p.sound(name, v);
+};
+Game.prototype.syncMusic = function () {
+  if (!this.p.music) return;
+  if (this.data.settings.music > 0) this.audioReady();
+  this.p.music(this.data.settings.music / 100);
+};
+
 Game.prototype.resize = function () {
   var st = this.p.stage(), s = layout.W / st.width;
   this.canvas.width = Math.round(st.width * st.pixelRatio);
@@ -203,12 +219,14 @@ Game.prototype.onEvent = function (ev) {
     this.addFx({ k: 'spark', x2: ev.x, y2: ev.y, color: 'rgba(240,220,160,0.9)', dur: 260 });
   } else if (ev.t === 'merge') {
     this.addFx({ k: 'ring', b: b, c: ev.c, color: metaCfg.QUALITIES.purple.color, dur: 320 });
+    this.playSound('merge');
   } else if (ev.t === 'shovel') {
     this.addFx({ k: 'ring', b: b, c: ev.c, color: '#8a9a6a', dur: 320 });
   } else if (ev.t === 'hero') {
     name = cfg.units.HEROES[ev.hero].name;
     this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 640 });
     this.addFx({ k: 'text', b: b, c: ev.c, text: '合成武将', color: GOLD, dur: 900 });
+    this.playSound('hero');
     if (b === 0) {
       this.toast('合成武将「' + name + '」！', 1800);
       if (this.data.settings.vibrate) this.p.vibrate();
@@ -228,6 +246,7 @@ Game.prototype.onEvent = function (ev) {
     if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '+1', color: '#8a6a20', dur: 700 });
   } else if (ev.t === 'adou') {
     this.addFx({ k: 'adou', b: b, dur: 420 });
+    this.playSound('hit');
     if (b === 0) this.toast('阿斗被打到了！补 ' + cfg.eco.hitGold + ' 个馒头', 1600);
     else this.toast('对手的阿斗被打到了', 1200);
   } else if (ev.t === 'wave') {
@@ -235,8 +254,10 @@ Game.prototype.onEvent = function (ev) {
     if (b === 0) this.showBanner(ev.n % cfg.enemies.WAVES.bossEvery === 0 ? '第 ' + ev.n + ' 波 · 敌将来袭' : '第 ' + ev.n + ' 波', 1400);
   } else if (ev.t === 'train') {
     this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 360 });
+    this.playSound('coin');
   } else if (ev.t === 'sell') {
     this.addFx({ k: 'text', b: b, c: ev.c, text: '+' + ev.g, color: '#8a6a20', dur: 700 });
+    this.playSound('coin');
   }
 };
 var GOLD = '#d9a63c', GREEN = '#3f9a52';
@@ -329,6 +350,7 @@ Game.prototype.finish = function () {
   }, this.p.now());
   this.result = r;
   this.resultAt = this.p.now() + 1400;
+  this.playSound(r.winner === 0 ? 'win' : 'lose');
   this.drag = null;
   this.selected = null;
   this.persist();
@@ -405,6 +427,7 @@ Game.prototype.hintsFor = function (pick) {
 
 Game.prototype.touchStart = function (pt) {
   if (!pt) return;
+  if (!this._audioStarted) { this._audioStarted = true; this.audioReady(); this.syncMusic(); }
   var x = pt.x * this.sx, y = pt.y * this.sx;
   this.touchId = pt.id;
   this.drag = null;
@@ -481,8 +504,8 @@ Game.prototype.tap = function (x, y) {
   for (i = 0; i < bs.length; i++) {
     b = bs[i];
     if (b.r !== undefined) {
-      if (layout.hitCircle(b, x, y)) { this.action(b.id, b, x, y); return; }
-    } else if (layout.hitRect(b, x, y)) { this.action(b.id, b, x, y); return; }
+      if (layout.hitCircle(b, x, y)) { this.playSound('tap'); this.action(b.id, b, x, y); return; }
+    } else if (layout.hitRect(b, x, y)) { this.playSound('tap'); this.action(b.id, b, x, y); return; }
   }
 };
 
@@ -529,6 +552,23 @@ Game.prototype.action = function (id, b, x, y) {
     this.persist();
   }
   else if (id.indexOf('w:') === 0) { this.metaSel = +id.slice(2); this.overlay = 'detail'; }
+  else if (id.indexOf('hero:') === 0) { this.metaHero = id.slice(5); this.overlay = 'heroDetail'; }
+  else if (id === 'closeHeroDetail') this.overlay = null;
+  else if (id === 'equipHeroWeapon') {
+    var heroId2 = this.metaHero || cfg.units.HERO_ORDER[0], inst2 = null, used2 = {}, q2 = -1, kk, wDef = cfg.units.HEROES[heroId2].weapon;
+    for (kk in this.data.equipped) if (kk !== heroId2) used2[this.data.equipped[kk]] = 1;
+    for (kk in this.data.weapons) {
+      if (used2[kk] || this.data.weapons[kk].d !== wDef) continue;
+      var qr = metaCfg.QUALITY_ORDER.indexOf(this.data.weapons[kk].q);
+      if (qr > q2) { q2 = qr; inst2 = kk; }
+    }
+    if (!inst2) this.toast('背包里还没有这件专属武器，打几局会掉落');
+    else {
+      r = meta.equipWeapon(this.data, heroId2, inst2);
+      this.toast(r.ok ? '已换上品质最高的' + cfg.units.WEAPONS[wDef].name : '装备失败');
+      this.persist();
+    }
+  }
   else if (id === 'closeDetail') this.overlay = null;
   else if (id === 'equip') {
     var list = this.weaponList(), inst = list[this.metaSel || 0], heroId, ok = false;
@@ -561,9 +601,11 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id === 'musicMinus' || id === 'musicPlus') {
     this.data.settings.music = Math.max(0, Math.min(100, this.data.settings.music + (id === 'musicPlus' ? 10 : -10)));
     this.persist();
+    this.syncMusic();
   } else if (id === 'soundMinus' || id === 'soundPlus') {
     this.data.settings.sound = Math.max(0, Math.min(100, this.data.settings.sound + (id === 'soundPlus' ? 10 : -10)));
     this.persist();
+    this.playSound('coin');
   } else if (id === 'copyUid') {
     if (this.p.copyText) { this.p.copyText(this.data.uid); this.toast('uid 已复制'); }
     else this.toast('uid：' + this.data.uid);

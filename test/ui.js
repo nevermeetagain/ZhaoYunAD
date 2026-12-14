@@ -126,6 +126,16 @@ tapButton(p, game, 'equip');
 p.run(32);
 check('装备后数据里有对应武将的武器', Object.keys(game.data.equipped).length >= 12, Object.keys(game.data.equipped));
 tapButton(p, game, 'closeDetail');
+// 点武将：打开武将详情，能一键装备
+tapButton(p, game, 'hero:zhaoyun');
+p.run(32);
+check('点武将打开详情并有一键装备', game.overlay === 'heroDetail' && game.buttons.some(function (b) { return b.id === 'equipHeroWeapon'; }));
+tapButton(p, game, 'equipHeroWeapon');
+p.run(32);
+check('一键装备后赵云仍有专属武器', !!game.data.equipped.zhaoyun, game.data.equipped.zhaoyun);
+tapButton(p, game, 'closeHeroDetail');
+p.run(32);
+check('关闭武将详情', game.overlay === null);
 // 一键回收：手动加一件没装备的武器
 game.data.weapons.w999 = { d: 'qixing', q: 'green' };
 var coins0 = game.data.coins;

@@ -1291,6 +1291,7 @@ Draw.prototype.weapons = function (ctx, L, game) {
   var footY = hgy + 4 * (hh + 8) + 24;
   if (footY < L.H - 40) this.dyn(ctx, '打对局会掉落更多武器，重复的可以一键回收', W / 2, footY, 17, 'rgba(80,68,52,0.6)');
   if (game.overlay === 'detail') this.weaponDetail(ctx, L, game, buttons);
+  else if (game.overlay === 'heroDetail') this.heroDetail(ctx, L, game, buttons);
   this.toastAndBanner(ctx, L, game);
   return buttons;
 };
@@ -1380,6 +1381,26 @@ Draw.prototype.weaponDetail = function (ctx, L, game, buttons) {
 };
 
 // ---------- 排行榜 ----------
+Draw.prototype.heroDetail = function (ctx, L, game, buttons) {
+  this.dim(ctx, L);
+  var hid = game.metaHero || cfg.units.HERO_ORDER[0], h = cfg.units.HEROES[hid];
+  var w = cfg.units.WEAPONS[h.weapon], unlocked = !!game.data.heroUnlocked[hid];
+  var r = { x: 80, y: L.H * 0.2, w: 590, h: 620 };
+  this.woodPanel(ctx, r, null);
+  this.line(ctx, h.name, W / 2, r.y + 60, 42, '#8a3a28');
+  this.line(ctx, unlocked ? '专属武器：' + w.name : (hid === 'mazhong' ? '头像解锁' : '尚未解锁'), W / 2, r.y + 112, 22, INK2);
+  if (unlocked) {
+    this.para(ctx, w.desc, r.x + 40, r.y + 150, r.w - 80, 22, INK, 32);
+    this.line(ctx, '攻击力：' + w.atk + '（品质每高一档 +1）', W / 2, r.y + 290, 24, INK);
+    this.line(ctx, '攻击方式：' + (h.attack === 'line' ? '直线穿透' : '单体') + ' · 射程 ' + (h.range / 1000) + ' 格', W / 2, r.y + 336, 22, INK2);
+    this.line(ctx, '技能：每攻击 ' + w.skill.every + ' 次触发一次', W / 2, r.y + 382, 22, INK2);
+    this.btn(ctx, { x: W / 2 - 190, y: r.y + 440, w: 380, h: 72 }, '装备最好的武器', 'wood', buttons, 'equipHeroWeapon');
+  } else {
+    this.para(ctx, hid === 'mazhong' ? '按原版，马忠需要通过头像解锁。' : '隐藏武将：星级达到“大帝”后解锁。', r.x + 40, r.y + 180, r.w - 80, 24, INK, 36);
+  }
+  this.btn(ctx, { x: W / 2 - 90, y: r.y + 540, w: 180, h: 44 }, '关闭', 'plain', buttons, 'closeHeroDetail', 20);
+};
+
 Draw.prototype.rank = function (ctx, L, game) {
   var buttons = [], d = game.data, tab = game.rankTab || 'total', rows, i;
   this.background(ctx, L, 'paper');
@@ -1437,7 +1458,6 @@ Draw.prototype.rankRow = function (ctx, r, row, place, buttons, me) {
   this.line(ctx, row.rankName, r.x + r.w - 92, r.y + r.h / 2 - 10, 18, '#2f2a25', 'right');
   star(ctx, r.x + r.w - 126, r.y + r.h / 2 + 16, 9, GOLD);
   this.dyn(ctx, String(row.stars), r.x + r.w - 112, r.y + r.h / 2 + 16, 17, '#8a6a20', 'left');
-  if (buttons) buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'row' });
 };
 Draw.prototype.salaryView = function (ctx, L, game, r, buttons) {
   var info = game.salaryInfo(), rank = game.rank();
