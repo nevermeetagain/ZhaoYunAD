@@ -2,4 +2,4 @@
 > zhaoyun-ad-minigame@0.1.0 build:web
 > node tools/build-web.js
 
-已生成 web/bundle.js：21 个文件，193 KB
+已生成 web/bundle.js：21 个文件，194 KB

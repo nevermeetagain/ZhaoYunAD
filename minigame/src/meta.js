@@ -258,9 +258,9 @@ function normalize(raw, now) {
     p.stats.drops = intVal(raw.stats.drops, 0, 0, MAX_COINS);
     p.stats.bestWave = intVal(raw.stats.bestWave, 0, 0, 99999);
   }
-  // 达到大帝后解锁隐藏武将
+  // 达到大帝后解锁隐藏武将（马忠按原版显示"头像解锁"，这里永远保持未解锁）
   if (p.stars >= C.RANKS[C.RANKS.length - 1].minStars) {
-    for (k = BASE_HEROES; k < U.HERO_ORDER.length; k++) {
+    for (k = BASE_HEROES; k < U.HERO_ORDER.length - 1; k++) {
       id = U.HERO_ORDER[k];
       p.heroUnlocked[id] = true;
       if (!p.equipped[id]) p.equipped[id] = instanceFor(p, U.HEROES[id].weapon, id);
@@ -339,9 +339,9 @@ function settleMatch(p, summary, now) {
   }
   p.coins += totalCoins + firstCoins;
 
-  // 大帝解锁隐藏武将
+  // 大帝解锁隐藏武将（马忠是"头像解锁"，不在这里放出来）
   if (p.stars >= C.RANKS[C.RANKS.length - 1].minStars) {
-    for (i = BASE_HEROES; i < U.HERO_ORDER.length; i++) {
+    for (i = BASE_HEROES; i < U.HERO_ORDER.length - 1; i++) {
       var hid = U.HERO_ORDER[i];
       p.heroUnlocked[hid] = true;
       if (!p.equipped[hid]) p.equipped[hid] = instanceFor(p, U.HEROES[hid].weapon, hid);

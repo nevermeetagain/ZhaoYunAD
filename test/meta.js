@@ -132,6 +132,7 @@ test('军衔：按星级递进，大帝解锁隐藏武将', function () {
   p = M.normalize(p, T0);
   assert.strictEqual(p.heroUnlocked.sunshangxiang, true, '大帝段应当解锁隐藏武将');
   assert.strictEqual(p.heroUnlocked.diaochan, true);
+  assert.ok(!p.heroUnlocked.mazhong, '马忠按原版显示“头像解锁”，不随大帝解锁');
 });
 
 test('俸禄：每天一次，金额按段位，时间回拨不能领', function () {

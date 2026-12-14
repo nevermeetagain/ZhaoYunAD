@@ -397,8 +397,10 @@ Draw.prototype.home = function (ctx, L, game) {
   ui.push({ x: H.menu.x - 24, y: H.menu.y - 24, w: 48, h: 48, id: 'settings' });
   ui.push({ x: H.dot.x - 24, y: H.dot.y - 24, w: 48, h: 48, id: 'notice' });
 
-  // 标题
+  // 标题：先铺一层淡淡的白雾，再叠红色书法字（贴近原版题字后的晕染）
   var titleY = L.safeTop + 268;
+  ovalFill(ctx, W / 2, titleY - 6, 300, 58, 'rgba(255,250,236,0.55)');
+  ovalFill(ctx, W / 2 - 70, titleY + 4, 190, 40, 'rgba(255,252,242,0.45)');
   this.brushTitle(ctx, '赵云与阿斗', W / 2, titleY, 96, RED);
   // 段位
   rank = game.rank();
@@ -408,12 +410,14 @@ Draw.prototype.home = function (ctx, L, game) {
   this.dyn(ctx, 'x' + d.stars, W / 2 + 6, titleY + 118, 30, '#b8862a', 'left');
 
   // 中间的等距小棋盘装饰
-  this.isoBoard(ctx, W / 2, titleY + 300, 176, game);
+  this.isoBoard(ctx, W / 2, titleY + 300, 190, game);
 
-  // 开始游戏
+  // 开始游戏：交叉双剑放在布幡上方（和原版一致）
   var startBtn = { x: W / 2 - 215, y: Math.round(L.H * 0.60), w: 430, h: 112 };
   if (startBtn.y + startBtn.h > L.H - 260) startBtn.y = L.H - 260 - startBtn.h;
-  this.banner(ctx, startBtn, '开始游戏', ui, 'start', true);
+  sword(ctx, W / 2 - 26, startBtn.y - 34, 58, 0.72);
+  sword(ctx, W / 2 + 26, startBtn.y - 34, 58, -0.72);
+  this.banner(ctx, startBtn, '开始游戏', ui, 'start', false);
   bolt(ctx, startBtn.x + startBtn.w - 52, startBtn.y + startBtn.h * 0.42, 34, GOLD);
   // 桃园结义
   sealTag(ctx, W - 146, startBtn.y + 30, 104, 132, null);
@@ -565,50 +569,43 @@ Draw.prototype.brushTitle = function (ctx, text, cx, y, size, color) {
   ctx.restore();
 };
 Draw.prototype.isoBoard = function (ctx, cx, cy, s, game) {
-  var w = s * 1.5, h = s * 0.95, dx = s * 0.34;
+  var tw = s * 0.86, th = tw * 0.52, i, j, x, y;
   ctx.save();
   ctx.translate(cx, cy);
-  // 底座阴影
-  ctx.beginPath();
-  ctx.moveTo(-w / 2, 0);
-  ctx.lineTo(0, -h / 2);
-  ctx.lineTo(w / 2, 0);
-  ctx.lineTo(0, h / 2);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(90,76,56,0.16)';
-  ctx.fill();
-  // 6 个斜方格
-  var i, j, x0, y0;
-  for (i = 0; i < 3; i++) {
-    for (j = 0; j < 2; j++) {
-      x0 = -w / 2 + i * (w / 3) + j * (dx / 2) - dx / 4;
-      y0 = -h / 2 + j * (h / 2) - i * (h / 6) + h / 6;
+  ovalFill(ctx, 0, th * 0.35, s * 0.95, s * 0.34, 'rgba(90,76,56,0.12)');
+  // 3×2 的等距方格：i 往右下、j 往右上
+  for (j = 0; j < 2; j++) {
+    for (i = 0; i < 3; i++) {
+      x = (i - j) * tw / 2 - tw / 4;
+      y = (i + j) * th / 2 - th * 0.55;
       ctx.beginPath();
-      ctx.moveTo(x0 + w / 6, y0);
-      ctx.lineTo(x0 + w / 6 + dx, y0 - dx * 0.55);
-      ctx.lineTo(x0 + dx, y0 - dx * 0.55 + h / 6);
-      ctx.lineTo(x0, y0 + h / 6);
+      ctx.moveTo(x, y - th / 2);
+      ctx.lineTo(x + tw / 2, y);
+      ctx.lineTo(x, y + th / 2);
+      ctx.lineTo(x - tw / 2, y);
       ctx.closePath();
-      ctx.fillStyle = i === 1 && j === 1 ? '#6f5f42' : '#f4ead2';
+      ctx.fillStyle = i === 1 && j === 0 ? '#6f7a4a' : '#f8f0dd';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(70,58,42,0.55)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#4a3c2c';
+      ctx.lineWidth = 2.2;
       ctx.stroke();
     }
   }
-  // 中间"斗"旗
-  ctx.fillStyle = '#3f3020';
-  ctx.fillRect(-17, -h * 0.95, 34, h * 0.5);
-  this.dyn(ctx, '\u6597', 0, -h * 0.78, 42, '#f0e2c6');
-  // 长枪：木杆 + 银枪头 + 红缨
+  // 中间绿色格子上的"斗"
+  var gx = (1 - 0) * tw / 2 - tw / 4, gy = (1 + 0) * th / 2 - th * 0.55;
+  crown(ctx, gx, gy - th * 0.28, th * 0.32, GOLD);
+  this.dyn(ctx, '\u6597', gx, gy + th * 0.06, Math.round(th * 0.62), '#f2e8cc');
+  // 长枪斜穿棋盘（和原版一样压在格子上）
+  var x1 = tw * 0.62, y1 = th * 0.42, x2 = -tw * 0.5, y2 = -th * 0.62;
   ctx.strokeStyle = '#5a4630';
-  ctx.lineWidth = 9;
-  seg(ctx, 8, h * 0.62, 8, -h * 0.98);
+  ctx.lineWidth = 8;
+  seg(ctx, x1, y1, x2, y2);
   ctx.fillStyle = '#d6dee4';
+  var ang = Math.atan2(y2 - y1, x2 - x1), tipx = x2, tipy = y2;
   ctx.beginPath();
-  ctx.moveTo(8, -h * 1.22);
-  ctx.lineTo(22, -h * 0.96);
-  ctx.lineTo(-6, -h * 0.96);
+  ctx.moveTo(tipx + Math.cos(ang) * 26, tipy + Math.sin(ang) * 26);
+  ctx.lineTo(tipx + Math.cos(ang + 1.9) * 12, tipy + Math.sin(ang + 1.9) * 12);
+  ctx.lineTo(tipx + Math.cos(ang - 1.9) * 12, tipy + Math.sin(ang - 1.9) * 12);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = '#7a8a92';
@@ -616,10 +613,10 @@ Draw.prototype.isoBoard = function (ctx, cx, cy, s, game) {
   ctx.stroke();
   ctx.fillStyle = '#b03a2e';
   ctx.beginPath();
-  ctx.arc(8, -h * 0.93, 10, 0, TWO_PI);
+  ctx.arc(tipx + Math.cos(ang) * 18, tipy + Math.sin(ang) * 18, 8, 0, TWO_PI);
   ctx.fill();
-  // 赵云两字
-  this.line(ctx, '赵云', -s * 0.52, h * 0.80, 60, '#8a6a3a');
+  // 赵云两字，压在棋盘左下
+  this.line(ctx, '赵云', -tw * 0.55, th * 0.95, 58, '#8a6a3a');
   ctx.restore();
 };
 
@@ -1342,7 +1339,9 @@ Draw.prototype.heroCard = function (ctx, r, hid, game, buttons) {
   ctx.lineWidth = 2;
   ctx.stroke();
   this.line(ctx, h.name, r.x + r.w / 2, r.y + 20, 22, unlocked ? '#2f2a25' : '#6a6458');
-  var wname = unlocked ? cfg.units.WEAPONS[h.weapon].name : (hid === 'diaochan' ? '碎片 6/9' : '头像解锁');
+  var wname = unlocked ? cfg.units.WEAPONS[h.weapon].name :
+    hid === 'diaochan' ? '碎片 6/9' :
+    hid === 'mazhong' ? '头像解锁' : '随机武器';
   this.line(ctx, wname, r.x + r.w / 2, r.y + 46, 14, unlocked ? INK2 : '#6a6458');
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'hero:' + hid });
 };
