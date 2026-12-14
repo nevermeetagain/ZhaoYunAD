@@ -1,36 +1,36 @@
 'use strict';
 // 画面布局。横向固定 750 个设计单位，纵向随屏幕高矮伸缩。
-// 棋盘 5 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。左右两侧各留一条窄边给敌人行走。
-var COLS = 5, ROWS = 10;
+// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。
+// 左右两侧各留出约 0.6 格，给框外的行军道、"斗"和路过的敌人。
+// 底栏按原版视频重排：左边"营"，中间 5 张征兵卡，下面居中一个"征兵"按钮。
+var COLS = 7, ROWS = 10;
 
 function compute(H, safeTop, safeBottom) {
   var W = 750, top = safeTop + 6, bottom = H - safeBottom - 6;
-  var topH = 92, benchGap = 20, benchH = 92, actGap = 14, actH = 92, footH = 16;
+  var topH = 92, boardGap = 12, benchH = 96, actGap = 10, actH = 64, footH = 10;
   var lanePad = 0.62;              // 左右各留出 0.62 格给"斗"和路过的敌人
-  var cell = Math.floor((W - 20) / (COLS + lanePad * 2));
-  var cellH = Math.floor((bottom - top - topH - benchGap - benchH - actGap - actH - footH) / ROWS);
+  var cell = Math.floor((W - 24) / (COLS + lanePad * 2));
+  var avail = bottom - top - topH - boardGap - benchH - actGap - actH - footH;
+  var cellH = Math.floor(avail / ROWS);
   if (cellH < cell) cell = cellH;
-  cell = Math.max(36, Math.min(116, cell));
+  cell = Math.max(40, Math.min(108, cell));
   var boardW = cell * COLS, boardH = cell * ROWS;
   var x = Math.floor((W - boardW) / 2);
-  var spare = Math.max(0, (bottom - top - topH - benchGap - benchH - actGap - actH - footH) - boardH);
-  var y = top + topH + Math.floor(Math.min(30, spare * 0.25));
+  var spare = Math.max(0, avail - boardH);
+  var y = top + topH + boardGap + Math.floor(Math.min(24, spare * 0.2));
   var board = { x: x, y: y, cell: cell, w: boardW, h: boardH,
     lane: Math.round(cell * lanePad) };
 
-  var benchY = y + boardH + benchGap;
-  var handW = Math.min(96, Math.floor((boardW - 84 - 4 * 8) / 5));
-  var handX = x + 4;
+  var benchY = y + boardH + 16;
+  var campW = Math.round(cell * 0.78);
+  var camp = { x: x + 2, y: benchY, w: campW, h: benchH };
+  var handX = camp.x + campW + 8;
+  var handW = Math.floor((x + boardW - handX - 4 * 8) / 5);
   var hand = [], i;
   for (i = 0; i < 5; i++) hand.push({ x: handX + i * (handW + 8), y: benchY, w: handW, h: benchH });
-  var camp = { x: x - 84, y: benchY, w: 76, h: benchH };
 
   var actionY = benchY + benchH + actGap;
-  var r = Math.min(36, Math.floor(actH / 2) - 4);
-  var summon = { x: x + Math.floor(boardW / 2) - 116, y: actionY, w: 232, h: actH };
-  var farmer = { x: x + 8, y: actionY + Math.floor(actH / 2), r: r };
-  var train = { x: x + 8 + (r * 2 + 16), y: actionY + Math.floor(actH / 2), r: r };
-  var sell = { x: x + boardW - 6, y: actionY + Math.floor(actH / 2), r: r };
+  var summon = { x: W / 2 - 130, y: actionY, w: 260, h: actH };
 
   var L = {
     W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, cell: cell,
@@ -38,7 +38,7 @@ function compute(H, safeTop, safeBottom) {
     board: board,
     benchY: benchY, benchH: benchH,
     hand: hand, camp: camp,
-    actionY: actionY, summon: summon, farmer: farmer, train: train, sell: sell,
+    actionY: actionY, summon: summon,
     pause: { x: 44, y: top + 40, r: 26 },
     bread: { x: 82, y: top + 20, w: 176, h: 42 },
     mapNameY: top + 36,

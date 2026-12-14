@@ -9,14 +9,14 @@ module.exports = {
     boss: { char: '将', hpMult: 10, speed: 16, hearts: 3, reward: 6 }
   },
   WAVES: {
-    firstDelayTicks: 120,   // 开局准备 6 秒，先看清棋盘
-    spawnGapBase: 46,       // 同一波两只敌人出生间隔
+    firstDelayTicks: 100,   // 开局准备 5 秒，先看清棋盘
+    spawnGapBase: 42,       // 同一波两只敌人出生间隔
     spawnGapStep: 2,
     spawnGapMin: 10,
-    waveGapTicks: 520,      // 上一波出完后到下一波开始（26 秒）
-    countBase: 4,
+    waveGapTicks: 360,      // 上一波出完后到下一波开始（18 秒，视频第 2/3 波间隔约 15-20 秒）
+    countBase: 3,
     countStep: 1,
-    countCap: 22,
+    countCap: 18,
     countJitter: 2,
     levelBase: 2,
     levelStepWaves: 4,

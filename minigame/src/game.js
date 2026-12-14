@@ -79,6 +79,9 @@ Game.prototype.start = function () {
   var self = this;
   if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
   if (this.p.expose) this.p.expose(this);
+  // 调试：网页版地址里加 play=1 就直接开一局，方便截图和复现（微信里没有这个开关）
+  var dbg = this.p.debugOptions ? this.p.debugOptions() : null;
+  if (dbg && dbg.play) this.startMatch();
   function frame() { self.p.requestFrame(frame); self.frame(); }
   this.p.requestFrame(frame);
 };
@@ -532,6 +535,24 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id === 'pause') this.overlay = 'pause';
   else if (id === 'camp') this.overlay = 'camp';
   else if (id === 'closeCamp') this.overlay = null;
+  else if (id === 'campFarm') {
+    this.overlay = null;
+    this.farmerMode = true;
+    this.toast('点一个空格放农民（' + cfg.eco.farmerCost + ' 馒头）');
+  }
+  else if (id === 'campTrain') {
+    var Bt = this.battle.boards[0];
+    if (Bt.trainLeft <= 0) { this.toast('练兵次数用完了'); return; }
+    this.battle.addCommand(0, { t: 'train' });
+    this.overlay = null;
+  }
+  else if (id === 'campSell') {
+    if (this.selected && this.selected.from === 'board') {
+      this.battle.addCommand(0, { t: 'sell', c: this.selected.idx });
+      this.selected = null;
+      this.overlay = null;
+    } else this.toast('先点一下自己的单位，再打开营帐');
+  }
   else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
@@ -635,21 +656,6 @@ Game.prototype.action = function (id, b, x, y) {
     if (this.battle.ended) return;
     if (B.gold < B.summonCost()) { this.toast('馒头不够：征兵要 ' + B.summonCost() + ' 个'); return; }
     this.battle.addCommand(0, { t: 'summon' });
-  }
-  else if (id === 'train') {
-    var B2 = this.battle.boards[0];
-    if (B2.trainLeft <= 0) { this.toast('练兵次数用完了'); return; }
-    this.battle.addCommand(0, { t: 'train' });
-  }
-  else if (id === 'farmer') {
-    this.farmerMode = !this.farmerMode;
-    this.toast(this.farmerMode ? '点一个空格放农民（' + cfg.eco.farmerCost + ' 馒头）' : '');
-  }
-  else if (id === 'sell') {
-    if (this.selected && this.selected.from === 'board') {
-      this.battle.addCommand(0, { t: 'sell', c: this.selected.idx });
-      this.selected = null;
-    } else this.toast('先点一下自己的单位，再点撤兵');
   }
   else if (id === 'board') {
     var c = layout.hitCell(this.L.board, x, y), B3 = this.battle.boards[0];

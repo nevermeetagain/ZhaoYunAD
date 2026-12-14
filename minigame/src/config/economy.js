@@ -1,6 +1,6 @@
 'use strict';
 // 局内经济与节奏。界面上的"馒头"就是这个 gold。
-// 来自原版视频/报道：开局 10 个馒头、征兵 12 起每次加 2、5 颗心、征兵栏 5 格；
+// 来自原版视频/报道：开局 10 个馒头、征兵 12 起每次加 2、阿斗 10 颗心（两排各 5 颗）、征兵栏 5 格；
 // 其余（击杀奖励、卖血补偿、农、练兵）是工作默认，登记在 docs/02-需求/20。
 module.exports = {
   tickMs: 50,             // 一个逻辑帧 50 毫秒
@@ -9,8 +9,8 @@ module.exports = {
   startGold: 10,          // 开局馒头
   summonBaseCost: 12,     // 第一次征兵 12
   summonStepCost: 2,      // 之后每次贵 2
-  hearts: 5,              // 阿斗的命
-  maxHearts: 9,
+  hearts: 10,             // 阿斗的命：视频里是两排红果，共 10 颗
+  maxHearts: 10,
   hitGold: 2,             // 阿斗每被打一下补 2 个馒头（卖血经济）
   handSize: 5,            // 征兵栏 5 格
   benchStart: 4,          // 开局送 4 张卡

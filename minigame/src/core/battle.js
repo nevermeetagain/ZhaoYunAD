@@ -7,10 +7,24 @@ var Rng = require('./rng.js').Rng;
 var ck = require('./checksum.js');
 var Board = require('./board.js').Board;
 var cardCode = require('./board.js').cardCode;
+var unitCells = require('./board.js').unitCells;
 var AI = require('../ai/opponent.js').AI;
 
 var MILLI = 1000;
 var REACH = 500;   // 射程判断加半格，敌人在相邻格远端时也算够得着
+
+// 单位的"出手位置"：普通单位就是格子中心；武将宽牌取所有占用格的中心。
+// 这样两格宽的武将打两边的敌人都不会偏。
+function unitCenter(map, u) {
+  var cols = map.cols, cells = unitCells(u, cols), sx = 0, sy = 0, i, c;
+  if (!cells.length) return { x: 0, y: 0 };
+  for (i = 0; i < cells.length; i++) {
+    c = cells[i];
+    sx += (c % cols) * MILLI + 500;
+    sy += Math.floor(c / cols) * MILLI + 500;
+  }
+  return { x: Math.floor(sx / cells.length), y: Math.floor(sy / cells.length) };
+}
 
 function mix(seed, a, b) {
   return ck.fnvInt(ck.fnvInt(ck.fnvInt(ck.FNV_OFFSET, seed), a), b);
@@ -314,15 +328,17 @@ Battle.prototype.unitAct = function (B, u) {
   }
   if (u.cd > 0) { u.cd--; return; }
   var def = u.kind === 'hero' ? this.cfg.units.HEROES[u.hero] : this.cfg.units.TROOPS[u.type];
-  var st = unitStats(this.cfg, u), list = this.pickTargets(B, u.cell, def, st);
+  var st = unitStats(this.cfg, u), list = this.pickTargets(B, u, def, st);
   if (!list.length) return;
   this.fire(B, u, def, st, list);
   u.cd = st.cd;
 };
 
 // 刀、弓：射程内走得最远的那个。枪、矛：同一条线上的最远目标 + 身后那串。骑：目标周围一片。
-Battle.prototype.pickTargets = function (B, cell, def, st) {
-  var cols = this.map.cols, cx = (cell % cols) * MILLI + 500, cy = Math.floor(cell / cols) * MILLI + 500, lane, target;
+// u 可以是单位对象（武将宽牌按中心算），也可以直接是格子号（给测试和工具用）。
+Battle.prototype.pickTargets = function (B, u, def, st) {
+  var cols = this.map.cols, p = typeof u === 'number' ? { x: (u % cols) * MILLI + 500, y: Math.floor(u / cols) * MILLI + 500 } : unitCenter(this.map, u);
+  var cx = p.x, cy = p.y, lane, target;
   if (def.attack === 'line') {
     lane = this.laneTarget(B, cx, cy, st.range, def.lane || 500);
     if (!lane) return [];
@@ -397,7 +413,7 @@ Battle.prototype.hit = function (B, e, dmg, src) {
 };
 
 Battle.prototype.fire = function (B, u, def, st, list) {
-  var i, from = { x: (u.cell % this.map.cols) * MILLI + 500, y: Math.floor(u.cell / this.map.cols) * MILLI + 500 };
+  var i, c = unitCenter(this.map, u), from = { x: c.x, y: c.y };
   for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg, u);
   this.emit({
     t: 'shoot', b: B.idx, c: u.cell, x1: from.x, y1: from.y, x2: list[0].x, y2: list[0].y,
@@ -411,7 +427,7 @@ Battle.prototype.fire = function (B, u, def, st, list) {
 
 // 武器技能：按攻击次数触发。返回 false 表示这次没有打中，留到下次。
 Battle.prototype.castSkill = function (B, u, st, sk, target) {
-  var c = { x: (u.cell % this.map.cols) * MILLI + 500, y: Math.floor(u.cell / this.map.cols) * MILLI + 500 };
+  var c = unitCenter(this.map, u);
   var list, i, e, any = false, pts = [], G = this.cfg.enemies.WAVES.knockGuardTicks, heroName = this.cfg.units.HEROES[u.hero].name;
   if (sk.kind === 'knock') {
     if (target.hp <= 0 || target.guard > 0) return false;
@@ -431,7 +447,7 @@ Battle.prototype.castSkill = function (B, u, st, sk, target) {
     for (i = 0; i < list.length; i++) if (sk.ticks > list[i].stun) list[i].stun = sk.ticks;
     any = list.length > 0;
   } else if (sk.kind === 'burst') {
-    list = this.pickTargets(B, u.cell, this.cfg.units.HEROES[u.hero], st);
+    list = this.pickTargets(B, u, this.cfg.units.HEROES[u.hero], st);
     for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg * sk.mult, u);
     any = list.length > 0;
   } else if (sk.kind === 'spears') {
@@ -532,6 +548,7 @@ Battle.prototype.checksum = function () {
       if (!u) { h = ck.fnvInt(h, -1); continue; }
       h = ck.fnvInt(h, u.code);
       h = ck.fnvInt(h, u.level);
+      h = ck.fnvInt(h, (u.ext || 1) * 2 + (u.dir || 0));
       h = ck.fnvInt(h, u.cd + u.id);
       if (u.kind === 'farmer') h = ck.fnvInt(h, u.timer);
       if (u.kind === 'hero') {

@@ -1,8 +1,9 @@
 'use strict';
 // 一方（我方或对手）的全部状态与规则操作。
-// 棋盘 5 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
-// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 开局白格。
-// 名字字按顺序相邻（横着或竖着）会合成一个武将，武将占一格。
+// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
+// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 白格（开局白格，或放下单位后变白）。
+// 名字字按顺序相邻（横着或竖着）会合成一个武将；武将是一张宽牌，
+// 两字名横着占 2 格、竖着占 2 格，三字名占 3 格（视频里"马超"横跨两格）。
 // 棋盘自己不推进时间，时间由 battle.js 驱动。这里只改数据、发事件，不画任何东西。
 var Rng = require('./rng.js').Rng;
 
@@ -48,8 +49,50 @@ function Board(idx, map, cfg) {
 }
 
 Board.prototype.mine = function (c) {
+  var cols = this.map.cols, half = Math.floor(this.map.rows / 2), row = Math.floor(c / cols);
+  return c >= 0 && c < this.cells.length && (this.idx === 0 ? row >= half : row < half);
+};
+
+// 一个单位占的格子：普通单位 1 格，武将横着占 ext 格（竖着就是每格 +cols）。
+// dir：0 = 横排，1 = 竖排；ext：占几格。
+function unitCells(u, cols) {
+  var out = [], i, cell;
+  for (i = 0; i < (u.ext || 1); i++) {
+    cell = u.dir === 1 ? u.cell + i * cols : u.cell + i;
+    out.push(cell);
+  }
+  return out;
+}
+
+// 武将横排时不能从最右边折到下一行；竖排时不能越过棋盘底部。
+Board.prototype.fits = function (c, ext, dir) {
   var cols = this.map.cols, row = Math.floor(c / cols);
-  return c >= 0 && c < this.cells.length && (this.idx === 0 ? row >= 5 : row < 5);
+  if (c < 0 || c >= this.cells.length) return false;
+  if (dir === 1) return row + ext <= this.map.rows;
+  return c % cols + ext <= cols;
+};
+
+// 一块宽牌能不能放在 c：每一格都得是自己的地盘、能放、且没有别的单位。
+Board.prototype.footprintOk = function (u, c) {
+  var cells, i, x, own, cols = this.map.cols;
+  if (!this.fits(c, u.ext || 1, u.dir || 0)) return false;
+  cells = unitCells({ cell: c, ext: u.ext, dir: u.dir }, cols);
+  for (i = 0; i < cells.length; i++) {
+    x = cells[i];
+    if (!this.mine(x) || this.cells[x] < 2) return false;
+    own = this.cellUnit[x];
+    if (own && own !== u) return false;
+  }
+  return true;
+};
+
+// 单位落到格子上之后，脚下的格子变成白格，并一直保持白色（原版视频里的表现）。
+Board.prototype.whiten = function (cells) {
+  var i, x;
+  for (i = 0; i < cells.length; i++) {
+    x = cells[i];
+    if (this.cells[x] === 2) this.cells[x] = 3;
+  }
 };
 
 Board.prototype.buildable = function (c) {
@@ -92,20 +135,26 @@ function cardCode(cfg, it) {
 }
 
 Board.prototype.addUnit = function (u) {
+  var cells, i, cols = this.map.cols;
   u.id = this.nextUnitId++;
   u.code = unitCode(this.cfg, u);
   u.cd = 0;
+  u.ext = u.ext || 1;
+  u.dir = u.dir || 0;
   if (u.kind === 'farmer') u.timer = 0;
   if (u.kind === 'hero') { u.hits = 0; u.exp = 0; }
   this.units.push(u);
-  this.cellUnit[u.cell] = u;
+  cells = unitCells(u, cols);
+  for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
+  this.whiten(cells);
   return u;
 };
 
 Board.prototype.removeUnit = function (u) {
-  var i = this.units.indexOf(u);
+  var i = this.units.indexOf(u), cells, k;
   if (i >= 0) this.units.splice(i, 1);
-  if (this.cellUnit[u.cell] === u) this.cellUnit[u.cell] = null;
+  cells = unitCells(u, this.map.cols);
+  for (k = 0; k < cells.length; k++) if (this.cellUnit[cells[k]] === u) this.cellUnit[cells[k]] = null;
 };
 
 Board.prototype.hasHero = function (id) {
@@ -217,7 +266,7 @@ Board.prototype.dealStart = function (battle) {
 
 // ---------- 预判（只读）----------
 Board.prototype.clone = function () {
-  var b = new Board(this.idx, this.map, this.cfg), i, u, c, k;
+  var b = new Board(this.idx, this.map, this.cfg), i, u, c, k, fc;
   b.gold = this.gold;
   b.summons = this.summons;
   b.hearts = this.hearts;
@@ -239,7 +288,8 @@ Board.prototype.clone = function () {
     u = this.units[i];
     for (k in u) c[k] = u[k];
     b.units.push(c);
-    b.cellUnit[c.cell] = c;
+    fc = unitCells(c, this.map.cols);
+    for (k = 0; k < fc.length; k++) b.cellUnit[fc[k]] = c;
   }
   b.bench = [];
   for (i = 0; i < this.bench.length; i++) {
@@ -340,13 +390,17 @@ Board.prototype.placeNew = function (battle, card, c) {
 // 把格子 f 上的单位挪到格子 c。
 Board.prototype.doMove = function (battle, f, c) {
   var u = this.cellUnit[f], cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
+  var cols = this.map.cols, cells, i;
   if (!u || f === c) return 'none';
   if (!this.mine(c)) return 'cell';
   if (u.kind === 'hero') {
-    if (this.cells[c] < 2 || cur) return 'cell';
-    this.cellUnit[f] = null;
-    this.cellUnit[c] = u;
+    if (!this.footprintOk(u, c)) return 'cell';
+    cells = unitCells(u, cols);
+    for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = null;
     u.cell = c;
+    cells = unitCells(u, cols);
+    for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
+    this.whiten(cells);
     battle.emit({ t: 'move', b: this.idx, f: f, c: c });
     return 'ok';
   }
@@ -355,10 +409,12 @@ Board.prototype.doMove = function (battle, f, c) {
     this.cellUnit[f] = null;
     this.cellUnit[c] = u;
     u.cell = c;
+    this.whiten([c]);
     battle.emit({ t: 'move', b: this.idx, f: f, c: c });
     if (u.kind === 'char') this.tryFormHero(battle, c);
     return 'ok';
   }
+  // 目标格是武将宽牌的一部分：不能叠、不能换。
   if (cur.kind === 'hero') return 'cell';
   if (stackable(u, cur, maxLv)) {
     this.mergeInto(battle, u, c);
@@ -366,6 +422,7 @@ Board.prototype.doMove = function (battle, f, c) {
   }
   this.cellUnit[f] = cur; cur.cell = f;
   this.cellUnit[c] = u; u.cell = c;
+  this.whiten([c]);
   battle.emit({ t: 'move', b: this.idx, f: f, c: c, swap: true });
   if (u.kind === 'char') this.tryFormHero(battle, c);
   if (cur.kind === 'char') this.tryFormHero(battle, f);
@@ -437,6 +494,7 @@ Board.prototype.whatIf = function (card, c) {
   if (!this.mine(c)) return '';
   if (card.kind === 'shovel') return this.cells[c] === 1 ? 'dig' : '';
   if (!cur) return this.cells[c] >= 2 ? 'place' : '';
+  if (cur.kind === 'hero') return '';
   if (stackable(cur, card, maxLv)) return 'merge';
   if (card.kind === 'char' && cur.kind === 'char') return 'char';
   return 'swap';
@@ -469,14 +527,16 @@ Board.prototype.tryFormHero = function (battle, c) {
         if (!chs || !names[chs]) continue;
         id = names[chs];
         if (this.hasHero(id)) continue;
-        at = list[0].cell;
+        at = start;
         lv = 1;
         for (k = 0; k < list.length; k++) {
           if (list[k].level > lv) lv = list[k].level;
           this.removeUnit(list[k]);
         }
         load = this.heroWeapons[id];
+        // 合成后的武将保持原来的排列方向：横着合成就横着占 len 格，竖着合成就竖着占 len 格。
         hero = this.addUnit({ kind: 'hero', hero: id, level: lv, cell: at,
+          ext: len, dir: d === 1 ? 1 : 0,
           weapon: load ? load.d : null, weaponQuality: load ? load.q : 'white' });
         battle.emit({ t: 'hero', b: this.idx, c: at, hero: id });
         return true;
@@ -486,4 +546,4 @@ Board.prototype.tryFormHero = function (battle, c) {
   return false;
 };
 
-module.exports = { Board: Board, unitCode: unitCode, cardCode: cardCode };
+module.exports = { Board: Board, unitCode: unitCode, cardCode: cardCode, unitCells: unitCells };

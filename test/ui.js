@@ -71,12 +71,12 @@ function drag(p, from, to) {
 }
 function cellCenter(L, c) {
   var r = L.board;
-  return { x: r.x + (c % 5 + 0.5) * r.cell, y: r.y + (Math.floor(c / 5) + 0.5) * r.cell };
+  return { x: r.x + (c % 7 + 0.5) * r.cell, y: r.y + (Math.floor(c / 7) + 0.5) * r.cell };
 }
 function findFree(B) { var f = B.freeCells(); return f.length ? f[0] : -1; }
 function pairFree(B) {
   var free = B.freeCells(), i;
-  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 5 < 4) return free[i];
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 7 < 6) return free[i];
   return -1;
 }
 
@@ -97,9 +97,9 @@ check('主页有"赵云与阿斗"和"开始游戏"，没有电脑/AI/难度字�
 console.log('[布局]');
 [[1623, 81, 59], [1334, 0, 0], [1000, 0, 0]].forEach(function (s) {
   var L = layout.compute(s[0], s[1], s[2]), b = L.board;
-  check('屏幕高 ' + s[0] + '：棋盘 5 列 × 10 行、不出屏，在顶栏之下、征兵栏之上',
-    b.w === b.cell * 5 && b.h === b.cell * 10 && b.x >= 0 && b.x + b.w <= L.W && b.y >= L.topBar.y + L.topBar.h && b.y + b.h <= L.benchY && b.cell >= 36,
-    { cell: b.cell, x: b.x, y: b.y, w: b.w, h: b.h });
+  check('屏幕高 ' + s[0] + '：棋盘 7 列 × 10 行、左右框外留出行军道、不出屏',
+    b.w === b.cell * 7 && b.h === b.cell * 10 && b.x - b.lane >= 0 && b.x + b.w + b.lane <= L.W && b.y >= L.topBar.y + L.topBar.h && b.y + b.h <= L.benchY && b.cell >= 40,
+    { cell: b.cell, x: b.x, y: b.y, w: b.w, h: b.h, lane: b.lane });
   check('屏幕高 ' + s[0] + '：征兵栏 5 格、行动按钮都在屏内', L.hand.length === 5 && L.hand[4].x + L.hand[4].w <= L.W && L.summon.y + L.summon.h <= L.H, L.summon);
 });
 
@@ -220,7 +220,57 @@ if (c >= 0) {
   drag(p, center(L.hand[1]), cellCenter(L, c + 1));
   p.run(150);
   check('两张名字字拖到相邻格，合成马超', B.cellUnit[c] && B.cellUnit[c].kind === 'hero' && B.cellUnit[c].hero === 'machao', B.cellUnit[c] && B.cellUnit[c].kind);
+  check('马超是两格宽牌，第二格也归它', B.cellUnit[c] && B.cellUnit[c].ext === 2 && B.cellUnit[c + 1] === B.cellUnit[c], B.cellUnit[c] && B.cellUnit[c].ext);
 } else check('两张名字字拖到相邻格，合成马超', false);
+
+console.log('[营帐里的农、练兵、撤兵]');
+B.gold = 100;
+var troopCell = -1;
+for (i = 0; i < B.cellUnit.length; i++) if (B.cellUnit[i] && B.cellUnit[i].kind === 'troop') { troopCell = i; break; }
+check('场上有小兵可以选中', troopCell >= 0, troopCell);
+if (troopCell >= 0) {
+  p.touch('down', cellCenter(L, troopCell).x, cellCenter(L, troopCell).y);
+  p.touch('up', cellCenter(L, troopCell).x, cellCenter(L, troopCell).y);
+  check('点小兵选中', game.selected && game.selected.from === 'board' && game.selected.idx === troopCell, game.selected);
+  tapButton(p, game, 'camp');
+  p.run(32);
+  check('打开营帐，里面有农、练兵、撤兵、继续', ['campFarm', 'campTrain', 'campSell', 'closeCamp'].every(function (id) {
+    return game.buttons.some(function (b) { return b.id === id; });
+  }), game.buttons.map(function (b) { return b.id; }));
+  var train0 = B.trainLeft;
+  tapButton(p, game, 'campTrain');
+  p.run(150);
+  check('营帐里点练兵：次数减少、小兵升级', B.trainLeft === train0 - 1 && game.overlay === null, { left: B.trainLeft, overlay: game.overlay });
+  // 再选中一个单位，打开营帐撤兵
+  troopCell = -1;
+  for (i = 0; i < B.cellUnit.length; i++) if (B.cellUnit[i] && B.cellUnit[i].kind !== 'hero') { troopCell = i; break; }
+  if (troopCell >= 0) {
+    var gold0 = B.gold, lv0 = B.cellUnit[troopCell].level;
+    game.selected = null;
+    game.pickCur = null;
+    p.touch('down', cellCenter(L, troopCell).x, cellCenter(L, troopCell).y);
+    p.touch('up', cellCenter(L, troopCell).x, cellCenter(L, troopCell).y);
+    tapButton(p, game, 'camp');
+    p.run(32);
+    tapButton(p, game, 'campSell');
+    p.run(150);
+    check('营帐里点撤兵：单位消失、退馒头', !B.cellUnit[troopCell] && B.gold === gold0 + lv0 * cfg.eco.sellRefundPerLevel, { cell: B.cellUnit[troopCell], gold: B.gold, want: gold0 + lv0 * cfg.eco.sellRefundPerLevel });
+  } else check('营帐里点撤兵：单位消失、退馒头', false);
+  // 农：点营帐里的农，再点一个空格
+  B.gold = 100;
+  var fc = findFree(B);
+  tapButton(p, game, 'camp');
+  p.run(32);
+  tapButton(p, game, 'campFarm');
+  p.run(32);
+  check('点营帐里的农后进入放农民模式', game.overlay === null && game.farmerMode === true && fc >= 0, { overlay: game.overlay, farmer: game.farmerMode, fc: fc });
+  if (fc >= 0) {
+    p.touch('down', cellCenter(L, fc).x, cellCenter(L, fc).y);
+    p.touch('up', cellCenter(L, fc).x, cellCenter(L, fc).y);
+    p.run(150);
+    check('点空格放下农民、扣馒头', B.cellUnit[fc] && B.cellUnit[fc].kind === 'farmer' && B.gold === 100 - cfg.eco.farmerCost, { unit: B.cellUnit[fc] && B.cellUnit[fc].kind, gold: B.gold });
+  } else check('点空格放下农民、扣馒头', false);
+}
 
 console.log('[暂停与说明]');
 tapButton(p, game, 'pause');
@@ -297,7 +347,7 @@ console.log('[模拟的微信环境：假的 wx 接口，不是真的开发者�
     game2 = require('../minigame/src/main.js').bootWechat();
     run(200);
     check('微信入口能启动，停在主页', game2 && game2.screen === 'home', game2 && game2.screen);
-    check('按微信屏幕排好版：棋盘 5 列、有刘海避让', game2.L.board.w === game2.L.board.cell * 5 && game2.L.safeTop === 88, { w: game2.L.board.w, safeTop: game2.L.safeTop });
+    check('按微信屏幕排好版：棋盘 7 列、有刘海避让', game2.L.board.w === game2.L.board.cell * 7 && game2.L.safeTop === 88, { w: game2.L.board.w, safeTop: game2.L.safeTop });
     check('注册了分享', global.__shared === true && typeof handlers.share === 'function' && /赵云与阿斗/.test(handlers.share().title), global.__shared);
     tapBtn('start'); run(4200);
     check('微信式开局能进战斗', game2.screen === 'battle' && game2.battle, game2.screen);
@@ -319,7 +369,7 @@ console.log('[模拟的微信环境：假的 wx 接口，不是真的开发者�
     check('微信入口能一路打到结算', !!game2.result && game2.overlay === 'result');
     check('战绩用 wx.setStorageSync 存了下来', !!store.zyad_save && JSON.parse(store.zyad_save).plays >= 1, store.zyad_save && JSON.parse(store.zyad_save).plays);
     handlers.resize(); run(100);
-    check('窗口变化后重新排版不报错', game2.L.board.w === game2.L.board.cell * 5);
+    check('窗口变化后重新排版不报错', game2.L.board.w === game2.L.board.cell * 7);
   } catch (e) {
     check('微信适配层流程不报错', false, e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : String(e));
   } finally {

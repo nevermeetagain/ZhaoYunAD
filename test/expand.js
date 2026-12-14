@@ -5,6 +5,7 @@ var assert = require('assert');
 var cfg = require('../minigame/src/config/index.js');
 var Battle = require('../minigame/src/core/battle.js').Battle;
 var unitStats = require('../minigame/src/core/battle.js').unitStats;
+var unitCells = require('../minigame/src/core/board.js').unitCells;
 
 var cases = [];
 function test(name, fn) { cases.push({ name: name, fn: fn }); }
@@ -19,15 +20,19 @@ function noWaves(b) {
   return b;
 }
 function consistent(B) {
-  var n = 0, i, u;
+  var seen = {}, i, u, cells;
   for (i = 0; i < B.cellUnit.length; i++) {
     u = B.cellUnit[i];
     if (!u) continue;
-    assert.strictEqual(u.cell, i);
     assert.ok(B.units.indexOf(u) >= 0);
-    n++;
+    seen[u.id] = (seen[u.id] || 0) + 1;
   }
-  assert.strictEqual(n, B.units.length);
+  for (i = 0; i < B.units.length; i++) {
+    u = B.units[i];
+    cells = unitCells(u, B.map.cols).length;
+    assert.strictEqual(seen[u.id] || 0, cells);
+  }
+  assert.strictEqual(Object.keys(seen).length, B.units.length);
 }
 
 test('16 名武将都能用名字字按顺序合成', function () {
@@ -39,7 +44,7 @@ test('16 名武将都能用名字字按顺序合成', function () {
     var len = h.chars.length;
     for (i = 0; i < free.length; i++) {
       var ok = true, k;
-      for (k = 1; k < len; k++) if (free.indexOf(free[i] + k) < 0 || (free[i] % 5) + k >= 5) { ok = false; break; }
+      for (k = 1; k < len; k++) if (free.indexOf(free[i] + k) < 0 || (free[i] % 7) + k >= 7) { ok = false; break; }
       if (ok) { c = free[i]; break; }
     }
     assert.ok(c >= 0, id + ' 找不到并排的空格');
@@ -145,7 +150,7 @@ test('每个武将的武器技能都能在战斗中触发', function () {
     var u = B.addUnit({ kind: 'hero', hero: id, level: 1, cell: c, weapon: cfg.units.HEROES[id].weapon, weaponQuality: 'white' });
     b.spawnEnemy(B, b.rollEnemy(B, false));
     var e = B.enemies[0];
-    var cx = (c % 5) * 1000 + 500, cy = Math.floor(c / 5) * 1000 + 500;
+    var cx = (c % 7) * 1000 + 500, cy = Math.floor(c / 7) * 1000 + 500;
     e.x = cx; e.y = cy - 700;
     e.hp = 9999; e.maxHp = 9999; e.dist = 500;
     var fired = 0, orig = b.emit;

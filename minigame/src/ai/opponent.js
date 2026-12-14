@@ -69,7 +69,7 @@ AI.prototype.decide = function (battle, bi) {
       right = cell + 1;
       down = cell + cols;
       if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) return { a: cell, b: right };
-      if (Math.floor(down / cols) < 10 && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
+      if (Math.floor(down / cols) < B.map.rows && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
     }
     return null;
   }
@@ -140,6 +140,18 @@ AI.prototype.decide = function (battle, bi) {
         if (sc > best) { best = sc; dig = ws[i]; }
       }
       if (hs >= 0 && dig >= 0) go({ t: 'place', h: hs, c: dig });
+    }
+  }
+
+  // 3.5 手里有铲子、场上有荒地：偶尔先挖开一块（荒地是死格，挖开能多放单位）
+  if (more && issued < cfg.maxCmds) {
+    var hs1 = benchWhere(function (x) { return x.kind === 'shovel'; }), ws1 = wastes(), dig1 = -1, best1 = -1, sc1;
+    if (hs1 >= 0 && ws1.length && B.aiRng.int(100) < 40) {
+      for (i = 0; i < ws1.length; i++) {
+        sc1 = battle.coverage(bi, ws1[i], 'dao') + battle.coverage(bi, ws1[i], 'gong');
+        if (sc1 > best1) { best1 = sc1; dig1 = ws1[i]; }
+      }
+      if (dig1 >= 0) more = go({ t: 'place', h: hs1, c: dig1 });
     }
   }
 

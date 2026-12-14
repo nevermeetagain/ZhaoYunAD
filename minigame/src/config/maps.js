@@ -1,33 +1,29 @@
 'use strict';
-// 地图表。棋盘 5 列 × 10 行，上面 5 行是对手的地盘，下面 5 行是我方的。
-// 每张图只写上半边（5 行 × 5 列），下半边由上半边旋转 180° 得到，保证两边完全对称。
-// 格子符号：o = 空地（青色，能直接放单位）；. = 荒地（褐色，用铲子挖开后能放）；
-//           # = 石墙（不能放、也不能挖）；s = 开局就开好的白格。
-// 两条敌人路线（上下各一条）沿着棋盘的左右边缘走：
-//   我方这一条在左边（从下往上），终点是左上角的"斗"；
-//   对手那一条在右边（从上往下），终点是右下角的"斗"。
-// 依据：原版视频里的 5×10 棋盘、左右边缘的红色箭头和角落的"斗"、以及两张截图里的格子分布；
-// 具体每一格和原版不是逐格一致，属于工作默认（见 docs/02-需求/20）。
+// 地图表。按原版视频逐帧重画：玩法区 7 列 × 10 行，上下各 5 行；
+// 左右各有一条 1 格宽的敌人行军道，位于棋盘框外，贯穿整个棋盘高度（走完约 9 格）。
+// 格子符号：o = 空地（青色，可放，放下后变白）；. = 荒地（褐色，铲子挖开）；
+//           # = 石墙（不能放、不能挖）；S = 开局白格。
+// 每张图只写上半边（5 行 × 7 列），下半边由上半边旋转 180° 得到，保证两边完全对称。
+// 依据：巨鹿视频里分界是一条 Z 字形荒地（我方左侧缺两行、对方右侧缺两行）、
+//       云梦泽截图里分界是直的一条装饰草带；白色开局块固定 3 列 × 2 行。
+var COLS = 7, ROWS = 10;
 
-var COLS = 5, ROWS = 10;
-
-// 上半边 5 行；下半边自动旋转 180°。
 function parseHalf(half) {
   var grid = [], out = [], r, c, ch;
   for (r = 0; r < 5; r++) {
     grid.push([]);
-    for (c = 0; c < 5; c++) {
+    for (c = 0; c < COLS; c++) {
       ch = half[r].charAt(c);
-      grid[r].push(ch === '#' ? 0 : ch === '.' ? 1 : ch === 's' ? 3 : 2);
+      grid[r].push(ch === '#' ? 0 : ch === '.' ? 1 : ch === 'S' ? 3 : 2);
     }
   }
   for (r = 0; r < 5; r++) {
     out.push([]);
-    for (c = 0; c < 5; c++) out[r].push(grid[r][c]);
+    for (c = 0; c < COLS; c++) out[r].push(grid[r][c]);
   }
   for (r = 4; r >= 0; r--) {
     out.push([]);
-    for (c = 4; c >= 0; c--) out[out.length - 1].push(grid[r][c]);
+    for (c = COLS - 1; c >= 0; c--) out[out.length - 1].push(grid[r][c]);
   }
   return out;
 }
@@ -36,59 +32,62 @@ var MAP_ORDER = ['julu', 'yunmeng', 'chibi', 'changban'];
 var MAPS = {
   julu: {
     id: 'julu', name: '巨鹿', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'green',
     half: [
-      'o#o#o',
-      'ossso',
-      'ossso',
-      'o.o.o',
-      '..o..'
+      'ooooooo',
+      'oooSSSo',
+      'oooSSSo',
+      'ooooooo',
+      'ooo....'
     ],
     bosses: ['张角', '张宝', '张梁']
   },
   yunmeng: {
     id: 'yunmeng', name: '云梦泽', cols: COLS, rows: ROWS,
+    enemyChar: '娥', tone: 'pink', straight: true,
     half: [
-      'ooooo',
-      'ossso',
-      'ossso',
-      '..ooo',
-      '....o'
+      'ooooooo',
+      'oooSSSo',
+      'oooSSSo',
+      'ooooooo',
+      'ooooooo'
     ],
     bosses: ['孙尚香', '甄宓', '貂蝉']
   },
   chibi: {
     id: 'chibi', name: '赤壁', cols: COLS, rows: ROWS,
+    enemyChar: '娥', tone: 'blue',
     half: [
-      'o.o.o',
-      'ossso',
-      'ossso',
-      '.o.o.',
-      '..o..'
+      'o.o.o.o',
+      'oooSSSo',
+      'oooSSSo',
+      '..o.o..',
+      '.......'
     ],
     bosses: ['曹操', '夏侯惇', '张辽']
   },
   changban: {
     id: 'changban', name: '长坂坡', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'tan',
     half: [
-      '#ooo#',
-      'ossso',
-      'ossso',
-      'o...o',
-      '.....'
+      '#ooooo#',
+      'oooSSSo',
+      'oooSSSo',
+      'o.....o',
+      '.......'
     ],
     bosses: ['曹纯', '张郃', '许褚']
   }
 };
 
-// 敌人走的路线：我方（下半）的敌人在左边缘往上走；对手（上半）的在右边缘往下走。
-// 坐标单位是毫格（1000 = 1 格），取值范围 0..5000 宽、0..10000 高。
+// 敌方行军道：左道从下往上（走到左上角的斗），右道从上往下（走到右下角的斗）。
+// 坐标单位是毫格（1000 = 1 格），x 在棋盘框外半格处；整条道长度 9000（9 格）。
 var LANE = [
-  [[240, 9700], [240, 650]],
-  [[4760, 300], [4760, 9350]]
+  [[-420, 9500], [-420, 500]],
+  [[7420, 500], [7420, 9500]]
 ];
-var DOU = [[240, 620], [4760, 9380]];
+var DOU = [[-420, 430], [7420, 9570]];
 
-// 把半边展开成整块棋盘，并把开局白格统计好。
 (function () {
   var i, id, m, r, c, idx, cells;
   for (i = 0; i < MAP_ORDER.length; i++) {

@@ -6,6 +6,7 @@ var assert = require('assert');
 var cfg = require('../minigame/src/config/index.js');
 var Battle = require('../minigame/src/core/battle.js').Battle;
 var unitStats = require('../minigame/src/core/battle.js').unitStats;
+var unitCells = require('../minigame/src/core/board.js').unitCells;
 var runReplay = require('../minigame/src/core/replay.js').runReplay;
 var ck = require('../minigame/src/core/checksum.js');
 var Rng = require('../minigame/src/core/rng.js').Rng;
@@ -27,23 +28,27 @@ function noWaves(b) {
   b.boards.forEach(function (B) { B.spawnLeft = 0; B.bossLeft = 0; B.nextWaveTick = 1e9; });
   return b;
 }
-// 每个单位在 units 里出现一次、只占一格
+// 每个单位在 units 里出现一次；武将宽牌占几格就在 cellUnit 里出现几次
 function consistent(B) {
-  var n = 0, i, u;
+  var seen = {}, i, u, cells, k;
   for (i = 0; i < B.cellUnit.length; i++) {
     u = B.cellUnit[i];
     if (!u) continue;
-    assert.strictEqual(u.cell, i, '格子 ' + i + ' 上记着一个不在这里的单位');
     assert.ok(B.units.indexOf(u) >= 0, '格子 ' + i + ' 上的单位不在单位表里');
-    n++;
+    seen[u.id] = (seen[u.id] || 0) + 1;
   }
-  assert.strictEqual(n, B.units.length, '格子上的单位数和单位表对不上');
+  for (i = 0; i < B.units.length; i++) {
+    u = B.units[i];
+    cells = unitCells(u, B.map.cols).length;
+    assert.strictEqual(seen[u.id] || 0, cells, '单位 ' + u.id + ' 占的格子数和宽牌不符');
+  }
+  assert.strictEqual(Object.keys(seen).length, B.units.length, '格子上的单位数和单位表对不上');
 }
 function freeCells(B) { return B.freeCells(); }
 // 找一对横着相邻的空格（左边那个）
 function pairCell(B) {
   var free = freeCells(B), i;
-  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 5 < 4) return free[i];
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 7 < 6) return free[i];
   return -1;
 }
 function troop(type, level) { return { kind: 'troop', type: type, level: level || 1 }; }
@@ -70,12 +75,24 @@ test('配置自检：16 名武将、武器、兵种、地图完整', function ()
   ['dao', 'gong', 'qiang', 'qi'].forEach(function (t) { assert.ok(cfg.units.TROOPS[t], '缺少兵种 ' + t); });
   cfg.MAP_ORDER.forEach(function (m) {
     var map = cfg.MAPS[m];
-    assert.strictEqual(map.cols, 5, m + ' 应当是 5 列');
+    assert.strictEqual(map.cols, 7, m + ' 应当是 7 列');
     assert.strictEqual(map.rows, 10, m + ' 应当是 10 行');
-    assert.strictEqual(map.cells.length, 50, m + ' 格子数不对');
+    assert.strictEqual(map.cells.length, 70, m + ' 格子数不对');
     assert.strictEqual(map.start[0].length, 6, m + ' 我方开局应当 6 个白格');
     assert.strictEqual(map.start[1].length, 6, m + ' 对手开局应当 6 个白格');
     assert.strictEqual(map.paths.length, 2, m + ' 应当有两条敌人路线');
+  });
+});
+
+test('行军道在棋盘框外，贯穿整个棋盘（路线至少 9 格）', function () {
+  cfg.MAP_ORDER.forEach(function (m) {
+    var map = cfg.MAPS[m], left = map.paths[0], right = map.paths[1], len, i;
+    len = Math.abs(left[1][1] - left[0][1]);
+    assert.ok(len >= 9000, m + ' 的路线太短：' + len);
+    for (i = 1; i < left.length; i++) assert.ok(Math.abs(left[i][1] - left[0][1]) >= 9000, m + ' 左道没有贯穿棋盘');
+    assert.ok(left[0][0] < 0, m + ' 左道应当在棋盘左边框外');
+    assert.ok(right[0][0] > map.cols * 1000, m + ' 右道应当在棋盘右边框外');
+    assert.ok(map.dou[0][0] < 0 && map.dou[1][0] > map.cols * 1000, m + ' 两个斗都应当在棋盘框外');
   });
 });
 
@@ -83,9 +100,9 @@ test('棋盘对称：下半边是上半边旋转 180°', function () {
   cfg.MAP_ORDER.forEach(function (m) {
     var map = cfg.MAPS[m], r, c, a, b;
     for (r = 0; r < 5; r++) {
-      for (c = 0; c < 5; c++) {
-        a = map.cells[r * 5 + c];
-        b = map.cells[(9 - r) * 5 + (4 - c)];
+      for (c = 0; c < 7; c++) {
+        a = map.cells[r * 7 + c];
+        b = map.cells[(9 - r) * 7 + (6 - c)];
         assert.strictEqual(a, b, m + ' 的格子 (' + c + ',' + r + ') 和旋转后不一致');
       }
     }
@@ -161,7 +178,7 @@ test('同兵种同等级才能合成，合完升一级', function () {
   consistent(B);
 });
 
-test('名字字横着按顺序合成武将', function () {
+test('名字字横着按顺序合成武将，武将横跨两格', function () {
   var b = noWaves(plain(9)), B = b.boards[0], c;
   B.units.forEach(function (x) { B.removeUnit(x); });
   c = pairCell(B);
@@ -171,30 +188,38 @@ test('名字字横着按顺序合成武将', function () {
   assert.strictEqual(B.doPlace(REC, 1, c + 1), 'ok');
   assert.strictEqual(B.cellUnit[c].kind, 'hero', '马+超 应当合成武将');
   assert.strictEqual(B.cellUnit[c].hero, 'machao');
-  assert.strictEqual(B.cellUnit[c + 1], null, '武将只占一格');
+  assert.strictEqual(B.cellUnit[c + 1], B.cellUnit[c], '武将是一张宽牌，第二格也归它');
+  assert.strictEqual(B.cellUnit[c].ext, 2, '两字武将应当占 2 格');
+  assert.strictEqual(B.cellUnit[c].dir, 0, '横着合成应当横着放');
+  assert.strictEqual(B.doBack(REC, c + 1, 0), 'kind', '武将第二格也不能收回征兵栏');
+  B.bench[2] = troop('dao', 1);
+  assert.notStrictEqual(B.doPlace(REC, 2, c + 1), 'ok', '武将第二格上不能再放东西');
   consistent(B);
 });
 
-test('名字字竖着按顺序也能合成武将', function () {
+test('名字字竖着按顺序也能合成武将（竖着占两格）', function () {
   var b = noWaves(plain(10)), B = b.boards[0], free = freeCells(B), c = -1, i;
-  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 5) >= 0) { c = free[i]; break; }
   B.units.forEach(function (x) { B.removeUnit(x); });
-  free = freeCells(B); c = -1;
-  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 5) >= 0) { c = free[i]; break; }
+  free = freeCells(B);
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 7) >= 0) { c = free[i]; break; }
   assert.ok(c >= 0, '找不到竖着相邻的空格');
   B.bench[0] = char('赵'); B.bench[1] = char('云');
   assert.strictEqual(B.doPlace(REC, 0, c), 'ok');
-  assert.strictEqual(B.doPlace(REC, 1, c + 5), 'ok');
+  assert.strictEqual(B.doPlace(REC, 1, c + 7), 'ok');
   assert.strictEqual(B.cellUnit[c].kind, 'hero');
   assert.strictEqual(B.cellUnit[c].hero, 'zhaoyun');
+  assert.strictEqual(B.cellUnit[c + 7], B.cellUnit[c], '竖着的武将第二格也归它');
+  assert.strictEqual(B.cellUnit[c].ext, 2);
+  assert.strictEqual(B.cellUnit[c].dir, 1);
+  consistent(B);
 });
 
-test('三字武将（孙尚香）三个字按顺序横着合成', function () {
+test('三字武将（孙尚香）三个字按顺序横着合成，占三格', function () {
   var b = noWaves(plain(11)), B = b.boards[0], free, c = -1, i;
   B.unlocked.sunshangxiang = true;
   B.units.forEach(function (x) { B.removeUnit(x); });
   free = freeCells(B);
-  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free.indexOf(free[i] + 2) >= 0 && free[i] % 5 < 3) { c = free[i]; break; }
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free.indexOf(free[i] + 2) >= 0 && free[i] % 7 < 5) { c = free[i]; break; }
   assert.ok(c >= 0, '找不到横着三个相邻的空格');
   B.bench[0] = char('孙'); B.bench[1] = char('尚'); B.bench[2] = char('香');
   assert.strictEqual(B.doPlace(REC, 0, c), 'ok');
@@ -202,6 +227,30 @@ test('三字武将（孙尚香）三个字按顺序横着合成', function () {
   assert.strictEqual(B.doPlace(REC, 2, c + 2), 'ok');
   assert.strictEqual(B.cellUnit[c].kind, 'hero');
   assert.strictEqual(B.cellUnit[c].hero, 'sunshangxiang');
+  assert.strictEqual(B.cellUnit[c].ext, 3, '三字武将应当占 3 格');
+  assert.ok(B.cellUnit[c + 1] === B.cellUnit[c] && B.cellUnit[c + 2] === B.cellUnit[c], '三格都归这个武将');
+  consistent(B);
+});
+
+test('武将可以整体挪动，但不能挪到放不下的地方', function () {
+  var b = noWaves(plain(30)), B = b.boards[0], c = pairCell(B), dst = -1, i, free;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  c = pairCell(B);
+  B.bench[0] = char('马'); B.bench[1] = char('超');
+  B.doPlace(REC, 0, c); B.doPlace(REC, 1, c + 1);
+  free = freeCells(B);
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 7 < 6) { dst = free[i]; break; }
+  assert.ok(dst >= 0, '找不到可以放整张宽牌的位置');
+  assert.strictEqual(B.doMove(REC, c, dst), 'ok');
+  assert.strictEqual(B.cellUnit[dst].kind, 'hero');
+  assert.strictEqual(B.cellUnit[dst + 1], B.cellUnit[dst]);
+  assert.strictEqual(B.cellUnit[c], null);
+  assert.strictEqual(B.cellUnit[c + 1], null);
+  // 最右边一格放不下两格宽的牌
+  var edge = -1;
+  for (i = 0; i < B.cellUnit.length; i++) if (B.mine(i) && B.cells[i] >= 2 && !B.cellUnit[i] && i % 7 === 6) { edge = i; break; }
+  assert.ok(edge >= 0, '找不到最右列空格');
+  assert.notStrictEqual(B.doMove(REC, dst, edge), 'ok', '宽牌不能折到下一行');
   consistent(B);
 });
 
@@ -209,7 +258,7 @@ test('同名武将一方只能有一个', function () {
   var b = noWaves(plain(12)), B = b.boards[0], free, c1 = -1, c2 = -1, i;
   B.units.forEach(function (x) { B.removeUnit(x); });
   free = freeCells(B);
-  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 5 < 4) { if (c1 < 0) c1 = free[i]; else if (free[i] > c1 + 3 && c2 < 0) c2 = free[i]; }
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 7 < 6) { if (c1 < 0) c1 = free[i]; else if (free[i] > c1 + 3 && c2 < 0) c2 = free[i]; }
   B.bench[0] = char('关'); B.bench[1] = char('羽');
   B.doPlace(REC, 0, c1); B.doPlace(REC, 1, c1 + 1);
   assert.strictEqual(B.cellUnit[c1].kind, 'hero');
@@ -290,12 +339,12 @@ test('四兵种攻击方式：刀弓打一个、枪打一串、骑打一片', fu
   var b = noWaves(plain(18)), B = b.boards[0], c = -1, e1, list, i, free;
   B.units.forEach(function (x) { B.removeUnit(x); });
   free = freeCells(B);
-  for (i = 0; i < free.length; i++) if (free[i] % 5 === 0) { c = free[i]; break; }
+  for (i = 0; i < free.length; i++) if (free[i] % 7 === 0) { c = free[i]; break; }
   assert.ok(c >= 0, '需要第一列的空格来贴着左边路线放枪兵');
   B.bench[0] = troop('qiang', 1);
   B.doPlace(REC, 0, c);
-  var cy = Math.floor(c / 5) * 1000 + 500;
-  e1 = { id: 90, hp: 99, maxHp: 99, speed: 0, x: 240, y: cy, dist: 500, gone: false, stun: 0, guard: 0, burn: 0, hearts: 1, reward: 1, code: 1 };
+  var cy = Math.floor(c / 7) * 1000 + 500;
+  e1 = { id: 90, hp: 99, maxHp: 99, speed: 0, x: -550, y: cy, dist: 500, gone: false, stun: 0, guard: 0, burn: 0, hearts: 1, reward: 1, code: 1 };
   B.enemies.push(e1);
   var st = unitStats(cfg, B.cellUnit[c]);
   list = b.pickTargets(B, c, cfg.units.TROOPS.qiang, st);
@@ -369,7 +418,7 @@ test('武将杀敌升级，技能按攻击次数触发', function () {
   u.cd = 0;
   b.spawnEnemy(B, b.rollEnemy(B, false));
   var e = B.enemies[0];
-  e.x = 240; e.y = Math.floor(c / 5) * 1000 + 500; e.hp = 500; e.maxHp = 500; e.dist = 500;
+  e.x = (c % 7) * 1000 + 500; e.y = Math.floor(c / 7) * 1000 + 500 - 700; e.hp = 500; e.maxHp = 500; e.dist = 500;
   var orig = b.emit, fired = 0;
   b.emit = function (ev) { if (ev.t === 'skill') sk++; if (ev.t === 'shoot') fired++; orig.call(b, ev); };
   for (i = 0; i < 300 && !sk; i++) { u.cd = 0; b.unitAct(B, u); }
@@ -390,26 +439,19 @@ test('四张地图都能打完，并且有胜负', function () {
 });
 
 test('电脑只下合法命令', function () {
-  var s, b, i, B, okAll, cmds = 0;
+  var s, b, i, cmds = 0, bad = 0;
   for (s = 1; s <= 3; s++) {
     b = ais(s);
-    for (i = 0; i < 3000 && !b.ended; i++) {
-      b.step();
-      for (var k = 0; k < b.pending.length; k++) {
-        var p = b.pending[k];
-        if (p.b !== 1) continue;
-        var copy = b.boards[1].clone();
-        var r = 'none';
-        if (p.cmd.t === 'place') r = copy.doPlace(DUMMY, p.cmd.h, p.cmd.c);
-        else if (p.cmd.t === 'move') r = copy.doMove(DUMMY, p.cmd.f, p.cmd.c);
-        else if (p.cmd.t === 'summon') r = copy.doSummon(DUMMY);
-        else if (p.cmd.t === 'train') r = copy.doTrain(DUMMY);
-        else if (p.cmd.t === 'farmer') r = copy.doFarmer(DUMMY, p.cmd.c);
-        assert.strictEqual(r, 'ok', '电脑下了非法命令 ' + p.cmd.t);
-        cmds++;
-      }
-    }
+    // 直接在真实执行处统计：电脑（board 1）的命令有没有被规则拒绝过。
+    // 不再拿"发命令之前的棋盘"去逐条预判——同一批命令是连着执行的，后一条可能依赖前一条。
+    b.onCommandResult = function (bi, cmd, ok) {
+      if (bi !== 1) return;
+      cmds++;
+      if (!ok) bad++;
+    };
+    for (i = 0; i < 3000 && !b.ended; i++) b.step();
   }
+  assert.strictEqual(bad, 0, '电脑有 ' + bad + ' 条命令被规则拒绝');
   assert.ok(cmds > 30, '电脑下的命令太少，没测到什么');
 });
 

@@ -73,7 +73,7 @@ AI.prototype.decide = function (battle, bi) {
       right = cell + 1;
       down = cell + cols;
       if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) return { a: cell, b: right };
-      if (Math.floor(down / cols) < 10 && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
+      if (Math.floor(down / cols) < B.map.rows && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
     }
     return null;
   }
@@ -147,6 +147,18 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
+  // 3.5 手里有铲子、场上有荒地：偶尔先挖开一块（荒地是死格，挖开能多放单位）
+  if (more && issued < cfg.maxCmds) {
+    var hs1 = benchWhere(function (x) { return x.kind === 'shovel'; }), ws1 = wastes(), dig1 = -1, best1 = -1, sc1;
+    if (hs1 >= 0 && ws1.length && B.aiRng.int(100) < 40) {
+      for (i = 0; i < ws1.length; i++) {
+        sc1 = battle.coverage(bi, ws1[i], 'dao') + battle.coverage(bi, ws1[i], 'gong');
+        if (sc1 > best1) { best1 = sc1; dig1 = ws1[i]; }
+      }
+      if (dig1 >= 0) more = go({ t: 'place', h: hs1, c: dig1 });
+    }
+  }
+
   // 4 上阵：小兵放到最能打到敌人路线的空格；名字字在空格宽裕时才拿出来
   if (more && issued < cfg.maxCmds) {
     var free = empties();
@@ -184,7 +196,7 @@ module.exports = { AI: AI };
 __m["src/config/economy.js"] = function (module, exports, require) {
 'use strict';
 // 局内经济与节奏。界面上的"馒头"就是这个 gold。
-// 来自原版视频/报道：开局 10 个馒头、征兵 12 起每次加 2、5 颗心、征兵栏 5 格；
+// 来自原版视频/报道：开局 10 个馒头、征兵 12 起每次加 2、阿斗 10 颗心（两排各 5 颗）、征兵栏 5 格；
 // 其余（击杀奖励、卖血补偿、农、练兵）是工作默认，登记在 docs/02-需求/20。
 module.exports = {
   tickMs: 50,             // 一个逻辑帧 50 毫秒
@@ -193,8 +205,8 @@ module.exports = {
   startGold: 10,          // 开局馒头
   summonBaseCost: 12,     // 第一次征兵 12
   summonStepCost: 2,      // 之后每次贵 2
-  hearts: 5,              // 阿斗的命
-  maxHearts: 9,
+  hearts: 10,             // 阿斗的命：视频里是两排红果，共 10 颗
+  maxHearts: 10,
   hitGold: 2,             // 阿斗每被打一下补 2 个馒头（卖血经济）
   handSize: 5,            // 征兵栏 5 格
   benchStart: 4,          // 开局送 4 张卡
@@ -230,14 +242,14 @@ module.exports = {
     boss: { char: '将', hpMult: 10, speed: 16, hearts: 3, reward: 6 }
   },
   WAVES: {
-    firstDelayTicks: 120,   // 开局准备 6 秒，先看清棋盘
-    spawnGapBase: 46,       // 同一波两只敌人出生间隔
+    firstDelayTicks: 100,   // 开局准备 5 秒，先看清棋盘
+    spawnGapBase: 42,       // 同一波两只敌人出生间隔
     spawnGapStep: 2,
     spawnGapMin: 10,
-    waveGapTicks: 520,      // 上一波出完后到下一波开始（26 秒）
-    countBase: 4,
+    waveGapTicks: 360,      // 上一波出完后到下一波开始（18 秒，视频第 2/3 波间隔约 15-20 秒）
+    countBase: 3,
     countStep: 1,
-    countCap: 22,
+    countCap: 18,
     countJitter: 2,
     levelBase: 2,
     levelStepWaves: 4,
@@ -284,35 +296,31 @@ module.exports = {
 };
 __m["src/config/maps.js"] = function (module, exports, require) {
 'use strict';
-// 地图表。棋盘 5 列 × 10 行，上面 5 行是对手的地盘，下面 5 行是我方的。
-// 每张图只写上半边（5 行 × 5 列），下半边由上半边旋转 180° 得到，保证两边完全对称。
-// 格子符号：o = 空地（青色，能直接放单位）；. = 荒地（褐色，用铲子挖开后能放）；
-//           # = 石墙（不能放、也不能挖）；s = 开局就开好的白格。
-// 两条敌人路线（上下各一条）沿着棋盘的左右边缘走：
-//   我方这一条在左边（从下往上），终点是左上角的"斗"；
-//   对手那一条在右边（从上往下），终点是右下角的"斗"。
-// 依据：原版视频里的 5×10 棋盘、左右边缘的红色箭头和角落的"斗"、以及两张截图里的格子分布；
-// 具体每一格和原版不是逐格一致，属于工作默认（见 docs/02-需求/20）。
+// 地图表。按原版视频逐帧重画：玩法区 7 列 × 10 行，上下各 5 行；
+// 左右各有一条 1 格宽的敌人行军道，位于棋盘框外，贯穿整个棋盘高度（走完约 9 格）。
+// 格子符号：o = 空地（青色，可放，放下后变白）；. = 荒地（褐色，铲子挖开）；
+//           # = 石墙（不能放、不能挖）；S = 开局白格。
+// 每张图只写上半边（5 行 × 7 列），下半边由上半边旋转 180° 得到，保证两边完全对称。
+// 依据：巨鹿视频里分界是一条 Z 字形荒地（我方左侧缺两行、对方右侧缺两行）、
+//       云梦泽截图里分界是直的一条装饰草带；白色开局块固定 3 列 × 2 行。
+var COLS = 7, ROWS = 10;
 
-var COLS = 5, ROWS = 10;
-
-// 上半边 5 行；下半边自动旋转 180°。
 function parseHalf(half) {
   var grid = [], out = [], r, c, ch;
   for (r = 0; r < 5; r++) {
     grid.push([]);
-    for (c = 0; c < 5; c++) {
+    for (c = 0; c < COLS; c++) {
       ch = half[r].charAt(c);
-      grid[r].push(ch === '#' ? 0 : ch === '.' ? 1 : ch === 's' ? 3 : 2);
+      grid[r].push(ch === '#' ? 0 : ch === '.' ? 1 : ch === 'S' ? 3 : 2);
     }
   }
   for (r = 0; r < 5; r++) {
     out.push([]);
-    for (c = 0; c < 5; c++) out[r].push(grid[r][c]);
+    for (c = 0; c < COLS; c++) out[r].push(grid[r][c]);
   }
   for (r = 4; r >= 0; r--) {
     out.push([]);
-    for (c = 4; c >= 0; c--) out[out.length - 1].push(grid[r][c]);
+    for (c = COLS - 1; c >= 0; c--) out[out.length - 1].push(grid[r][c]);
   }
   return out;
 }
@@ -321,59 +329,62 @@ var MAP_ORDER = ['julu', 'yunmeng', 'chibi', 'changban'];
 var MAPS = {
   julu: {
     id: 'julu', name: '巨鹿', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'green',
     half: [
-      'o#o#o',
-      'ossso',
-      'ossso',
-      'o.o.o',
-      '..o..'
+      'ooooooo',
+      'oooSSSo',
+      'oooSSSo',
+      'ooooooo',
+      'ooo....'
     ],
     bosses: ['张角', '张宝', '张梁']
   },
   yunmeng: {
     id: 'yunmeng', name: '云梦泽', cols: COLS, rows: ROWS,
+    enemyChar: '娥', tone: 'pink', straight: true,
     half: [
-      'ooooo',
-      'ossso',
-      'ossso',
-      '..ooo',
-      '....o'
+      'ooooooo',
+      'oooSSSo',
+      'oooSSSo',
+      'ooooooo',
+      'ooooooo'
     ],
     bosses: ['孙尚香', '甄宓', '貂蝉']
   },
   chibi: {
     id: 'chibi', name: '赤壁', cols: COLS, rows: ROWS,
+    enemyChar: '娥', tone: 'blue',
     half: [
-      'o.o.o',
-      'ossso',
-      'ossso',
-      '.o.o.',
-      '..o..'
+      'o.o.o.o',
+      'oooSSSo',
+      'oooSSSo',
+      '..o.o..',
+      '.......'
     ],
     bosses: ['曹操', '夏侯惇', '张辽']
   },
   changban: {
     id: 'changban', name: '长坂坡', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'tan',
     half: [
-      '#ooo#',
-      'ossso',
-      'ossso',
-      'o...o',
-      '.....'
+      '#ooooo#',
+      'oooSSSo',
+      'oooSSSo',
+      'o.....o',
+      '.......'
     ],
     bosses: ['曹纯', '张郃', '许褚']
   }
 };
 
-// 敌人走的路线：我方（下半）的敌人在左边缘往上走；对手（上半）的在右边缘往下走。
-// 坐标单位是毫格（1000 = 1 格），取值范围 0..5000 宽、0..10000 高。
+// 敌方行军道：左道从下往上（走到左上角的斗），右道从上往下（走到右下角的斗）。
+// 坐标单位是毫格（1000 = 1 格），x 在棋盘框外半格处；整条道长度 9000（9 格）。
 var LANE = [
-  [[240, 9700], [240, 650]],
-  [[4760, 300], [4760, 9350]]
+  [[-420, 9500], [-420, 500]],
+  [[7420, 500], [7420, 9500]]
 ];
-var DOU = [[240, 620], [4760, 9380]];
+var DOU = [[-420, 430], [7420, 9570]];
 
-// 把半边展开成整块棋盘，并把开局白格统计好。
 (function () {
   var i, id, m, r, c, idx, cells;
   for (i = 0; i < MAP_ORDER.length; i++) {
@@ -674,10 +685,24 @@ var Rng = require('./rng.js').Rng;
 var ck = require('./checksum.js');
 var Board = require('./board.js').Board;
 var cardCode = require('./board.js').cardCode;
+var unitCells = require('./board.js').unitCells;
 var AI = require('../ai/opponent.js').AI;
 
 var MILLI = 1000;
 var REACH = 500;   // 射程判断加半格，敌人在相邻格远端时也算够得着
+
+// 单位的"出手位置"：普通单位就是格子中心；武将宽牌取所有占用格的中心。
+// 这样两格宽的武将打两边的敌人都不会偏。
+function unitCenter(map, u) {
+  var cols = map.cols, cells = unitCells(u, cols), sx = 0, sy = 0, i, c;
+  if (!cells.length) return { x: 0, y: 0 };
+  for (i = 0; i < cells.length; i++) {
+    c = cells[i];
+    sx += (c % cols) * MILLI + 500;
+    sy += Math.floor(c / cols) * MILLI + 500;
+  }
+  return { x: Math.floor(sx / cells.length), y: Math.floor(sy / cells.length) };
+}
 
 function mix(seed, a, b) {
   return ck.fnvInt(ck.fnvInt(ck.fnvInt(ck.FNV_OFFSET, seed), a), b);
@@ -981,15 +1006,17 @@ Battle.prototype.unitAct = function (B, u) {
   }
   if (u.cd > 0) { u.cd--; return; }
   var def = u.kind === 'hero' ? this.cfg.units.HEROES[u.hero] : this.cfg.units.TROOPS[u.type];
-  var st = unitStats(this.cfg, u), list = this.pickTargets(B, u.cell, def, st);
+  var st = unitStats(this.cfg, u), list = this.pickTargets(B, u, def, st);
   if (!list.length) return;
   this.fire(B, u, def, st, list);
   u.cd = st.cd;
 };
 
 // 刀、弓：射程内走得最远的那个。枪、矛：同一条线上的最远目标 + 身后那串。骑：目标周围一片。
-Battle.prototype.pickTargets = function (B, cell, def, st) {
-  var cols = this.map.cols, cx = (cell % cols) * MILLI + 500, cy = Math.floor(cell / cols) * MILLI + 500, lane, target;
+// u 可以是单位对象（武将宽牌按中心算），也可以直接是格子号（给测试和工具用）。
+Battle.prototype.pickTargets = function (B, u, def, st) {
+  var cols = this.map.cols, p = typeof u === 'number' ? { x: (u % cols) * MILLI + 500, y: Math.floor(u / cols) * MILLI + 500 } : unitCenter(this.map, u);
+  var cx = p.x, cy = p.y, lane, target;
   if (def.attack === 'line') {
     lane = this.laneTarget(B, cx, cy, st.range, def.lane || 500);
     if (!lane) return [];
@@ -1064,7 +1091,7 @@ Battle.prototype.hit = function (B, e, dmg, src) {
 };
 
 Battle.prototype.fire = function (B, u, def, st, list) {
-  var i, from = { x: (u.cell % this.map.cols) * MILLI + 500, y: Math.floor(u.cell / this.map.cols) * MILLI + 500 };
+  var i, c = unitCenter(this.map, u), from = { x: c.x, y: c.y };
   for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg, u);
   this.emit({
     t: 'shoot', b: B.idx, c: u.cell, x1: from.x, y1: from.y, x2: list[0].x, y2: list[0].y,
@@ -1078,7 +1105,7 @@ Battle.prototype.fire = function (B, u, def, st, list) {
 
 // 武器技能：按攻击次数触发。返回 false 表示这次没有打中，留到下次。
 Battle.prototype.castSkill = function (B, u, st, sk, target) {
-  var c = { x: (u.cell % this.map.cols) * MILLI + 500, y: Math.floor(u.cell / this.map.cols) * MILLI + 500 };
+  var c = unitCenter(this.map, u);
   var list, i, e, any = false, pts = [], G = this.cfg.enemies.WAVES.knockGuardTicks, heroName = this.cfg.units.HEROES[u.hero].name;
   if (sk.kind === 'knock') {
     if (target.hp <= 0 || target.guard > 0) return false;
@@ -1098,7 +1125,7 @@ Battle.prototype.castSkill = function (B, u, st, sk, target) {
     for (i = 0; i < list.length; i++) if (sk.ticks > list[i].stun) list[i].stun = sk.ticks;
     any = list.length > 0;
   } else if (sk.kind === 'burst') {
-    list = this.pickTargets(B, u.cell, this.cfg.units.HEROES[u.hero], st);
+    list = this.pickTargets(B, u, this.cfg.units.HEROES[u.hero], st);
     for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg * sk.mult, u);
     any = list.length > 0;
   } else if (sk.kind === 'spears') {
@@ -1199,6 +1226,7 @@ Battle.prototype.checksum = function () {
       if (!u) { h = ck.fnvInt(h, -1); continue; }
       h = ck.fnvInt(h, u.code);
       h = ck.fnvInt(h, u.level);
+      h = ck.fnvInt(h, (u.ext || 1) * 2 + (u.dir || 0));
       h = ck.fnvInt(h, u.cd + u.id);
       if (u.kind === 'farmer') h = ck.fnvInt(h, u.timer);
       if (u.kind === 'hero') {
@@ -1239,9 +1267,10 @@ module.exports = { Battle: Battle, unitStats: unitStats, segLen: segLen, buildSa
 __m["src/core/board.js"] = function (module, exports, require) {
 'use strict';
 // 一方（我方或对手）的全部状态与规则操作。
-// 棋盘 5 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
-// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 开局白格。
-// 名字字按顺序相邻（横着或竖着）会合成一个武将，武将占一格。
+// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
+// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 白格（开局白格，或放下单位后变白）。
+// 名字字按顺序相邻（横着或竖着）会合成一个武将；武将是一张宽牌，
+// 两字名横着占 2 格、竖着占 2 格，三字名占 3 格（视频里"马超"横跨两格）。
 // 棋盘自己不推进时间，时间由 battle.js 驱动。这里只改数据、发事件，不画任何东西。
 var Rng = require('./rng.js').Rng;
 
@@ -1287,8 +1316,50 @@ function Board(idx, map, cfg) {
 }
 
 Board.prototype.mine = function (c) {
+  var cols = this.map.cols, half = Math.floor(this.map.rows / 2), row = Math.floor(c / cols);
+  return c >= 0 && c < this.cells.length && (this.idx === 0 ? row >= half : row < half);
+};
+
+// 一个单位占的格子：普通单位 1 格，武将横着占 ext 格（竖着就是每格 +cols）。
+// dir：0 = 横排，1 = 竖排；ext：占几格。
+function unitCells(u, cols) {
+  var out = [], i, cell;
+  for (i = 0; i < (u.ext || 1); i++) {
+    cell = u.dir === 1 ? u.cell + i * cols : u.cell + i;
+    out.push(cell);
+  }
+  return out;
+}
+
+// 武将横排时不能从最右边折到下一行；竖排时不能越过棋盘底部。
+Board.prototype.fits = function (c, ext, dir) {
   var cols = this.map.cols, row = Math.floor(c / cols);
-  return c >= 0 && c < this.cells.length && (this.idx === 0 ? row >= 5 : row < 5);
+  if (c < 0 || c >= this.cells.length) return false;
+  if (dir === 1) return row + ext <= this.map.rows;
+  return c % cols + ext <= cols;
+};
+
+// 一块宽牌能不能放在 c：每一格都得是自己的地盘、能放、且没有别的单位。
+Board.prototype.footprintOk = function (u, c) {
+  var cells, i, x, own, cols = this.map.cols;
+  if (!this.fits(c, u.ext || 1, u.dir || 0)) return false;
+  cells = unitCells({ cell: c, ext: u.ext, dir: u.dir }, cols);
+  for (i = 0; i < cells.length; i++) {
+    x = cells[i];
+    if (!this.mine(x) || this.cells[x] < 2) return false;
+    own = this.cellUnit[x];
+    if (own && own !== u) return false;
+  }
+  return true;
+};
+
+// 单位落到格子上之后，脚下的格子变成白格，并一直保持白色（原版视频里的表现）。
+Board.prototype.whiten = function (cells) {
+  var i, x;
+  for (i = 0; i < cells.length; i++) {
+    x = cells[i];
+    if (this.cells[x] === 2) this.cells[x] = 3;
+  }
 };
 
 Board.prototype.buildable = function (c) {
@@ -1331,20 +1402,26 @@ function cardCode(cfg, it) {
 }
 
 Board.prototype.addUnit = function (u) {
+  var cells, i, cols = this.map.cols;
   u.id = this.nextUnitId++;
   u.code = unitCode(this.cfg, u);
   u.cd = 0;
+  u.ext = u.ext || 1;
+  u.dir = u.dir || 0;
   if (u.kind === 'farmer') u.timer = 0;
   if (u.kind === 'hero') { u.hits = 0; u.exp = 0; }
   this.units.push(u);
-  this.cellUnit[u.cell] = u;
+  cells = unitCells(u, cols);
+  for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
+  this.whiten(cells);
   return u;
 };
 
 Board.prototype.removeUnit = function (u) {
-  var i = this.units.indexOf(u);
+  var i = this.units.indexOf(u), cells, k;
   if (i >= 0) this.units.splice(i, 1);
-  if (this.cellUnit[u.cell] === u) this.cellUnit[u.cell] = null;
+  cells = unitCells(u, this.map.cols);
+  for (k = 0; k < cells.length; k++) if (this.cellUnit[cells[k]] === u) this.cellUnit[cells[k]] = null;
 };
 
 Board.prototype.hasHero = function (id) {
@@ -1456,7 +1533,7 @@ Board.prototype.dealStart = function (battle) {
 
 // ---------- 预判（只读）----------
 Board.prototype.clone = function () {
-  var b = new Board(this.idx, this.map, this.cfg), i, u, c, k;
+  var b = new Board(this.idx, this.map, this.cfg), i, u, c, k, fc;
   b.gold = this.gold;
   b.summons = this.summons;
   b.hearts = this.hearts;
@@ -1478,7 +1555,8 @@ Board.prototype.clone = function () {
     u = this.units[i];
     for (k in u) c[k] = u[k];
     b.units.push(c);
-    b.cellUnit[c.cell] = c;
+    fc = unitCells(c, this.map.cols);
+    for (k = 0; k < fc.length; k++) b.cellUnit[fc[k]] = c;
   }
   b.bench = [];
   for (i = 0; i < this.bench.length; i++) {
@@ -1579,13 +1657,17 @@ Board.prototype.placeNew = function (battle, card, c) {
 // 把格子 f 上的单位挪到格子 c。
 Board.prototype.doMove = function (battle, f, c) {
   var u = this.cellUnit[f], cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
+  var cols = this.map.cols, cells, i;
   if (!u || f === c) return 'none';
   if (!this.mine(c)) return 'cell';
   if (u.kind === 'hero') {
-    if (this.cells[c] < 2 || cur) return 'cell';
-    this.cellUnit[f] = null;
-    this.cellUnit[c] = u;
+    if (!this.footprintOk(u, c)) return 'cell';
+    cells = unitCells(u, cols);
+    for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = null;
     u.cell = c;
+    cells = unitCells(u, cols);
+    for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
+    this.whiten(cells);
     battle.emit({ t: 'move', b: this.idx, f: f, c: c });
     return 'ok';
   }
@@ -1594,10 +1676,12 @@ Board.prototype.doMove = function (battle, f, c) {
     this.cellUnit[f] = null;
     this.cellUnit[c] = u;
     u.cell = c;
+    this.whiten([c]);
     battle.emit({ t: 'move', b: this.idx, f: f, c: c });
     if (u.kind === 'char') this.tryFormHero(battle, c);
     return 'ok';
   }
+  // 目标格是武将宽牌的一部分：不能叠、不能换。
   if (cur.kind === 'hero') return 'cell';
   if (stackable(u, cur, maxLv)) {
     this.mergeInto(battle, u, c);
@@ -1605,6 +1689,7 @@ Board.prototype.doMove = function (battle, f, c) {
   }
   this.cellUnit[f] = cur; cur.cell = f;
   this.cellUnit[c] = u; u.cell = c;
+  this.whiten([c]);
   battle.emit({ t: 'move', b: this.idx, f: f, c: c, swap: true });
   if (u.kind === 'char') this.tryFormHero(battle, c);
   if (cur.kind === 'char') this.tryFormHero(battle, f);
@@ -1676,6 +1761,7 @@ Board.prototype.whatIf = function (card, c) {
   if (!this.mine(c)) return '';
   if (card.kind === 'shovel') return this.cells[c] === 1 ? 'dig' : '';
   if (!cur) return this.cells[c] >= 2 ? 'place' : '';
+  if (cur.kind === 'hero') return '';
   if (stackable(cur, card, maxLv)) return 'merge';
   if (card.kind === 'char' && cur.kind === 'char') return 'char';
   return 'swap';
@@ -1708,14 +1794,16 @@ Board.prototype.tryFormHero = function (battle, c) {
         if (!chs || !names[chs]) continue;
         id = names[chs];
         if (this.hasHero(id)) continue;
-        at = list[0].cell;
+        at = start;
         lv = 1;
         for (k = 0; k < list.length; k++) {
           if (list[k].level > lv) lv = list[k].level;
           this.removeUnit(list[k]);
         }
         load = this.heroWeapons[id];
+        // 合成后的武将保持原来的排列方向：横着合成就横着占 len 格，竖着合成就竖着占 len 格。
         hero = this.addUnit({ kind: 'hero', hero: id, level: lv, cell: at,
+          ext: len, dir: d === 1 ? 1 : 0,
           weapon: load ? load.d : null, weaponQuality: load ? load.q : 'white' });
         battle.emit({ t: 'hero', b: this.idx, c: at, hero: id });
         return true;
@@ -1725,7 +1813,7 @@ Board.prototype.tryFormHero = function (battle, c) {
   return false;
 };
 
-module.exports = { Board: Board, unitCode: unitCode, cardCode: cardCode };
+module.exports = { Board: Board, unitCode: unitCode, cardCode: cardCode, unitCells: unitCells };
 
 };
 __m["src/core/checksum.js"] = function (module, exports, require) {
@@ -1877,6 +1965,9 @@ Game.prototype.start = function () {
   var self = this;
   if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
   if (this.p.expose) this.p.expose(this);
+  // 调试：网页版地址里加 play=1 就直接开一局，方便截图和复现（微信里没有这个开关）
+  var dbg = this.p.debugOptions ? this.p.debugOptions() : null;
+  if (dbg && dbg.play) this.startMatch();
   function frame() { self.p.requestFrame(frame); self.frame(); }
   this.p.requestFrame(frame);
 };
@@ -2330,6 +2421,24 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id === 'pause') this.overlay = 'pause';
   else if (id === 'camp') this.overlay = 'camp';
   else if (id === 'closeCamp') this.overlay = null;
+  else if (id === 'campFarm') {
+    this.overlay = null;
+    this.farmerMode = true;
+    this.toast('点一个空格放农民（' + cfg.eco.farmerCost + ' 馒头）');
+  }
+  else if (id === 'campTrain') {
+    var Bt = this.battle.boards[0];
+    if (Bt.trainLeft <= 0) { this.toast('练兵次数用完了'); return; }
+    this.battle.addCommand(0, { t: 'train' });
+    this.overlay = null;
+  }
+  else if (id === 'campSell') {
+    if (this.selected && this.selected.from === 'board') {
+      this.battle.addCommand(0, { t: 'sell', c: this.selected.idx });
+      this.selected = null;
+      this.overlay = null;
+    } else this.toast('先点一下自己的单位，再打开营帐');
+  }
   else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
@@ -2433,21 +2542,6 @@ Game.prototype.action = function (id, b, x, y) {
     if (this.battle.ended) return;
     if (B.gold < B.summonCost()) { this.toast('馒头不够：征兵要 ' + B.summonCost() + ' 个'); return; }
     this.battle.addCommand(0, { t: 'summon' });
-  }
-  else if (id === 'train') {
-    var B2 = this.battle.boards[0];
-    if (B2.trainLeft <= 0) { this.toast('练兵次数用完了'); return; }
-    this.battle.addCommand(0, { t: 'train' });
-  }
-  else if (id === 'farmer') {
-    this.farmerMode = !this.farmerMode;
-    this.toast(this.farmerMode ? '点一个空格放农民（' + cfg.eco.farmerCost + ' 馒头）' : '');
-  }
-  else if (id === 'sell') {
-    if (this.selected && this.selected.from === 'board') {
-      this.battle.addCommand(0, { t: 'sell', c: this.selected.idx });
-      this.selected = null;
-    } else this.toast('先点一下自己的单位，再点撤兵');
   }
   else if (id === 'board') {
     var c = layout.hitCell(this.L.board, x, y), B3 = this.battle.boards[0];
@@ -3240,6 +3334,13 @@ var WOOD = '#8b6a48';
 var WOOD2 = '#6d4f34';
 var TEAL = '#9fc9b8';
 var TEAL2 = '#8ab8a6';
+// 每张地图的棋盘底色：my 是我方半场，enemy 是对手半场（整体更暗），edge 是格子线
+var TONES = {
+  green: { my: '#9fc9b8', enemy: '#7fae9c', edge: 'rgba(50,70,60,0.30)' },
+  pink:  { my: '#d8bdb4', enemy: '#b99a92', edge: 'rgba(90,60,50,0.25)' },
+  blue:  { my: '#b9c8d4', enemy: '#9bafc0', edge: 'rgba(50,60,80,0.25)' },
+  tan:   { my: '#cfbfa4', enemy: '#b3a084', edge: 'rgba(80,65,45,0.25)' }
+};
 var WASTE = '#b79f86';
 var WASTE2 = '#a99074';
 var TWO_PI = Math.PI * 2;
@@ -3895,14 +3996,9 @@ Draw.prototype.battle = function (ctx, L, game, alpha) {
   // 棋盘
   this.board(ctx, L, game, ui, alpha);
 
-  // 底部：营 + 征兵栏
+  // 底部：营 + 5 张征兵卡 + 居中的征兵按钮（和原版视频一致，农/练兵/撤兵收进营帐）
   this.campBtn(ctx, L.camp, ui);
   this.bench(ctx, L, game, ui);
-
-  // 行动按钮
-  this.roundBtn(ctx, L.farmer, '农', ui, 'farmer', B0.gold >= cfg.eco.farmerCost);
-  this.roundBtn(ctx, L.train, '练兵', ui, 'train', B0.trainLeft > 0, '×' + B0.trainLeft);
-  this.roundBtn(ctx, L.sell, '撤兵', ui, 'sell', !!game.selected);
   this.summonBtn(ctx, L.summon, game, ui);
 
   // 拖拽影子 / 选中提示
@@ -3957,17 +4053,18 @@ Draw.prototype.campBtn = function (ctx, r, buttons) {
   ctx.strokeStyle = '#1f1b16';
   ctx.lineWidth = 2.5;
   ctx.stroke();
+  // 木屋顶
   ctx.beginPath();
-  ctx.moveTo(r.x + 8, r.y + 22);
-  ctx.lineTo(r.x + r.w / 2, r.y + 8);
-  ctx.lineTo(r.x + r.w - 8, r.y + 22);
+  ctx.moveTo(r.x + 5, r.y + r.h * 0.26);
+  ctx.lineTo(r.x + r.w / 2, r.y + 6);
+  ctx.lineTo(r.x + r.w - 5, r.y + r.h * 0.26);
   ctx.closePath();
   ctx.fillStyle = '#7a4a3a';
   ctx.fill();
   ctx.strokeStyle = '#2f2018';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  this.line(ctx, '营', r.x + r.w / 2, r.y + r.h * 0.60, 34, '#f2e6cc');
+  this.line(ctx, '营', r.x + r.w / 2, r.y + r.h * 0.70, Math.round(r.w * 0.46), '#f2e6cc');
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'camp' });
 };
 Draw.prototype.roundBtn = function (ctx, p, label, buttons, id, enabled, corner) {
@@ -3994,32 +4091,37 @@ Draw.prototype.summonBtn = function (ctx, r, game, buttons) {
   ctx.strokeStyle = 'rgba(255,235,210,0.35)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  this.line(ctx, '征兵', r.x + r.w / 2, r.y + r.h * 0.36, 34, '#fff2dc');
-  bread(ctx, r.x + r.w / 2 - 24, r.y + r.h * 0.70, 12);
-  this.dyn(ctx, String(cost), r.x + r.w / 2, r.y + r.h * 0.70, 24, '#fff2dc', 'left');
+  this.line(ctx, '征兵', r.x + r.w * 0.36, r.y + r.h * 0.52, 32, '#fff2dc');
+  bread(ctx, r.x + r.w * 0.66, r.y + r.h * 0.46, 12);
+  this.dyn(ctx, String(cost), r.x + r.w * 0.66 + 22, r.y + r.h * 0.50, 24, '#fff2dc', 'left');
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'summon' });
 };
 
 Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
   var R = L.board, bt = game.battle, map = bt.map, cols = map.cols, rows = map.rows;
-  var i, c, r, cr, z, cell = R.cell, x0 = R.x, y0 = R.y;
+  var i, c, r, cr, z, cell = R.cell, x0 = R.x, y0 = R.y, half = Math.floor(rows / 2);
+  var tone = TONES[map.tone] || TONES.green;
   // 外框
   ctx.fillStyle = 'rgba(70,56,40,0.20)';
   ctx.fillRect(x0 - 6, y0 - 6, cell * cols + 12, cell * rows + 12);
-  // 左右通道底色
+  // 左右两条完整的行军道（在棋盘框外，从上贯穿到下）
   ctx.fillStyle = '#cdb99c';
   ctx.fillRect(x0 - R.lane - 4, y0, R.lane + 4, cell * rows);
   ctx.fillRect(x0 + cell * cols, y0, R.lane + 4, cell * rows);
-  // 左右箭头（表示敌人行进方向）
+  ctx.strokeStyle = 'rgba(80,64,46,0.35)';
+  ctx.lineWidth = 1.5;
+  seg(ctx, x0 - R.lane - 4, y0, x0 - R.lane - 4, y0 + cell * rows);
+  seg(ctx, x0 + cell * cols + R.lane + 4, y0, x0 + cell * cols + R.lane + 4, y0 + cell * rows);
+  // 行军道上的方向箭头（每隔两格一个，铺满整条道）
   this.arrows(ctx, R, 0);
   this.arrows(ctx, R, 1);
 
-  // 格子
+  // 格子。上半场（对手）整体更暗；放下单位后格子变白并一直保持。
   var cells0 = bt.boards[0].cells, cells1 = bt.boards[1].cells;
   for (i = 0; i < cols * rows; i++) {
     c = i % cols; r = Math.floor(i / cols);
     cr = { x: x0 + c * cell, y: y0 + r * cell, w: cell, h: cell };
-    z = r < 5 ? cells1[i] : cells0[i];
+    z = r < half ? cells1[i] : cells0[i];
     if (z === 0) {
       ctx.fillStyle = '#8f7a60';
       ctx.fillRect(cr.x, cr.y, cr.w, cr.h);
@@ -4042,15 +4144,18 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
     } else {
-      ctx.fillStyle = r < 5 ? TEAL : TEAL2;
+      ctx.fillStyle = r < half ? tone.enemy : tone.my;
       ctx.fillRect(cr.x, cr.y, cr.w, cr.h);
-      ctx.strokeStyle = 'rgba(50,70,60,0.30)';
+      ctx.strokeStyle = tone.edge;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
     }
   }
-  // 中间分界草带
-  this.divider(ctx, R);
+  // 对手半场再压一层暗色，拉开上下两边的明暗
+  ctx.fillStyle = 'rgba(40,26,22,0.13)';
+  ctx.fillRect(x0, y0, cell * cols, cell * half);
+  // 云梦泽这种没有荒地的地图，用一条直草带做分界
+  if (map.straight) this.divider(ctx, R);
   // 外框粗线
   ctx.strokeStyle = '#33281c';
   ctx.lineWidth = 5;
@@ -4072,10 +4177,10 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
 
 Draw.prototype.arrows = function (ctx, R, side) {
   var x = side === 0 ? R.x - R.lane * 0.5 : R.x + R.w + R.lane * 0.5;
-  var y = side === 0 ? R.y + R.h - R.cell * 0.8 : R.y + R.cell * 0.8;
-  var s = R.cell * 0.34, color = 'rgba(170,60,50,0.75)', i;
-  for (i = 0; i < 2; i++) {
-    var yy = side === 0 ? y - i * s * 2.1 : y + i * s * 2.1;
+  var s = Math.max(6, R.cell * 0.22), color = 'rgba(170,60,50,0.75)', i, yy;
+  var ks = [0.18, 0.42, 0.66, 0.90];
+  for (i = 0; i < ks.length; i++) {
+    yy = side === 0 ? R.y + R.h * (1 - ks[i]) : R.y + R.h * ks[i];
     ctx.beginPath();
     if (side === 0) {
       ctx.moveTo(x, yy - s);
@@ -4120,13 +4225,13 @@ Draw.prototype.units = function (ctx, L, game, bi) {
   for (i = 0; i < B.cellUnit.length; i++) {
     u = B.cellUnit[i];
     if (!u || u.cell !== i) continue;
-    cr = layout.cellRect(R, i, cols);
+    cr = this.unitRect(R, u, cols);
     this.unitTile(ctx, cr, u, game, bi);
   }
   if (bi === 0 && game.selected && game.selected.from === 'board') {
     var su = B.cellUnit[game.selected.idx];
     if (su) {
-      cr = layout.cellRect(R, su.cell, cols);
+      cr = this.unitRect(R, su, cols);
       ctx.strokeStyle = GOLD;
       ctx.lineWidth = 3;
       ctx.strokeRect(cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4);
@@ -4134,31 +4239,50 @@ Draw.prototype.units = function (ctx, L, game, bi) {
   }
 };
 
+// 单位占的整块矩形：普通单位 1 格；武将宽牌横着 w×ext，竖着 h×ext。
+Draw.prototype.unitRect = function (R, u, cols) {
+  var base = layout.cellRect(R, u.cell, cols), ext = u.ext || 1;
+  if (u.dir === 1) return { x: base.x, y: base.y, w: base.w, h: base.h * ext };
+  return { x: base.x, y: base.y, w: base.w * ext, h: base.h };
+};
+
 Draw.prototype.unitTile = function (ctx, cr, u, game, bi) {
-  var pad = cr.w * 0.06, x = cr.x + pad, y = cr.y + pad, w = cr.w - pad * 2, h = cr.h - pad * 2;
+  var pad = cr.w * 0.05, x = cr.x + pad, y = cr.y + pad, w = cr.w - pad * 2, h = cr.h - pad * 2;
   var pose = game.poseOf ? game.poseOf(bi, u.cell) : null, ox = 0, oy = 0;
   if (pose) { ox = pose.ux * Math.min(6, cr.w * 0.07) * Math.sin(pose.t / pose.dur * Math.PI); oy = pose.uy * Math.min(6, cr.w * 0.07) * Math.sin(pose.t / pose.dur * Math.PI); }
   rr(ctx, x + ox, y + oy, w, h, w * 0.12);
   ctx.fillStyle = '#faf6ea';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(50,40,28,0.5)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = u.kind === 'hero' ? GOLD : 'rgba(50,40,28,0.5)';
+  ctx.lineWidth = u.kind === 'hero' ? 3 : 1.5;
   ctx.stroke();
-  if (u.kind === 'char') {
+  if (u.kind === 'hero') {
+    // 武将是一张宽牌：名字横着写在牌上（竖着合成时竖着写）
+    var hero = cfg.units.HEROES[u.hero], n = hero.name.length, k, fs;
+    ctx.strokeStyle = 'rgba(217,166,60,0.5)';
+    ctx.lineWidth = 1.2;
+    rr(ctx, x + 4 + ox, y + 4 + oy, w - 8, h - 8, w * 0.08);
+    ctx.stroke();
+    if (u.dir === 1) {
+      fs = Math.round(Math.min(w * 0.66, h / n * 0.72));
+      for (k = 0; k < n; k++) {
+        this.line(ctx, hero.name.charAt(k), x + w / 2 + ox, y + h * 0.5 - (n - 1) * fs * 0.55 + k * fs * 1.1 + oy, fs, '#2a3f8a');
+      }
+    } else {
+      fs = Math.round(Math.min(h * 0.5, w / n * 0.66));
+      for (k = 0; k < n; k++) {
+        this.line(ctx, hero.name.charAt(k), x + w * (k + 0.5) / n + ox, y + h * 0.5 + oy, fs, '#2a3f8a');
+      }
+    }
+  } else if (u.kind === 'char') {
     this.line(ctx, u.ch, x + w / 2 + ox, y + h * 0.46 + oy, Math.round(h * 0.62), INK);
   } else if (u.kind === 'troop') {
     this.line(ctx, cfg.units.TROOPS[u.type].char, x + w / 2 + ox, y + h * 0.46 + oy, Math.round(h * 0.62), INK);
   } else if (u.kind === 'farmer') {
     this.line(ctx, '农', x + w / 2 + ox, y + h * 0.46 + oy, Math.round(h * 0.55), '#6a5a3a');
-  } else if (u.kind === 'hero') {
-    var hero = cfg.units.HEROES[u.hero], n = hero.name.length, fs = Math.round(h * (n >= 3 ? 0.34 : 0.42));
-    for (var k = 0; k < n; k++) {
-      this.line(ctx, hero.name.charAt(k), x + w / 2 + ox, y + h * 0.16 + k * fs * 1.05 + oy, fs, '#8a2a20');
-    }
   }
   // 等级小标
-  if (u.kind !== 'farmer') this.dyn(ctx, String(u.level), x + w - 9, y + 11, Math.round(cr.w * 0.22), INK2, 'center');
-  // 血条（只有敌人有，单位不画）
+  if (u.kind !== 'farmer') this.dyn(ctx, String(u.level), x + w - 9 + ox, y + 11 + oy, Math.round(cr.w * 0.2), INK2, 'center');
 };
 
 Draw.prototype.enemies = function (ctx, L, game, bi, alpha) {
@@ -4172,8 +4296,8 @@ Draw.prototype.enemies = function (ctx, L, game, bi, alpha) {
     var s = R.cell * (e.boss ? 0.5 : 0.34);
     // 墨团
     ovalFill(ctx, x, y + s * 0.15, s * 0.8, s * 0.55, e.boss ? 'rgba(120,40,30,0.9)' : 'rgba(60,50,40,0.9)');
-    this.line(ctx, e.boss ? '将' : '贼', x, y + s * 0.08, Math.round(s * 1.25), '#f6ead2');
-    if (e.name) this.dyn(ctx, e.name, x, y - s * 0.9, Math.round(s * 0.5), '#7a2a20');
+    this.line(ctx, e.boss ? '将' : (map.enemyChar || '贼'), x, y + s * 0.08, Math.round(s * 1.25), '#f6ead2');
+    if (e.name) this.dyn(ctx, e.name, bi === 1 ? x - s * 0.9 : x, y - s * 0.9, Math.round(s * 0.5), '#7a2a20', bi === 1 ? 'right' : 'center');
     // 血条
     var hpw = s * 1.8, hh = Math.max(3, s * 0.14);
     rr(ctx, x - hpw / 2, y - s * 0.62, hpw, hh, hh / 2);
@@ -4190,17 +4314,24 @@ Draw.prototype.enemies = function (ctx, L, game, bi, alpha) {
 Draw.prototype.dou = function (ctx, R, game, bi) {
   var B = game.battle.boards[bi], map = game.battle.map, p = map.dou[bi];
   var x = layout.px(R, p[0]), y = layout.py(R, p[1]);
-  var s = R.cell * 0.52;
+  var s = R.cell * 0.44;
   // 底座
   ovalFill(ctx, x, y + s * 0.45, s * 0.7, s * 0.26, 'rgba(60,48,36,0.3)');
-  // 斗字 + 皇冠
-  crown(ctx, x, y - s * 0.55, s * 0.5, GOLD);
   this.line(ctx, '斗', x, y, Math.round(s * 1.15), '#2f241a');
-  // 心（红果）
-  var hearts = B.hearts, i, hx;
-  for (i = 0; i < Math.min(hearts, 9); i++) {
-    hx = x - (Math.min(hearts, 9) - 1) * s * 0.22 / 2 + i * s * 0.22;
-    berry(ctx, hx, y - s * 0.95, s * 0.15);
+  // 心（红果）：两排，每排 5 颗，一共 10 颗；掉心时从下排最右边开始变暗
+  var full = cfg.eco.maxHearts || 10, per = 5, i, row, col, hx, hy;
+  var r = Math.max(2.4, R.cell * 0.056), gapX = R.cell * 0.115, gapY = R.cell * 0.12;
+  var cx0 = x + (bi === 1 ? -0.06 : 0.07) * R.cell;
+  for (i = 0; i < full; i++) {
+    row = Math.floor(i / per); col = i % per;
+    hx = cx0 - (per - 1) * gapX / 2 + col * gapX;
+    hy = y - s * 1.02 - (1 - row) * gapY;
+    if (i < B.hearts) berry(ctx, hx, hy, r);
+    else {
+      circle(ctx, hx, hy, r * 0.8);
+      ctx.fillStyle = 'rgba(80,70,60,0.22)';
+      ctx.fill();
+    }
   }
 };
 
@@ -4229,9 +4360,15 @@ Draw.prototype.bench = function (ctx, L, game, buttons) {
 };
 
 Draw.prototype.cardFace = function (ctx, r, it, game) {
-  var cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  var cx = r.x + r.w / 2, cy = r.y + r.h / 2, hero;
   if (it.kind === 'shovel') {
     this.shovelIcon(ctx, cx, cy - 2, r.w * 0.5);
+    this.dyn(ctx, String(it.level), r.x + r.w - 9, r.y + 12, Math.round(r.h * 0.2), INK2);
+    return;
+  }
+  if (it.kind === 'hero') {
+    hero = cfg.units.HEROES[it.hero];
+    this.line(ctx, hero.name, cx, cy - 2, Math.round(r.h * (hero.name.length > 2 ? 0.32 : 0.42)), '#2a3f8a');
     this.dyn(ctx, String(it.level), r.x + r.w - 9, r.y + 12, Math.round(r.h * 0.2), INK2);
     return;
   }
@@ -4296,18 +4433,19 @@ Draw.prototype.hints = function (ctx, L, game) {
 Draw.prototype.ghost = function (ctx, L, game) {
   var d = game.drag;
   if (!d || !d.moved) return;
-  var r = { x: d.x - 42, y: d.y - 52, w: 84, h: 104 }, it;
-  it = d.from === 'board' ? game.battle.boards[0].cellUnit[d.idx] : game.battle.boards[0].bench[d.idx];
+  var it = d.from === 'board' ? game.battle.boards[0].cellUnit[d.idx] : game.battle.boards[0].bench[d.idx];
   if (!it) return;
+  var ext = it.ext || 1, cw = 84, ch = 104, w = it.dir === 1 ? cw : cw * ext, h = it.dir === 1 ? ch * ext : ch;
+  var r = { x: d.x - w / 2, y: d.y - h / 2, w: w, h: h };
   ctx.save();
   ctx.globalAlpha = 0.88;
   rr(ctx, r.x, r.y, r.w, r.h, 8);
   ctx.fillStyle = '#faf6ea';
   ctx.fill();
-  ctx.strokeStyle = WOOD2;
+  ctx.strokeStyle = it.kind === 'hero' ? GOLD : WOOD2;
   ctx.lineWidth = 3;
   ctx.stroke();
-  this.cardFace(ctx, r, it.kind === 'hero' ? { kind: 'hero', hero: it.hero, level: it.level } : it, game);
+  this.cardFace(ctx, r, it, game);
   ctx.restore();
 };
 
@@ -4429,15 +4567,19 @@ Draw.prototype.resultPanel = function (ctx, L, game, buttons) {
 };
 Draw.prototype.campPanel = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
-  var r = { x: 100, y: L.H * 0.26, w: 550, h: 430 }, B = game.battle.boards[0];
+  var r = { x: 70, y: L.H * 0.16, w: 610, h: 620 }, B = game.battle.boards[0];
+  var sel = game.selected && game.selected.from === 'board' ? game.battle.boards[0].cellUnit[game.selected.idx] : null;
   this.woodPanel(ctx, r, '营帐');
-  this.line(ctx, '当前第 ' + B.wave + ' 波', W / 2, r.y + 70, 32, INK);
-  this.line(ctx, '馒头 ' + B.gold + ' · 征兵价 ' + B.summonCost(), W / 2, r.y + 122, 24, INK2);
-  this.line(ctx, '阿斗的心 ' + B.hearts + '/' + cfg.eco.maxHearts, W / 2, r.y + 168, 24, INK2);
-  this.line(ctx, '练兵次数 ' + B.trainLeft, W / 2, r.y + 214, 24, INK2);
-  this.line(ctx, '技巧：漏怪也能赢，只要比对手晚倒', W / 2, r.y + 264, 20, INK3);
-  this.btn(ctx, { x: W / 2 - 160, y: r.y + 320, w: 320, h: 66 }, '继续', 'wood', buttons, 'closeCamp');
-  this.btn(ctx, { x: W / 2 - 160, y: r.y + 396, w: 320, h: 56 }, '认输回主页', 'plain', buttons, 'home', 20);
+  this.line(ctx, '当前第 ' + B.wave + ' 波', W / 2, r.y + 66, 32, INK);
+  this.line(ctx, '馒头 ' + B.gold + ' · 征兵价 ' + B.summonCost(), W / 2, r.y + 112, 24, INK2);
+  this.line(ctx, '阿斗的心 ' + B.hearts + '/' + cfg.eco.maxHearts, W / 2, r.y + 152, 24, INK2);
+  this.line(ctx, '练兵次数 ' + B.trainLeft, W / 2, r.y + 192, 24, INK2);
+  this.btn(ctx, { x: W / 2 - 250, y: r.y + 232, w: 230, h: 72 }, '农 · ' + cfg.eco.farmerCost, 'plain', buttons, 'campFarm', 22);
+  this.btn(ctx, { x: W / 2 + 20, y: r.y + 232, w: 230, h: 72 }, '练兵 ×' + B.trainLeft, 'plain', buttons, 'campTrain', 22);
+  this.btn(ctx, { x: W / 2 - 250, y: r.y + 318, w: 230, h: 72 }, sel ? '撤兵' : '撤兵（先选单位）', 'plain', buttons, 'campSell', 18);
+  this.btn(ctx, { x: W / 2 + 20, y: r.y + 318, w: 230, h: 72 }, '继续', 'wood', buttons, 'closeCamp', 22);
+  this.line(ctx, '技巧：漏怪也能赢，只要比对手晚倒', W / 2, r.y + 424, 20, INK3);
+  this.btn(ctx, { x: W / 2 - 160, y: r.y + 464, w: 320, h: 62 }, '认输回主页', 'plain', buttons, 'home', 20);
 };
 Draw.prototype.help = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
@@ -4447,10 +4589,10 @@ Draw.prototype.help = function (ctx, L, game, buttons) {
     '1. 点【征兵】花馒头抽卡：刀、弓、枪、骑、名字字、铲子。',
     '2. 把卡拖到自己的下半场。两个相同的兵、同级，叠在一起升一级。',
     '3. 名字字按顺序横着或竖着挨在一起，会合成武将（例如 马+超 = 马超）。',
-    '4. 武将自动按专属武器出手，每攻击几次放一次武器技能。',
-    '5. 敌人沿左右边缘走向阿斗，走到就扣一颗心；心掉光就输。',
+    '4. 武将是一张宽牌：两字名占 2 格，三字名占 3 格，自动按专属武器出手。',
+    '5. 敌人沿左右两条框外行军道走向阿斗，走到就扣一颗心；10 颗心掉光就输。',
     '6. 你只要比对手晚倒就行；阿斗挨打会补馒头（卖血经济）。',
-    '7. 铲子挖开褐色荒地；农产馒头；练兵升级等级最低的兵；撤兵退馒头。'
+    '7. 铲子挖荒地；农、练兵、撤兵都在左边的【营】里。'
   ];
   var y = r.y + 70, i;
   for (i = 0; i < lines.length; i++) {
@@ -4881,37 +5023,37 @@ module.exports = { Glyphs: Glyphs };
 __m["src/render/layout.js"] = function (module, exports, require) {
 'use strict';
 // 画面布局。横向固定 750 个设计单位，纵向随屏幕高矮伸缩。
-// 棋盘 5 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。左右两侧各留一条窄边给敌人行走。
-var COLS = 5, ROWS = 10;
+// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。
+// 左右两侧各留出约 0.6 格，给框外的行军道、"斗"和路过的敌人。
+// 底栏按原版视频重排：左边"营"，中间 5 张征兵卡，下面居中一个"征兵"按钮。
+var COLS = 7, ROWS = 10;
 
 function compute(H, safeTop, safeBottom) {
   var W = 750, top = safeTop + 6, bottom = H - safeBottom - 6;
-  var topH = 92, benchGap = 20, benchH = 92, actGap = 14, actH = 92, footH = 16;
+  var topH = 92, boardGap = 12, benchH = 96, actGap = 10, actH = 64, footH = 10;
   var lanePad = 0.62;              // 左右各留出 0.62 格给"斗"和路过的敌人
-  var cell = Math.floor((W - 20) / (COLS + lanePad * 2));
-  var cellH = Math.floor((bottom - top - topH - benchGap - benchH - actGap - actH - footH) / ROWS);
+  var cell = Math.floor((W - 24) / (COLS + lanePad * 2));
+  var avail = bottom - top - topH - boardGap - benchH - actGap - actH - footH;
+  var cellH = Math.floor(avail / ROWS);
   if (cellH < cell) cell = cellH;
-  cell = Math.max(36, Math.min(116, cell));
+  cell = Math.max(40, Math.min(108, cell));
   var boardW = cell * COLS, boardH = cell * ROWS;
   var x = Math.floor((W - boardW) / 2);
-  var spare = Math.max(0, (bottom - top - topH - benchGap - benchH - actGap - actH - footH) - boardH);
-  var y = top + topH + Math.floor(Math.min(30, spare * 0.25));
+  var spare = Math.max(0, avail - boardH);
+  var y = top + topH + boardGap + Math.floor(Math.min(24, spare * 0.2));
   var board = { x: x, y: y, cell: cell, w: boardW, h: boardH,
     lane: Math.round(cell * lanePad) };
 
-  var benchY = y + boardH + benchGap;
-  var handW = Math.min(96, Math.floor((boardW - 84 - 4 * 8) / 5));
-  var handX = x + 4;
+  var benchY = y + boardH + 16;
+  var campW = Math.round(cell * 0.78);
+  var camp = { x: x + 2, y: benchY, w: campW, h: benchH };
+  var handX = camp.x + campW + 8;
+  var handW = Math.floor((x + boardW - handX - 4 * 8) / 5);
   var hand = [], i;
   for (i = 0; i < 5; i++) hand.push({ x: handX + i * (handW + 8), y: benchY, w: handW, h: benchH });
-  var camp = { x: x - 84, y: benchY, w: 76, h: benchH };
 
   var actionY = benchY + benchH + actGap;
-  var r = Math.min(36, Math.floor(actH / 2) - 4);
-  var summon = { x: x + Math.floor(boardW / 2) - 116, y: actionY, w: 232, h: actH };
-  var farmer = { x: x + 8, y: actionY + Math.floor(actH / 2), r: r };
-  var train = { x: x + 8 + (r * 2 + 16), y: actionY + Math.floor(actH / 2), r: r };
-  var sell = { x: x + boardW - 6, y: actionY + Math.floor(actH / 2), r: r };
+  var summon = { x: W / 2 - 130, y: actionY, w: 260, h: actH };
 
   var L = {
     W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, cell: cell,
@@ -4919,7 +5061,7 @@ function compute(H, safeTop, safeBottom) {
     board: board,
     benchY: benchY, benchH: benchH,
     hand: hand, camp: camp,
-    actionY: actionY, summon: summon, farmer: farmer, train: train, sell: sell,
+    actionY: actionY, summon: summon,
     pause: { x: 44, y: top + 40, r: 26 },
     bread: { x: 82, y: top + 20, w: 176, h: 42 },
     mapNameY: top + 36,
