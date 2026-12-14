@@ -1290,7 +1290,8 @@ Draw.prototype.weapons = function (ctx, L, game) {
   }
   var footY = hgy + 4 * (hh + 8) + 24;
   if (footY < L.H - 40) this.dyn(ctx, '打对局会掉落更多武器，重复的可以一键回收', W / 2, footY, 17, 'rgba(80,68,52,0.6)');
-  if (game.overlay === 'detail') this.weaponDetail(ctx, L, game, buttons);
+  if (game.overlay === 'newWeapons') this.newWeapons(ctx, L, game, buttons);
+  else if (game.overlay === 'detail') this.weaponDetail(ctx, L, game, buttons);
   else if (game.overlay === 'heroDetail') this.heroDetail(ctx, L, game, buttons);
   this.toastAndBanner(ctx, L, game);
   return buttons;
@@ -1346,6 +1347,32 @@ Draw.prototype.heroCard = function (ctx, r, hid, game, buttons) {
   this.line(ctx, wname, r.x + r.w / 2, r.y + 46, 14, unlocked ? INK2 : '#6a6458');
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'hero:' + hid });
 };
+Draw.prototype.newWeapons = function (ctx, L, game, buttons) {
+  this.dim(ctx, L);
+  var r = { x: 66, y: L.H * 0.18, w: 618, h: 700 }, ids = game.data.newWeapons.slice(0, 12), i;
+  this.woodPanel(ctx, r, '新武器');
+  for (i = 0; i < ids.length; i++) {
+    var inst = game.data.weapons[ids[i]], def = inst ? cfg.units.WEAPONS[inst.d] : null;
+    if (!def) continue;
+    var q = metaCfg.QUALITIES[inst.q] || metaCfg.QUALITIES.white;
+    var x = r.x + 40 + (i % 4) * 138, y = r.y + 80 + Math.floor(i / 4) * 128;
+    rr(ctx, x, y, 126, 112, 6);
+    ctx.fillStyle = '#f4ecd9';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = q.color;
+    ctx.stroke();
+    this.line(ctx, def.name, x + 63, y + 40, def.name.length >= 5 ? 17 : 21, '#2f2a25');
+    this.line(ctx, '攻击 ' + (def.atk + Math.max(0, metaCfg.QUALITY_ORDER.indexOf(inst.q))), x + 63, y + 76, 15, INK2);
+    circle(ctx, x + 108, y + 18, 11);
+    ctx.fillStyle = q.color;
+    ctx.fill();
+    this.dyn(ctx, q.name, x + 108, y + 18, 14, '#2f2a25');
+  }
+  if (!ids.length) this.line(ctx, '没有新武器', W / 2, r.y + 120, 24, INK2);
+  this.btn(ctx, { x: W / 2 - 150, y: r.y + r.h - 100, w: 300, h: 66 }, '收下', 'gold', buttons, 'acceptNewWeapons');
+};
+
 Draw.prototype.weaponDetail = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
   var idx = game.metaSel || 0, list = game.weaponList(), inst = list[idx], def = inst ? cfg.units.WEAPONS[inst.d] : null;

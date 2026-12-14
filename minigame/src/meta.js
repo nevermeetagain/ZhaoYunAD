@@ -148,6 +148,7 @@ function freshProfile(now) {
     heroUnlocked: {},
     salary: { date: '', claimed: false },
     matchRewards: {},
+    newWeapons: [],
     settings: copy(C.SETTINGS),
     stats: { matches: 0, wins: 0, kills: 0, summons: 0, heroes: 0, drops: 0, bestWave: 0 }
   };
@@ -248,6 +249,14 @@ function normalize(raw, now) {
   p.matchRewards = {};
   if (isObject(raw.matchRewards)) {
     for (id in raw.matchRewards) if (/^[\w:.-]{1,160}$/.test(id)) putKey(p.matchRewards, id, { coins: intVal(raw.matchRewards[id].coins, 0, 0, MAX_COINS) });
+  }
+  // 还没在武器页"收下"的新武器
+  p.newWeapons = [];
+  if (raw.newWeapons && raw.newWeapons.length) {
+    for (k = 0; k < raw.newWeapons.length && p.newWeapons.length < 30; k++) {
+      id = String(raw.newWeapons[k]);
+      if (p.weapons[id] && p.newWeapons.indexOf(id) < 0) p.newWeapons.push(id);
+    }
   }
   if (isObject(raw.stats)) {
     p.stats.matches = intVal(raw.stats.matches, 0, 0, MAX_COINS);
@@ -360,6 +369,8 @@ function settleMatch(p, summary, now) {
   var equippedTo = autoEquipFor(p, inst.id);
   drops.push({ id: inst.id, d: d, q: q, equippedTo: equippedTo });
   p.stats.drops += 1;
+  p.newWeapons.push(inst.id);
+  if (p.newWeapons.length > 30) p.newWeapons.shift();
 
   putKey(p.matchRewards, matchId, { coins: totalCoins + firstCoins, stars: starGain, wave: wave });
   p.lastAt = now;

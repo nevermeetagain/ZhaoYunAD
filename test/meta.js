@@ -95,6 +95,8 @@ test('结算：胜利给刀币、星级、首通奖励和掉落，且只发一�
   assert.strictEqual(p.heroUnlocked.sunshangxiang, true, '第一次召唤的武将应当解锁');
   assert.ok(p.equipped.sunshangxiang, '解锁的隐藏武将应当自动装上武器');
   assert.strictEqual(r.drops.length, 1);
+  assert.strictEqual(p.newWeapons.length, 1, '掉落应当出现在“新武器”提示里');
+  assert.strictEqual(p.newWeapons[0], r.drops[0].id);
   // 幂等
   var coins2 = p.coins, stars2 = p.stars;
   var r2 = M.settleMatch(p, summary({ heroes: ['sunshangxiang'], win: true, wave: 8 }), T0 + 1000);

@@ -529,7 +529,13 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
-  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaSel = 0; this.overlay = null; }
+  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaSel = 0; this.overlay = this.data.newWeapons.length ? 'newWeapons' : null; }
+  else if (id === 'acceptNewWeapons') {
+    this.data.newWeapons = [];
+    this.overlay = null;
+    this.persist();
+    this.toast('新武器已放进背包');
+  }
   else if (id === 'taoyuan') { this.screen = 'taoyuan'; }
   else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; }
   else if (id === 'noticeRead') this.screen = 'home';

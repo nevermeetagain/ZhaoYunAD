@@ -248,6 +248,14 @@ var plays = game.data.plays;
 tapButton(p, game, 'home');
 p.run(32);
 check('战报回主页', game.screen === 'home' && game.battle === null);
+// 打完一局后打开武器背包，应当弹“新武器”
+tapButton(p, game, 'weapons');
+p.run(32);
+check('打完一局后武器页弹出“新武器”', game.overlay === 'newWeapons' && game.data.newWeapons.length > 0, { overlay: game.overlay, n: game.data.newWeapons.length });
+tapButton(p, game, 'acceptNewWeapons');
+p.run(32);
+check('收下后清空新武器提示', game.overlay === null && game.data.newWeapons.length === 0, game.data.newWeapons);
+tapButton(p, game, 'back');
 var p2 = new Platform();
 p2.store = p.store;
 var g2 = boot(p2);
