@@ -1859,9 +1859,14 @@ function Game(platform) {
   platform.onTouchMove(function (pts) { self.touchMove(pts && pts[0]); });
   platform.onTouchEnd(function (pts) { self.touchEnd(pts && pts[0]); });
   platform.onTouchCancel(function () { self.drag = null; self.touchId = null; self.farmerMode = false; });
-  platform.onShow(function () { self.hidden = false; self.last = platform.now(); });
+  platform.onShow(function () {
+    self.hidden = false;
+    self.last = platform.now();
+    if (self._audioStarted) self.syncMusic();
+  });
   platform.onHide(function () {
     self.hidden = true;
+    if (self.p.music) self.p.music(0);
     if (self.screen === 'battle' && self.overlay === null) self.overlay = 'pause';
   });
   platform.onResize(function () { self.resize(); });
