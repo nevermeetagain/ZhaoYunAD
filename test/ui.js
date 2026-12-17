@@ -87,12 +87,19 @@ p.run(200);
 
 console.log('[主页]');
 check('开机停在主页', game.screen === 'home' && game.overlay === null, [game.screen, game.overlay]);
-check('主页有开始、武器背包、排行榜、公告、设置、桃园结义', ['start', 'weapons', 'rank', 'notice', 'settings', 'taoyuan'].every(function (id) {
-  return game.buttons.some(function (b) { return b.id === id; });
+// 2026-12-17 用户裁决（新版本客户端）：首页入口只有 齿轮设置、体力加号、开始游戏、排行榜、武器背包
+check('主页入口只有 开始/武器背包/排行榜/设置/体力加号',
+  ['start', 'weapons', 'rank', 'settings', 'buyStamina'].every(function (id) {
+    return game.buttons.some(function (b) { return b.id === id; });
+  }), game.buttons.map(function (b) { return b.id; }));
+check('主页已无 头像/公告/桃园结义 入口', ['avatar', 'notice', 'taoyuan'].every(function (id) {
+  return !game.buttons.some(function (b) { return b.id === id; });
 }), game.buttons.map(function (b) { return b.id; }));
 check('画布一直在画东西', drawCalls > 50, drawCalls);
 var homePlain = (game.homeText || '').replace(/\|/g, '');
 check('主页有"赵云与阿斗"和"开始游戏"，没有电脑/AI/难度字样', /赵云与阿斗/.test(homePlain) && /开始游戏/.test(homePlain) && !/电脑|人机|难度|AI/.test(homePlain), game.homeText);
+check('主页文字有段位与武器背包标签，没有旧的"公告/桃园结义/刀币"残留',
+  /武器背包/.test(homePlain) && /排行榜/.test(homePlain) && !/公告|桃园结义/.test(homePlain), game.homeText);
 
 console.log('[布局]');
 [[1623, 81, 59], [1334, 0, 0], [1000, 0, 0]].forEach(function (s) {
@@ -104,13 +111,22 @@ console.log('[布局]');
 });
 
 console.log('[局外页面]');
-['weapons', 'rank', 'settings', 'notice', 'taoyuan'].forEach(function (page) {
+['weapons', 'rank', 'settings'].forEach(function (page) {
   check('能打开 ' + page, tapButton(p, game, page) && game.screen === page, { screen: game.screen });
   p.run(32);
   check(page + ' 页面画出了内容、有返回按钮', game.buttons.some(function (b) { return b.id === 'back'; }), game.buttons.map(function (b) { return b.id; }).slice(0, 12));
   tapButton(p, game, 'back');
   p.run(32);
   check(page + ' 返回主页', game.screen === 'home', game.screen);
+});
+// 新版首页没有公告/桃园入口：页面代码保留，直接切屏验证仍能画、能返回（不再从首页点进去）
+['notice', 'taoyuan'].forEach(function (page) {
+  game.screen = page; game.overlay = null;
+  p.run(32);
+  check(page + ' 页面（无首页入口）仍能画出并有返回按钮', game.buttons.some(function (b) { return b.id === 'back'; }), game.buttons.map(function (b) { return b.id; }).slice(0, 12));
+  tapButton(p, game, 'back');
+  p.run(32);
+  check(page + ' 返回到主页', game.screen === 'home', game.screen);
 });
 
 console.log('[武器背包]');
@@ -175,11 +191,25 @@ check('清除存档要先确认', game.resetAsk === true && game.buttons.some(fu
 tapButton(p, game, 'resetNo');
 check('取消清除', game.resetAsk === false);
 tapButton(p, game, 'back');
-tapButton(p, game, 'notice');
+// 公告页已无首页入口：直接切屏验证"已阅"仍能回主页并存下已读状态
+game.screen = 'notice'; game.overlay = null;
 p.run(32);
 check('公告页有正文和已阅按钮', game.buttons.some(function (b) { return b.id === 'noticeRead'; }));
 tapButton(p, game, 'noticeRead');
 check('已阅后回到主页，已读状态存下来', game.screen === 'home' && game.data.noticeRead === true);
+p.run(32);
+// 新版首页的体力加号：花刀币买体力仍可用
+var buy = game.buttons.filter(function (b) { return b.id === 'buyStamina'; })[0];
+check('首页有体力加号入口（买体力）', !!buy && buy.x >= 0 && buy.y >= 0 && buy.x + buy.w <= 750, buy);
+if (buy) {
+  game.data.coins = 100;
+  game.data.energy = Math.max(0, game.data.energy - 5);
+  var en0 = game.data.energy;
+  p.touch('down', buy.x + buy.w / 2, buy.y + buy.h / 2);
+  p.touch('up', buy.x + buy.w / 2, buy.y + buy.h / 2);
+  p.run(32);
+  check('点体力加号：扣 30 刀币、体力 +5', game.data.coins === 70 && game.data.energy === en0 + 5, { coins: game.data.coins, energy: game.data.energy });
+}
 
 console.log('[开局]');
 var energy0 = game.data.energy;

@@ -5,6 +5,7 @@ var enemies = require('./enemies.js');
 var maps = require('./maps.js');
 var eco = require('./economy.js');
 var meta = require('./meta.js');
+var homeLayout = require('./home-layout.js');
 
 var CONFIG_VERSION = '0.4.0';
 
@@ -24,6 +25,7 @@ module.exports = {
   enemies: enemies,
   eco: eco,
   meta: meta,
+  homeLayout: homeLayout,
   MAP_ORDER: maps.MAP_ORDER,
   MAPS: maps.MAPS
 };

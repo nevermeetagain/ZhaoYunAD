@@ -26,6 +26,7 @@ function Game(platform) {
   this.L = null;
   this.screen = 'home';
   this.overlay = null;
+  this.homeAt = 0;          // 进入首页的时间点，驱动首页入场动画
   this.buttons = [];
   this.battle = null;
   this.match = null;
@@ -120,6 +121,9 @@ Game.prototype.frame = function () {
   if (dt < 0) dt = 0;
   if (dt > 250) dt = 250;
   this.time += dt;
+  // 每次回到首页都重放入场动画（覆盖所有返回路径）
+  if (this.screen === 'home' && this._lastScreen !== 'home') this.homeAt = this.time;
+  this._lastScreen = this.screen;
   if (this.screen === 'match' && now >= this.matchAt) {
     this.screen = 'battle';
     this.overlay = 'intro';
@@ -162,7 +166,7 @@ Game.prototype.poseOf = function (b, c) { return this.poses[b][c] || null; };
 Game.prototype.render = function (alpha) {
   var ctx = this.ctx;
   ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
-  this.draw.background(ctx, this.L, this.screen === 'weapons' ? 'green' : this.screen === 'match' ? 'blue' : 'paper');
+  this.draw.background(ctx, this.L, this.screen === 'home' ? 'home' : this.screen === 'weapons' ? 'green' : this.screen === 'match' ? 'blue' : 'paper', (this.time - (this.homeAt || 0)) / 1000);
   this.draw.capture = [];
   if (this.screen === 'home') this.buttons = this.draw.home(ctx, this.L, this);
   else if (this.screen === 'match') this.buttons = this.draw.match(ctx, this.L, this);
@@ -553,6 +557,7 @@ Game.prototype.action = function (id, b, x, y) {
       this.overlay = null;
     } else this.toast('先点一下自己的单位，再打开营帐');
   }
+  // 新版首页入口只有齿轮（settings）和底部两个入口；avatar/notice/taoyuan 保留分支但首页已不再出现
   else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
@@ -565,7 +570,7 @@ Game.prototype.action = function (id, b, x, y) {
   }
   else if (id === 'taoyuan') { this.screen = 'taoyuan'; }
   else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; }
-  else if (id === 'noticeRead') this.screen = 'home';
+  else if (id === 'noticeRead') { this.screen = 'home'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'share') {
     var shared = this.p.share && this.p.share('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
     this.toast(shared ? '已打开分享' : '分享没有奖励，也不会组队');

@@ -15,3 +15,10 @@ Thumbs.db
 
 # 用户提供的原版截图/视频：只在本机做逐帧分析，不复制进公开仓库（涉及原版素材版权）
 .example/
+
+# 本机分析临时文件 / 编辑器工作文件（不入库）
+.tmp-original/
+*.miora
+
+# 原版截图只在本机做像素分析，不复制进公开仓库（涉及原版素材版权）
+.trae/specs/core-and-meta-replica/evidence/original-home-taptap.jpg

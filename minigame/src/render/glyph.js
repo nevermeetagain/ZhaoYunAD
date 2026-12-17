@@ -1,6 +1,16 @@
 'use strict';
 // 文字缓存：每个字每种样式只画一次，存成小图，之后直接贴图。
 // 这个游戏的单位、敌人都是汉字，同屏几十上百个，每帧重新写一遍文字在中低端手机上会掉帧。
+//
+// 字体两套（2026-12-17 首页复刻新增 ui）：
+//   kai（默认）：楷体/宋体，用于题字、段位、棋盘「斗」「赵云」等水墨味文字；
+//   ui：黑体，用于首页按钮「开始游戏」、体力数字、底部标签等原版粗圆黑体位置。
+// 手机上没有对应字体时按字体栈依次回退，最后退回 sans-serif，不会报错。
+
+var FONTS = {
+  kai: '"KaiTi","STKaiti","Kaiti SC","SimSun",serif',
+  ui: '"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif'
+};
 
 function Glyphs(platform) {
   this.p = platform;
@@ -15,41 +25,41 @@ Glyphs.prototype.setK = function (k) {
 };
 
 // 取（或生成）一张文字小图。text 会按 size 号粗体字、居中画在图上。
-// 字体优先用楷体/宋体，贴近原版的水墨书法；系统没有时退回 serif，最后才是 sans-serif。
-Glyphs.prototype.get = function (text, size, color, stroke) {
-  var k = this.k;
+// color 是字色；stroke 是描边色（可空）；font 是 'kai'（默认）或 'ui'；sw 是描边粗细系数（默认 0.16）。
+Glyphs.prototype.get = function (text, size, color, stroke, font, sw) {
+  var k = this.k, fam = FONTS[font] || FONTS.kai;
   size = Math.round(size);
-  var key = text + '|' + size + '|' + color + '|' + (stroke || '');
+  var key = text + '|' + size + '|' + color + '|' + (stroke || '') + '|' + (font || 'kai') + '|' + (sw || '');
   var g = this.cache[key];
   if (g) return g;
-  var m = this.mctx, font = 'bold ' + Math.round(size * k) + 'px "KaiTi","STKaiti","Kaiti SC","SimSun",serif';
-  m.font = font;
-  var w = Math.ceil(m.measureText(text).width) + Math.ceil(8 * k);
+  var m = this.mctx, fstr = 'bold ' + Math.round(size * k) + 'px ' + fam;
+  m.font = fstr;
+  var w = Math.ceil(m.measureText(text).width) + Math.ceil(10 * k);
   var h = Math.ceil(size * 1.4 * k);
   var c = this.p.createCanvas();
   c.width = Math.max(1, w);
   c.height = Math.max(1, h);
   var x = c.getContext('2d');
-  x.font = font;
+  x.font = fstr;
   x.textAlign = 'center';
   x.textBaseline = 'middle';
   if (stroke) {
     x.lineJoin = 'round';
-    x.lineWidth = Math.max(2, Math.round(size * 0.16 * k));
+    x.lineWidth = Math.max(2, Math.round(size * (sw || 0.16) * k));
     x.strokeStyle = stroke;
     x.strokeText(text, w / 2, h / 2);
   }
   x.fillStyle = color;
   x.fillText(text, w / 2, h / 2);
-  g = { canvas: c, w: w / k, h: h / k };
+  g = { canvas: c, w: w / k, h: h / k, textW: Math.max(0, w / k - 10) };
   this.cache[key] = g;
   return g;
 };
 
 // 以 (x, y) 为中心写一段文字
-Glyphs.prototype.text = function (ctx, text, x, y, size, color, stroke) {
-  var g = this.get(text, size, color, stroke);
+Glyphs.prototype.text = function (ctx, text, x, y, size, color, stroke, font, sw) {
+  var g = this.get(text, size, color, stroke, font, sw);
   ctx.drawImage(g.canvas, x - g.w / 2, y - g.h / 2, g.w, g.h);
 };
 
-module.exports = { Glyphs: Glyphs };
+module.exports = { Glyphs: Glyphs, FONTS: FONTS };

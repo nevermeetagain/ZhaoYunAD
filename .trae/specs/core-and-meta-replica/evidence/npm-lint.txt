@@ -1,6 +1,6 @@
-﻿
+
 > zhaoyun-ad-minigame@0.1.0 lint
 > node tools/lint-core.js && node tools/lint-es5.js
 
-逻辑核心检查通过：12 个文件，没有使用不确定的接口
-写法检查通过：23 个文件都只用了 ES5 写法
+逻辑核心检查通过：13 个文件，没有使用不确定的接口
+写法检查通过：24 个文件都只用了 ES5 写法
