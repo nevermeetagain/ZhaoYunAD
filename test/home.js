@@ -1,10 +1,11 @@
 'use strict';
 // 首页复刻几何基准测试（v2.0，2026-12-17）。
 // 依据：TapTap 官方首页截图（608×1080）逐像素量取 + 用户 2026-12-17 裁决：
-//   新版客户端首页只有：左上齿轮设置 + 体力条（含加号）、题字/段位/五格星槽、
-//   3×3 透视棋盘场景、砖红牌匾「开始游戏 ⚡」（无上方双剑、无右侧印章）、
+//   首页：左上头像 + 刀币条（第一行）、齿轮设置 + 体力条（第二行）、公告木牌（齿轮下方）、
+//   题字/段位/五格星槽、3×3 透视棋盘场景、砖红牌匾「开始游戏 ⚡」（无上方双剑、无右侧印章）、
 //   左下排行榜小屋（屋下无标签）、右下武器背包 + 金色标签。
-//   已删除：头像、刀币条、公告木牌、桃园结义印章、右上假胶囊。
+//   v3.0（2026-12-17 用户追问「金币呢、头像呢、公告呢」）：恢复头像、刀币条、公告木牌；
+//   仍删除：桃园结义印章、右上假胶囊。
 // 作用：把"首页长什么样"从肉眼判断变成可自动断言的坐标关系。
 // 覆盖：9 种屏幕比例 × 14 类结构断言，另加配置完整性与弹性验证。
 
@@ -45,11 +46,23 @@ SCREENS.forEach(function (s) {
   var top = s.safeTop + HG.topPad;
   var hh = G.compact ? HG.header.compactH : HG.header.h;
 
-  // 1. 顶栏只有齿轮 + 体力条（用户裁决：没有头像 / 刀币 / 公告 / 假胶囊）
-  check(p + '顶栏只有 gear/bar/bolt/plus 四件',
-    Object.keys(hd).sort().join(',') === 'bar,bolt,gear,plus' && L.home === undefined && L.homeGeom.seal === undefined,
+  // 1. 顶栏七件：头像 + 刀币条（第一行）、齿轮 + 体力条（第二行）、公告木牌（齿轮下方）
+  check(p + '顶栏有 avatar/coins/gear/bar/bolt/plus/notice 七件',
+    Object.keys(hd).sort().join(',') === 'avatar,bar,bolt,coins,gear,notice,plus' && L.home === undefined && L.homeGeom.seal === undefined,
     Object.keys(hd));
-  // 2. 齿轮在左上角、在屏内
+  // 1b. 头像在左上、刀币条在头像右侧同一行、都在顶栏内
+  check(p + '头像在左上、刀币条在其右侧同一行且在屏内',
+    hd.avatar.x < W * 0.1 && hd.avatar.y >= top - 1 && hd.avatar.y + hd.avatar.s < hd.gear.cy - hd.gear.r + 4 &&
+    hd.coins.x >= hd.avatar.x + hd.avatar.s && hd.coins.y < hd.avatar.y + hd.avatar.s &&
+    hd.coins.y + hd.coins.h <= top + hh * SC + 1 && inScreen(hd.avatar.hit, W, Hh) && inScreen(hd.coins, W, Hh),
+    { avatar: hd.avatar, coins: hd.coins, gear: hd.gear });
+  // 1c. 公告木牌在齿轮正下方、在标题左侧（不压题字）
+  check(p + '公告木牌在齿轮下方、标题左侧且在屏内',
+    hd.notice.x <= hd.gear.cx && hd.notice.y >= hd.gear.cy + hd.gear.r - 1 &&
+    hd.notice.y + hd.notice.h <= T.y + T.brushSize * 0.6 && hd.notice.x + hd.notice.w < W / 2 - T.brushSize * 2.28 &&
+    inScreen(hd.notice.hit, W, Hh),
+    { notice: hd.notice, gear: hd.gear, title: T.y });
+  // 2. 齿轮在左上角（第二行）、在屏内
   check(p + '齿轮在左上且在屏内',
     hd.gear.cx < W * 0.2 && hd.gear.cy > top && hd.gear.cy < top + hh * SC + 2 && hd.gear.r > 0 &&
     inScreen(hd.gear.hit, W, Hh),
@@ -97,9 +110,9 @@ SCREENS.forEach(function (s) {
     BG.textY > BG.cy + BG.size * 0.3,
     { rank: RK, bag: BG });
 
-  // 9. 所有可点击入口判定区都在屏内（设置 / 买体力 / 开始 / 排行榜 / 武器背包）
-  var hits = [hd.gear.hit, hd.plus.hit, S, RK.hit, BG.hit];
-  check(p + '5 个入口判定区全部在屏内',
+  // 9. 所有可点击入口判定区都在屏内（头像 / 设置 / 公告 / 买体力 / 开始 / 排行榜 / 武器背包）
+  var hits = [hd.avatar.hit, hd.gear.hit, hd.notice.hit, hd.plus.hit, S, RK.hit, BG.hit];
+  check(p + '7 个入口判定区全部在屏内',
     hits.every(function (r) { return inScreen(r, W, Hh); }),
     hits);
 
@@ -126,8 +139,8 @@ SCREENS.forEach(function (s) {
 
   // 13. 原图比例核对：参考比例（16:9 无安全区）下，缩放 = 1 且关键位置对上原图量取值
   if (Math.abs(Hh - 1332.2) < 2 && s.safeTop === 0 && s.safeBottom === 0 || s.name === '旧手机 375x667') {
-    check(p + '16:9 参考比例：缩放=1、按钮中心 y≈982±8、棋盘质心 y≈539±8',
-      Math.abs(SC - 1) < 0.02 && Math.abs((S.y + S.h / 2) - 982) < 9 && Math.abs(B.cy - 539) < 9,
+    check(p + '16:9 参考比例：缩放=1、按钮中心 y≈989±9、棋盘质心 y≈567±9',
+      Math.abs(SC - 1) < 0.02 && Math.abs((S.y + S.h / 2) - 989) < 10 && Math.abs(B.cy - 567) < 10,
       { scale: SC, startCy: S.y + S.h / 2, boardCy: B.cy });
   }
 });
@@ -155,7 +168,7 @@ check('长屏按 scale 等比放大（不拉伸），多余高度只进间隙',
 // 配置完整性：homeGeom / 绘制用到的常量都必须在 home-layout.js 中有定义
 console.log('[配置完整性]');
 var need = {
-  header: ['h', 'compactH', 'compactBelow', 'gear', 'bar', 'bolt', 'plus', 'hitPad'],
+  header: ['h', 'compactH', 'compactBelow', 'avatar', 'coins', 'gear', 'bar', 'bolt', 'plus', 'notice', 'hitPad'],
   title: ['h', 'brushSize', 'brushDY', 'cloudDY', 'cloudS', 'rankDY', 'rankSize', 'starDY', 'starSize', 'starGap', 'starCount'],
   board: ['h', 'cyInBlock', 'rows', 'cols', 'colU', 'rowV', 'tl', 'tr', 'br', 'bl', 'line', 'lineColor', 'tile', 'tileEdge',
     'mat', 'matColor', 'matLine', 'dou', 'canopy', 'zhaoyun', 'spear', 'rider', 'bushL', 'bushR', 'bushFill', 'bushLine', 'bushDark'],

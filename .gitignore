@@ -19,6 +19,13 @@ Thumbs.db
 # 本机分析临时文件 / 编辑器工作文件（不入库）
 .tmp-original/
 *.miora
+# 逐帧抽出来的原版视频帧（117MB，含原版画面，只在本机取证用）
+.frames/
+# WorkBuddy 本地记忆与设计笔记（个人记录，不推送）
+.workbuddy-ai/
+.impeccable.md
+# 早期开发草稿脚本
+dev/
 
 # 原版截图只在本机做像素分析，不复制进公开仓库（涉及原版素材版权）
 .trae/specs/core-and-meta-replica/evidence/original-home-taptap.jpg

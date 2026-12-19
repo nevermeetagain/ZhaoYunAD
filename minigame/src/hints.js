@@ -43,7 +43,7 @@ function rejectText(battle, pick, c) {
   if (!B.mine(c)) return '那不是你的地盘';
   if (item.kind === 'shovel') return '铲子只能用在荒地上';
   cur = B.cellUnit[c];
-  if (cur && cur.kind === 'hero') return '武将格上不能再放东西';
+  if (cur && cur.kind === 'hero') return item.kind === 'char' ? '这个字换不上去' : '武将格上只能放名字字';
   if (B.cells[c] === 1) return '荒地要先用铲子挖开';
   if (B.cells[c] === 0) return '石墙不能放';
   return '这里放不了';

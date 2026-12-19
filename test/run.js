@@ -267,6 +267,72 @@ test('同名武将一方只能有一个', function () {
   assert.notStrictEqual(B.cellUnit[c2] && B.cellUnit[c2].kind, 'hero', '同名武将不能再合一个');
 });
 
+test('武将换字：黄忠 5 级把"忠"换成 1 级"盖"，当场重组黄盖并到紫将满级 3 级', function () {
+  var b = noWaves(plain(14)), B = b.boards[0], c, hero;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  c = pairCell(B);
+  assert.ok(c >= 0, '找不到相邻空格');
+  B.bench[0] = char('黄'); B.bench[1] = char('忠');
+  assert.strictEqual(B.doPlace(REC, 0, c), 'ok');
+  assert.strictEqual(B.doPlace(REC, 1, c + 1), 'ok');
+  hero = B.cellUnit[c];
+  assert.strictEqual(hero.hero, 'huangzhong');
+  hero.level = 5;                      // 金将满级
+  B.bench[2] = char('盖', 1);
+  assert.strictEqual(b.would(0, { t: 'place', h: 2, c: c + 1 }), 'ok', '名字字应当能换到武将格上');
+  assert.strictEqual(B.doPlace(REC, 2, c + 1), 'ok');
+  hero = B.cellUnit[c];
+  assert.strictEqual(hero.kind, 'hero');
+  assert.strictEqual(hero.hero, 'huanggai', '黄+盖 应当重组为黄盖');
+  assert.strictEqual(hero.level, 3, '黄盖是紫将，等级封顶 3 级');
+  assert.strictEqual(B.cellUnit[c + 1], hero, '新武将还是横跨两格');
+  assert.strictEqual(B.bench[2].kind, 'char');
+  assert.strictEqual(B.bench[2].ch, '忠', '被换下来的"忠"回到征兵栏原格');
+  consistent(B);
+});
+
+test('武将换字：换上去拼不成名字时，武将拆成两个散字，等级继承且不超过 5 级', function () {
+  var b = noWaves(plain(15)), B = b.boards[0], c, u;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  c = pairCell(B);
+  assert.ok(c >= 0, '找不到相邻空格');
+  B.bench[0] = char('黄'); B.bench[1] = char('忠');
+  B.doPlace(REC, 0, c); B.doPlace(REC, 1, c + 1);
+  B.cellUnit[c].level = 5;
+  B.bench[2] = char('马', 1);
+  assert.strictEqual(B.doPlace(REC, 2, c + 1), 'ok');
+  u = B.cellUnit[c];
+  assert.strictEqual(u.kind, 'char', '黄+马 拼不成名字，应当是散字');
+  assert.strictEqual(u.ch, '黄');
+  assert.strictEqual(u.level, 5, '散字继承武将等级');
+  assert.strictEqual(B.cellUnit[c + 1].kind, 'char');
+  assert.strictEqual(B.cellUnit[c + 1].ch, '马');
+  assert.strictEqual(B.cellUnit[c + 1].level, 5);
+  assert.strictEqual(B.bench[2].ch, '忠');
+  assert.strictEqual(B.bench[2].level, 5, '换下来的"忠"保留武将等级');
+  consistent(B);
+});
+
+test('武将换字：把场上的名字字拖到武将格上同样能换，原位置放被换下来的字', function () {
+  var b = noWaves(plain(16)), B = b.boards[0], free, c = -1, d = -1, i, u;
+  B.units.forEach(function (x) { B.removeUnit(x); });
+  free = freeCells(B);
+  for (i = 0; i < free.length; i++) if (free.indexOf(free[i] + 1) >= 0 && free[i] % 7 < 6) { if (c < 0) c = free[i]; else if (d < 0 && free[i] > c + 3) d = free[i]; }
+  assert.ok(c >= 0 && d >= 0, '找不到两对相邻空格');
+  B.bench[0] = char('黄'); B.bench[1] = char('忠'); B.bench[2] = char('盖');
+  B.doPlace(REC, 0, c); B.doPlace(REC, 1, c + 1); B.doPlace(REC, 2, d);
+  B.cellUnit[c].level = 5;
+  assert.strictEqual(B.doMove(REC, d, c + 1), 'ok');
+  u = B.cellUnit[c];
+  assert.strictEqual(u.kind, 'hero');
+  assert.strictEqual(u.hero, 'huanggai');
+  assert.strictEqual(u.level, 3);
+  assert.strictEqual(B.cellUnit[d].kind, 'char');
+  assert.strictEqual(B.cellUnit[d].ch, '忠', '被换下来的"忠"留在拖出前的位置');
+  assert.strictEqual(B.cellUnit[d].level, 5);
+  consistent(B);
+});
+
 test('征兵栏和棋盘双向对调、收回', function () {
   var b = noWaves(plain(13)), B = b.boards[0], c = freeCells(B)[0];
   B.bench[0] = troop('dao', 1);

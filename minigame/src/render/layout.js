@@ -1,7 +1,7 @@
 'use strict';
 // 画面布局。横向固定 750 个设计单位，纵向随屏幕高矮伸缩。
 // 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。
-// 左右两侧各留出约 0.6 格，给框外的行军道、"斗"和路过的敌人。
+// 左右两侧各留出约 0.9 格，给框外的行军道、"斗"和路过的敌人（35 文档事实 1）。
 // 底栏按原版视频重排：左边"营"，中间 5 张征兵卡，下面居中一个"征兵"按钮。
 var COLS = 7, ROWS = 10;
 var HOME = require('../config/home-layout.js');
@@ -35,10 +35,20 @@ function homeGeom(W, H, safeTop, safeBottom) {
   var yStart = y; y += C.start.h * scale + g3;
   var yFooter = y;
 
-  // 顶栏：齿轮在最左，体力条在其右，条内大闪电 + 数字，右端绿色加号（可点：买体力）
-  var HD = C.header, pad = HD.hitPad * scale;
-  var gear = { cx: HD.gear.cx * scale, cy: top + HD.gear.cy * scale, r: HD.gear.r * scale };
-  gear.hit = { x: gear.cx - gear.r - pad, y: gear.cy - gear.r - pad, w: (gear.r + pad) * 2, h: (gear.r + pad) * 2 };
+  // 顶栏（v3.3 统一栅格）：左列三枚方章（头像/设置/公告，同尺寸同轴），右列两条漆条（金币/体力，同尺寸同 x）；行1/行2 严格对齐
+  var HD = C.header, pad = HD.hitPad * scale, Bs = HD.badge * scale;
+  // 统一方章外壳：三件共用一套判定与绘制底座
+  var avatar = { x: HD.badgeX * scale, y: top + HD.avatar.y * scale, s: Bs };
+  avatar.hit = { x: avatar.x - pad * 0.25, y: avatar.y - pad * 0.25, w: avatar.s + pad * 0.5, h: avatar.s + pad * 0.5 };
+  var gear = { x: HD.badgeX * scale, y: top + (HD.gear.cy - HD.badge / 2) * scale, s: Bs, cx: HD.gear.cx * scale, cy: top + HD.gear.cy * scale, r: HD.gear.r * scale };
+  gear.hit = { x: gear.x - pad * 0.25, y: gear.y - pad * 0.25, w: Bs + pad * 0.5, h: Bs + pad * 0.5 };
+  var notice = { x: HD.badgeX * scale, y: top + HD.notice.y * scale, w: Bs, h: Bs };
+  notice.hit = { x: notice.x - pad * 0.25, y: notice.y - pad * 0.25, w: Bs + pad * 0.5, h: Bs + pad * 0.5 };
+  // 右列两条严格同步：同 x / 同宽 / 同高 / 同圆角
+  var coins = {
+    x: HD.coins.x * scale, y: top + HD.coins.y * scale, w: HD.coins.w * scale, h: HD.coins.h * scale,
+    r: HD.coins.r * scale, coinR: HD.coins.iconR * scale, iconDx: HD.coins.iconDx * scale, textDX: HD.coins.textDX * scale
+  };
   var bar = { x: HD.bar.x * scale, y: top + HD.bar.y * scale, w: HD.bar.w * scale, h: HD.bar.h * scale };
   var boltC = { cx: HD.bolt.cx * scale, cy: top + HD.bolt.cy * scale, w: HD.bolt.w * scale, h: HD.bolt.h * scale };
   var plus = { cx: HD.plus.cx * scale, cy: top + HD.plus.cy * scale, r: HD.plus.r * scale };
@@ -90,12 +100,19 @@ function homeGeom(W, H, safeTop, safeBottom) {
     textY: yFooter + FT.bagTextDY * scale, textSize: FT.bagTextSize * scale,
     hit: { x: bagCx - bagSize * 0.62, y: yFooter - pad, w: bagSize * 1.24, h: (FT.bagTextDY + FT.bagTextSize * 0.5) * scale + pad }
   };
+  // 桃园结义入口：原版在右下武器背包上方，一枚竖排小签（2026-12-18 新增原图确认）。
+  // 放在背包正上方、开始按钮右侧，三档屏幕都不与两者判定区重叠。
+  var taoyuan = {
+    x: bagCx - 40 * scale, y: yFooter - 118 * scale,
+    w: 80 * scale, h: 96 * scale
+  };
+  taoyuan.hit = { x: taoyuan.x - pad * 0.2, y: taoyuan.y - pad * 0.2, w: taoyuan.w + pad * 0.4, h: taoyuan.h + pad * 0.4 };
   var version = { y: yFooter + C.version.dy * scale, size: C.version.size * scale };
 
   return {
     scale: scale, compact: compact,
-    header: { gear: gear, bar: bar, bolt: boltC, plus: plus },
-    title: title, board: board, start: start, rank: rank, bag: bag,
+    header: { avatar: avatar, coins: coins, gear: gear, bar: bar, bolt: boltC, plus: plus, notice: notice },
+    title: title, board: board, start: start, rank: rank, bag: bag, taoyuan: taoyuan,
     footer: { top: yFooter, bottom: yFooter + FT.h * scale },
     version: version
   };
@@ -103,30 +120,38 @@ function homeGeom(W, H, safeTop, safeBottom) {
 
 function compute(H, safeTop, safeBottom) {
   var W = 750, top = safeTop + 6, bottom = H - safeBottom - 6;
-  var topH = 92, boardGap = 12, benchH = 96, actGap = 10, actH = 64, footH = 10;
-  var lanePad = 0.62;              // 左右各留出 0.62 格给"斗"和路过的敌人
+  var topH = 92, boardGap = 12, actGap = 12;
+  // 底部操作区按原版比例随屏高取值（原版：手牌条约 6% 屏高、征兵钮约 8%、底部留白约 3%，见 33 文档事实 1/2）
+  var benchH = Math.max(96, Math.min(112, Math.round(H * 0.062)));
+  var actH = Math.max(64, Math.min(140, Math.round(H * 0.078)));
+  var footH = Math.max(10, Math.round(H * 0.03));
+  // 左右各留出 0.9 格：原版视频量得通道宽约等于 1 格（35 文档事实 1），
+  // 之前留 0.62 格时通道太窄，玩家反馈"看不清通道"。
+  var lanePad = 0.9;
   var cell = Math.floor((W - 24) / (COLS + lanePad * 2));
-  var avail = bottom - top - topH - boardGap - benchH - actGap - actH - footH;
+  // 操作区锚在屏幕底边（原版贴底）；棋盘放在顶栏与操作区之间，多出来的高度一半给顶部呼吸、一半留给手牌上方
+  var actionY = bottom - footH - actH;
+  var benchY = actionY - actGap - benchH;
+  var avail = benchY - (top + topH + boardGap);
   var cellH = Math.floor(avail / ROWS);
   if (cellH < cell) cell = cellH;
   cell = Math.max(40, Math.min(108, cell));
   var boardW = cell * COLS, boardH = cell * ROWS;
   var x = Math.floor((W - boardW) / 2);
   var spare = Math.max(0, avail - boardH);
-  var y = top + topH + boardGap + Math.floor(Math.min(24, spare * 0.2));
+  var y = top + topH + boardGap + Math.floor(Math.min(spare * 0.5, H * 0.09));
   var board = { x: x, y: y, cell: cell, w: boardW, h: boardH,
     lane: Math.round(cell * lanePad) };
 
-  var benchY = y + boardH + 16;
-  var campW = Math.round(cell * 0.78);
+  var campW = Math.max(Math.round(cell * 0.78), Math.round(benchH * 0.9));
   var camp = { x: x + 2, y: benchY, w: campW, h: benchH };
   var handX = camp.x + campW + 8;
   var handW = Math.floor((x + boardW - handX - 4 * 8) / 5);
   var hand = [], i;
   for (i = 0; i < 5; i++) hand.push({ x: handX + i * (handW + 8), y: benchY, w: handW, h: benchH });
 
-  var actionY = benchY + benchH + actGap;
-  var summon = { x: W / 2 - 130, y: actionY, w: 260, h: actH };
+  var summonW = Math.min(360, Math.round(W * 0.47));
+  var summon = { x: Math.round(W / 2 - summonW / 2), y: actionY, w: summonW, h: actH };
 
   var L = {
     W: W, H: H, safeTop: safeTop, safeBottom: safeBottom, cell: cell,

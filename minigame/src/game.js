@@ -13,7 +13,7 @@ var meta = require('./meta.js');
 
 var MAX_FX = 80;
 var MATCH_MS = 1700;
-var INTRO_MS = 1500;
+var INTRO_MS = 2600; // 开局横幅要停得住（VS 横幅滑入 600ms + 停留 + 滑出 500ms）
 
 function Game(platform) {
   this.p = platform;
@@ -41,6 +41,7 @@ function Game(platform) {
   this.quiet = false;
   this.touchId = null;
   this.drag = null;
+  this.metaDrag = null;      // 局外武器页的拖放状态，和战斗页的 this.drag 完全独立
   this.selected = null;
   this.pickCur = null;
   this.hintCache = { key: '', val: null };
@@ -61,7 +62,7 @@ function Game(platform) {
   platform.onTouchStart(function (pts) { self.touchStart(pts && pts[0]); });
   platform.onTouchMove(function (pts) { self.touchMove(pts && pts[0]); });
   platform.onTouchEnd(function (pts) { self.touchEnd(pts && pts[0]); });
-  platform.onTouchCancel(function () { self.drag = null; self.touchId = null; self.farmerMode = false; });
+  platform.onTouchCancel(function () { self.drag = null; self.metaDrag = null; self.touchId = null; self.farmerMode = false; });
   platform.onShow(function () {
     self.hidden = false;
     self.last = platform.now();
@@ -175,6 +176,7 @@ Game.prototype.render = function (alpha) {
   else if (this.screen === 'rank') this.buttons = this.draw.rank(ctx, this.L, this);
   else if (this.screen === 'settings') this.buttons = this.draw.settings(ctx, this.L, this);
   else if (this.screen === 'notice') this.buttons = this.draw.notice(ctx, this.L, this);
+  else if (this.screen === 'stamina') this.buttons = this.draw.stamina(ctx, this.L, this);
   else if (this.screen === 'taoyuan') this.buttons = this.draw.taoyuan(ctx, this.L, this);
   this.visibleText = this.draw.capture.join('|');
   if (this.screen === 'home') this.homeText = this.visibleText;
@@ -220,16 +222,21 @@ Game.prototype.onEvent = function (ev) {
     this.poses[b][ev.c] = pose;
     if (style === 'gong') {
       this.addFx({ k: 'proj', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 220 });
-    } else if (style === 'dao') {
-      this.addFx({ k: 'slash', x2: ev.x2, y2: ev.y2, dur: 240 });
+    } else if (style === 'dao' || style === 'qi') {
+      // 原版近战：黑色长剑飞向目标 + 灰墨旋涡拖尾（32 文档事实 16）
+      this.addFx({ k: 'swordfly', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 240, big: style === 'qi' });
     } else {
       this.addFx({ k: 'thrust', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 200 });
     }
     this.addFx({ k: 'spark', x2: ev.x2, y2: ev.y2, dur: 170 });
   } else if (ev.t === 'damage') {
     if (this.data.settings.damage) this.addFx({ k: 'dmg', x2: ev.x, y2: ev.y, n: ev.n, seed: (ev.n + ev.x) % 3 - 1, size: ev.n >= 8 ? 24 : 18, dur: 560 });
+    // 命中处一小团黑墨溅
+    this.addFx({ k: 'ink', x2: ev.x, y2: ev.y, dur: 380, small: true });
   } else if (ev.t === 'death') {
-    this.addFx({ k: 'spark', x2: ev.x, y2: ev.y, color: 'rgba(240,220,160,0.9)', dur: 260 });
+    // 死亡：大团墨溅 + 掉馒头 +1（原版样式，32 文档事实 17）
+    this.addFx({ k: 'ink', x2: ev.x, y2: ev.y, dur: 620 });
+    this.addFx({ k: 'bun', x2: ev.x, y2: ev.y, n: ev.g || 1, dur: 900 });
   } else if (ev.t === 'merge') {
     this.addFx({ k: 'ring', b: b, c: ev.c, color: metaCfg.QUALITIES.purple.color, dur: 320 });
     this.playSound('merge');
@@ -237,8 +244,11 @@ Game.prototype.onEvent = function (ev) {
     this.addFx({ k: 'ring', b: b, c: ev.c, color: '#8a9a6a', dur: 320 });
   } else if (ev.t === 'hero') {
     name = cfg.units.HEROES[ev.hero].name;
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 640 });
-    this.addFx({ k: 'text', b: b, c: ev.c, text: '合成武将', color: GOLD, dur: 900 });
+    // 原版合成武将动画：黄底高亮 + 深环收拢 + 金毛笔飞过 + 黄字大标（32 文档事实 11–14，33 文档事实 6）
+    this.addFx({ k: 'glow', b: b, c: ev.c, dur: 420 });
+    this.addFx({ k: 'heroring', b: b, c: ev.c, dur: 640 });
+    this.addFx({ k: 'brush', b: b, c: ev.c, dur: 640 });
+    this.addFx({ k: 'herotext', b: b, c: ev.c, text: '合成武将', dur: 900 });
     this.playSound('hero');
     if (b === 0) {
       this.toast('合成武将「' + name + '」！', 1800);
@@ -250,6 +260,10 @@ Game.prototype.onEvent = function (ev) {
       this.addFx({ k: 'area', x2: ev.x, y2: ev.y, color: 'rgba(184,120,40,0.20)', dur: 380 });
     } else {
       this.addFx({ k: 'ring', b: b, x2: ev.x, y2: ev.y, color: GOLD, dur: 340 });
+    }
+    // 主技能触发：金色剑光从武将位置飞向目标（32 文档第三节）
+    if (ev.pts && ev.pts.length) {
+      this.addFx({ k: 'swordfly', x1: ev.x, y1: ev.y, x2: ev.pts[0][0], y2: ev.pts[0][1], dur: 300, gold: true });
     }
     this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 30, text: hero && hero.skill ? hero.skill.name : '技能', color: GOLD, dur: 760 });
   } else if (ev.t === 'levelup') {
@@ -406,6 +420,26 @@ Game.prototype.weaponList = function () {
   });
   return out;
 };
+// 原版武器页按「武器名 + 品质」聚合成一张标签，右上角写数量；这里把逐实例列表折成栈。
+// 顺序沿用 weaponList 的排序（品质从高到低，再按武器 ID），所以分页索引稳定。
+Game.prototype.weaponStacks = function () {
+  var list = this.weaponList(), map = {}, order = [], out = [], i, one, key, st;
+  for (i = 0; i < list.length; i++) {
+    one = list[i];
+    key = one.d + '|' + one.q;
+    st = map[key];
+    if (!st) {
+      st = { key: key, d: one.d, q: one.q, count: 0, ids: [], equippedTo: '' };
+      map[key] = st;
+      order.push(st);
+    }
+    st.ids.push(one.id);
+    st.count++;
+    if (one.equippedTo) st.equippedTo = one.equippedTo;
+  }
+  for (i = 0; i < order.length; i++) out.push(order[i]);
+  return out;
+};
 Game.prototype.weaponEquippedTo = function (instId) {
   var heroId;
   for (heroId in this.data.equipped) if (this.data.equipped[heroId] === instId) return heroId;
@@ -444,6 +478,22 @@ Game.prototype.touchStart = function (pt) {
   var x = pt.x * this.sx, y = pt.y * this.sx;
   this.touchId = pt.id;
   this.drag = null;
+  this.metaDrag = null;
+  // 武器页：按下武器标签即准备拖动；弹窗打开时不接管，交给弹窗按钮。
+  if (this.screen === 'weapons' && this.overlay === null) {
+    var bs = this.buttons, j, b;
+    for (j = 0; j < bs.length; j++) {
+      b = bs[j];
+      if (b.id.indexOf('w:') === 0 && layout.hitRect(b, x, y)) {
+        this.metaDrag = {
+          idx: +b.id.slice(2), stack: b.stack || null,
+          x: x, y: y, sx: x, sy: y, moved: false
+        };
+        return;
+      }
+    }
+    return;
+  }
   if (this.screen !== 'battle' || this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help') return;
   var L = this.L, bt = this.battle, B = bt.boards[0], i, c;
   if (!bt || bt.ended) return;
@@ -458,8 +508,15 @@ Game.prototype.touchStart = function (pt) {
 };
 
 Game.prototype.touchMove = function (pt) {
-  if (!pt || !this.drag || pt.id !== this.touchId) return;
+  if (!pt || pt.id !== this.touchId) return;
   var x = pt.x * this.sx, y = pt.y * this.sx;
+  if (this.metaDrag) {
+    this.metaDrag.x = x;
+    this.metaDrag.y = y;
+    if (!this.metaDrag.moved && (Math.abs(x - this.metaDrag.sx) > 12 || Math.abs(y - this.metaDrag.sy) > 12)) this.metaDrag.moved = true;
+    return;
+  }
+  if (!this.drag) return;
   this.drag.x = x;
   this.drag.y = y;
   if (!this.drag.moved && (Math.abs(x - this.drag.sx) > 10 || Math.abs(y - this.drag.sy) > 10)) this.drag.moved = true;
@@ -468,9 +525,26 @@ Game.prototype.touchMove = function (pt) {
 
 Game.prototype.touchEnd = function (pt) {
   if (!pt || pt.id !== this.touchId) return;
-  var x = pt.x * this.sx, y = pt.y * this.sx, d = this.drag, bt = this.battle, c, i;
+  var x = pt.x * this.sx, y = pt.y * this.sx, d = this.drag, md = this.metaDrag, bt = this.battle, c, i;
+  var px = md ? md.sx : x, py = md ? md.sy : y, all, from;
   this.drag = null;
+  this.metaDrag = null;
   this.touchId = null;
+  if (this.screen === 'weapons') {
+    if (md && md.moved) { this.dropWeaponOnHero(md, x, y); return; }
+    // 弹窗打开时只让弹窗按钮响应，防止大叉位置正好压在底层武器签上。
+    if (this.overlay !== null) {
+      all = this.buttons;
+      from = all.overlayStart || 0;
+      this.buttons = all.slice(from);
+      this.tap(px, py);
+      this.buttons = all;
+      return;
+    }
+    // 没拖动就是普通点按；用起点判定，避免手指微移后点空。
+    this.tap(px, py);
+    return;
+  }
   if (this.screen !== 'battle') { this.tap(x, y); return; }
   if (this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help' || this.overlay === 'camp') { this.tap(x, y); return; }
   if (!bt || bt.ended) return;
@@ -488,6 +562,35 @@ Game.prototype.touchEnd = function (pt) {
     return;
   }
   this.tap(x, y);
+};
+
+// 局外武器页：把武器标签拖到武将格上完成换装。规则统一走 meta.equipWeapon，
+// 这里只负责找目标、选一件没被别人占用的实例，以及给出可读的失败原因。
+Game.prototype.dropWeaponOnHero = function (md, x, y) {
+  var bs = this.buttons, i, b, hid = null, st = md.stack, def, used = {}, ids, instId = '', r, k;
+  for (i = 0; i < bs.length; i++) {
+    b = bs[i];
+    if (b.id.indexOf('hero:') === 0 && layout.hitRect(b, x, y)) { hid = b.id.slice(5); break; }
+  }
+  if (!hid) { this.toast('把武器拖到武将身上'); return; }
+  if (!this.data.heroUnlocked[hid]) {
+    this.toast(hid === 'mazhong' ? '马忠需要头像解锁' : (hid === 'diaochan' ? '貂蝉需要收集碎片' : '这位武将尚未解锁'));
+    return;
+  }
+  if (!st) { this.toast('这件武器不能装备'); return; }
+  def = cfg.units.WEAPONS[st.d];
+  if (!def || cfg.units.HEROES[hid].weapon !== st.d) { this.toast('这不是' + cfg.units.HEROES[hid].name + '的专属武器'); return; }
+  for (k in this.data.equipped) used[this.data.equipped[k]] = 1;
+  ids = st.ids;
+  for (k = 0; k < ids.length; k++) {
+    if (!used[ids[k]] || this.data.equipped[hid] === ids[k]) { instId = ids[k]; break; }
+  }
+  if (!instId) { this.toast('这件武器都已装备在其他武将身上'); return; }
+  r = meta.equipWeapon(this.data, hid, instId);
+  if (!r.ok) { this.toast('装备失败'); return; }
+  this.playSound('coin');
+  this.toast('已给' + cfg.units.HEROES[hid].name + '换上' + def.name);
+  this.persist();
 };
 
 Game.prototype.tryDrop = function (pick, c) {
@@ -560,6 +663,7 @@ Game.prototype.action = function (id, b, x, y) {
   // 新版首页入口只有齿轮（settings）和底部两个入口；avatar/notice/taoyuan 保留分支但首页已不再出现
   else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
+  else if (id === 'stamina') { this.screen = 'stamina'; this.overlay = null; }
   else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
   else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaSel = 0; this.overlay = this.data.newWeapons.length ? 'newWeapons' : null; }
   else if (id === 'acceptNewWeapons') {
@@ -569,6 +673,9 @@ Game.prototype.action = function (id, b, x, y) {
     this.toast('新武器已放进背包');
   }
   else if (id === 'taoyuan') { this.screen = 'taoyuan'; }
+  else if (id.indexOf('taoyuan:card:') === 0) {
+    this.toast((b && b.label ? b.label : '桃园技能') + ' · 单机原型未开放好友技能');
+  }
   else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; }
   else if (id === 'noticeRead') { this.screen = 'home'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'share') {
@@ -582,6 +689,29 @@ Game.prototype.action = function (id, b, x, y) {
     this.data.energy = Math.min(metaCfg.META_ECON.maxStamina, this.data.energy + 5);
     this.persist();
     this.toast('体力 +5');
+  }
+  else if (id === 'staminaVideo' || id === 'staminaShare') {
+    var add = id === 'staminaVideo' ? 10 : 5;
+    if (this.data.energy >= metaCfg.META_ECON.maxStamina) { this.toast('体力已经满了'); return; }
+    if (this.data.energyAt > now) this.data.energyAt = now;
+    this.data.energy = Math.min(metaCfg.META_ECON.maxStamina, this.data.energy + add);
+    this.persist();
+    if (id === 'staminaVideo') this.toast('原型无广告，直接补体力 +' + add);
+    else {
+      var okShare = this.p.share && this.p.share('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
+      this.toast((okShare ? '已分享，' : '原型无分享 SDK，') + '体力 +' + add);
+    }
+  }
+  else if (id === 'musicSlide' || id === 'soundSlide') {
+    var sl = b.slide;
+    if (sl) {
+      var val = Math.max(0, Math.min(100, Math.round((x - sl.x) / sl.w * 100)));
+      if (id === 'musicSlide') this.data.settings.music = val;
+      else this.data.settings.sound = val;
+      this.persist();
+      if (id === 'musicSlide') this.syncMusic();
+      else if (val > 0) { this.audioReady(); this.playSound('coin'); }
+    }
   }
   else if (id.indexOf('tab:') === 0) { this.rankTab = id.slice(4); this.persist(); }
   else if (id === 'claimSalary') {
@@ -609,7 +739,9 @@ Game.prototype.action = function (id, b, x, y) {
   }
   else if (id === 'closeDetail') this.overlay = null;
   else if (id === 'equip') {
-    var list = this.weaponList(), inst = list[this.metaSel || 0], heroId, ok = false;
+    // 兜底入口：详情弹窗按原版已删掉按钮，这里仍按栈索引取代表实例，避免旧调用错位。
+    var stList = this.weaponStacks(), stPick = stList[this.metaSel || 0];
+    var inst = stPick ? this.data.weapons[stPick.ids[0]] : null, heroId, ok = false;
     if (!inst) return;
     for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
       heroId = cfg.units.HERO_ORDER[i];
@@ -621,7 +753,7 @@ Game.prototype.action = function (id, b, x, y) {
     this.persist();
   }
   else if (id === 'pagePrev' || id === 'pageNext') {
-    var total = Math.max(1, Math.ceil(this.weaponList().length / 30));
+    var total = Math.max(1, Math.ceil(this.weaponStacks().length / 30));
     this.metaPage = ((this.metaPage || 0) + (id === 'pageNext' ? 1 : -1) + total) % total;
     this.metaSel = 0;
   }

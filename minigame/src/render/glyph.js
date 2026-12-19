@@ -2,13 +2,16 @@
 // 文字缓存：每个字每种样式只画一次，存成小图，之后直接贴图。
 // 这个游戏的单位、敌人都是汉字，同屏几十上百个，每帧重新写一遍文字在中低端手机上会掉帧。
 //
-// 字体两套（2026-12-17 首页复刻新增 ui）：
-//   kai（默认）：楷体/宋体，用于题字、段位、棋盘「斗」「赵云」等水墨味文字；
+// 字体四套（2026-12-17 首页复刻新增 ui / brush，v3.1 新增 wei 新魏碑用于「斗」）：
+//   kai（默认）：楷体/宋体，用于段位、棋盘「斗」「赵云」等水墨味文字；
+//   brush：行楷优先（华文行楷），用于首页大标题等需要毛笔书法感的文字；
 //   ui：黑体，用于首页按钮「开始游戏」、体力数字、底部标签等原版粗圆黑体位置。
-// 手机上没有对应字体时按字体栈依次回退，最后退回 sans-serif，不会报错。
+// 手机上没有对应字体时按字体栈依次回退，最后退回 serif / sans-serif，不会报错。
 
 var FONTS = {
   kai: '"KaiTi","STKaiti","Kaiti SC","SimSun",serif',
+  brush: '"STXingkai","FZShuTi","KaiTi","STKaiti","Kaiti SC","SimSun",serif',
+  wei: '"STXinwei","FZShuTi","STKaiti","KaiTi","Kaiti SC","SimSun",serif',
   ui: '"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif'
 };
 

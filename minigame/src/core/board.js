@@ -329,10 +329,42 @@ Board.prototype.doPlace = function (battle, h, c) {
     return r;
   }
   cur = this.cellUnit[c];
-  if (cur && cur.kind !== 'hero' && !this.canStack(it, cur, c)) return this.swapWithBench(battle, h, c);
+  if (cur && cur.kind === 'hero') {
+    // 武将格：只有名字字能换进去（换掉武将里的一个字），别的卡一律放不下
+    if (it.kind !== 'char') return 'cell';
+    this.bench[h] = null;
+    return this.replaceHeroChar(battle, cur, c, it.ch, 'bench', h);
+  }
+  if (cur && !this.canStack(it, cur, c)) return this.swapWithBench(battle, h, c);
   r = this.putDown(battle, it, c);
   if (r === 'ok') this.bench[h] = null;
   return r;
+};
+
+// 名字字换掉武将里的一个字（原版实测：黄忠 5 级把"忠"换成 1 级"盖"→ 当场重组黄盖，盖直接到黄盖的满级 3 级）。
+// 做法：旧武将先拆回它原来的字（等级 = 武将等级，不超过普通上限），被换下来的字回征兵栏/原位，
+// 新字放到目标格，再把拆出来的这几格逐格试一次拼名字——拼成了（黄+盖）就是新武将，拼不成（黄+马）就是两个散字。
+// 新武将的等级由 tryFormHero 按品质封顶：金 5 级、紫 3 级（所以 5 级黄忠换出来的黄盖是 3 级）。
+Board.prototype.replaceHeroChar = function (battle, u, c, newCh, src, h) {
+  var cols = this.map.cols, def = this.cfg.units.HEROES[u.hero], cells = unitCells(u, cols);
+  var k, idx = -1, lv = Math.min(u.level, this.cfg.eco.maxLevel), oldCh;
+  for (k = 0; k < cells.length; k++) if (cells[k] === c) idx = k;
+  if (idx < 0) return 'cell';
+  oldCh = def.chars[idx];
+  this.removeUnit(u);
+  for (k = 0; k < cells.length; k++) {
+    if (k === idx) continue;
+    this.addUnit({ kind: 'char', ch: def.chars[k], cell: cells[k], level: lv });
+  }
+  if (src === 'bench') this.bench[h] = { kind: 'char', ch: oldCh, level: lv };
+  else this.addUnit({ kind: 'char', ch: oldCh, cell: h, level: lv });
+  this.addUnit({ kind: 'char', ch: newCh, cell: c, level: lv });
+  battle.emit({ t: 'swap', b: this.idx, f: c, h: src === 'bench' ? h : -1 });
+  for (k = 0; k < cells.length; k++) {
+    if (this.cellUnit[cells[k]] && this.cellUnit[cells[k]].kind === 'char') this.tryFormHero(battle, cells[k]);
+  }
+  if (src !== 'bench' && this.cellUnit[h] && this.cellUnit[h].kind === 'char') this.tryFormHero(battle, h);
+  return 'ok';
 };
 
 Board.prototype.canStack = function (card, cur, c) {
@@ -414,8 +446,12 @@ Board.prototype.doMove = function (battle, f, c) {
     if (u.kind === 'char') this.tryFormHero(battle, c);
     return 'ok';
   }
-  // 目标格是武将宽牌的一部分：不能叠、不能换。
-  if (cur.kind === 'hero') return 'cell';
+  // 目标格是武将宽牌的一部分：名字字能换掉其中一个字（重组），别的不能叠、不能换。
+  if (cur.kind === 'hero') {
+    if (u.kind !== 'char') return 'cell';
+    this.removeUnit(u);
+    return this.replaceHeroChar(battle, cur, c, u.ch, 'board', f);
+  }
   if (stackable(u, cur, maxLv)) {
     this.mergeInto(battle, u, c);
     return 'ok';
@@ -494,7 +530,7 @@ Board.prototype.whatIf = function (card, c) {
   if (!this.mine(c)) return '';
   if (card.kind === 'shovel') return this.cells[c] === 1 ? 'dig' : '';
   if (!cur) return this.cells[c] >= 2 ? 'place' : '';
-  if (cur.kind === 'hero') return '';
+  if (cur.kind === 'hero') return card.kind === 'char' ? 'herochar' : '';
   if (stackable(cur, card, maxLv)) return 'merge';
   if (card.kind === 'char' && cur.kind === 'char') return 'char';
   return 'swap';
@@ -504,7 +540,7 @@ Board.prototype.whatIf = function (card, c) {
 // 两字名要两个字、三字名要三个字，且必须按名字的先后顺序。合成后占最左边/最上边那一格。
 Board.prototype.tryFormHero = function (battle, c) {
   var cols = this.map.cols, names = this.cfg.units.NAMES, rows = this.map.rows;
-  var dirs = [[1, 0], [0, 1]], d, len, off, start, row, col, chs, list, uu, k, cell, id, lv, at, hero, load;
+  var dirs = [[1, 0], [0, 1]], d, len, off, start, row, col, chs, list, uu, k, cell, id, lv, at, hero, load, cap;
   if (!this.cellUnit[c] || this.cellUnit[c].kind !== 'char') return false;
   for (d = 0; d < dirs.length; d++) {
     for (len = 2; len <= 3; len++) {
@@ -533,6 +569,10 @@ Board.prototype.tryFormHero = function (battle, c) {
           if (list[k].level > lv) lv = list[k].level;
           this.removeUnit(list[k]);
         }
+        // 武将等级按品质封顶（金 5 级、紫 3 级）：名字字带过来的等级不能超过新武将的满级。
+        // 原版实测：5 级黄忠把"忠"换成 1 级"盖"→ 黄盖是紫将，盖直接到 3 级。
+        cap = this.cfg.units.heroMaxLevel[this.cfg.units.HEROES[id].quality] || this.cfg.eco.maxLevel;
+        if (lv > cap) lv = cap;
         load = this.heroWeapons[id];
         // 合成后的武将保持原来的排列方向：横着合成就横着占 len 格，竖着合成就竖着占 len 格。
         hero = this.addUnit({ kind: 'hero', hero: id, level: lv, cell: at,

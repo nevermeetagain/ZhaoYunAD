@@ -13,6 +13,7 @@ function StubCtx() {}
 ].forEach(function (name) { StubCtx.prototype[name] = function () { drawCalls++; }; });
 StubCtx.prototype.measureText = function (s) { return { width: String(s).length * 12 }; };
 StubCtx.prototype.createLinearGradient = function () { return { addColorStop: function () {} }; };
+StubCtx.prototype.createRadialGradient = function () { return { addColorStop: function () {} }; };
 
 function Platform() {
   this.h = {};
@@ -87,19 +88,24 @@ p.run(200);
 
 console.log('[主页]');
 check('开机停在主页', game.screen === 'home' && game.overlay === null, [game.screen, game.overlay]);
-// 2026-12-17 用户裁决（新版本客户端）：首页入口只有 齿轮设置、体力加号、开始游戏、排行榜、武器背包
-check('主页入口只有 开始/武器背包/排行榜/设置/体力加号',
-  ['start', 'weapons', 'rank', 'settings', 'buyStamina'].every(function (id) {
+// 2026-12-17 用户追问「金币呢、头像呢、公告呢」后恢复头像/刀币/公告：首页入口 = 头像、公告、设置齿轮、体力加号、开始游戏、排行榜、武器背包
+check('主页入口有 头像/公告/开始/武器背包/排行榜/设置/体力加号/桃园结义',
+  ['avatar', 'notice', 'start', 'weapons', 'rank', 'settings', 'stamina', 'taoyuan'].every(function (id) {
     return game.buttons.some(function (b) { return b.id === id; });
   }), game.buttons.map(function (b) { return b.id; }));
-check('主页已无 头像/公告/桃园结义 入口', ['avatar', 'notice', 'taoyuan'].every(function (id) {
-  return !game.buttons.some(function (b) { return b.id === id; });
-}), game.buttons.map(function (b) { return b.id; }));
+check('主页桃园结义入口在背包上方、不压住背包/排行榜', function () {
+  var ty = game.buttons.filter(function (b) { return b.id === 'taoyuan'; })[0];
+  var bg = game.buttons.filter(function (b) { return b.id === 'weapons'; })[0];
+  var rk = game.buttons.filter(function (b) { return b.id === 'rank'; })[0];
+  if (!ty || !bg || !rk) return false;
+  var overlap = function (a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; };
+  return ty.y + ty.h <= bg.y && !overlap(ty, rk) && ty.x >= 0 && ty.x + ty.w <= 750;
+}(), game.buttons.filter(function (b) { return /taoyuan|weapons|rank/.test(b.id); }));
 check('画布一直在画东西', drawCalls > 50, drawCalls);
 var homePlain = (game.homeText || '').replace(/\|/g, '');
 check('主页有"赵云与阿斗"和"开始游戏"，没有电脑/AI/难度字样', /赵云与阿斗/.test(homePlain) && /开始游戏/.test(homePlain) && !/电脑|人机|难度|AI/.test(homePlain), game.homeText);
-check('主页文字有段位与武器背包标签，没有旧的"公告/桃园结义/刀币"残留',
-  /武器背包/.test(homePlain) && /排行榜/.test(homePlain) && !/公告|桃园结义/.test(homePlain), game.homeText);
+check('主页文字有段位/武器背包/排行榜/公告/桃园结义',
+  /武器背包/.test(homePlain) && /排行榜/.test(homePlain) && /公告/.test(homePlain) && /桃园结义/.test(homePlain), game.homeText);
 
 console.log('[布局]');
 [[1623, 81, 59], [1334, 0, 0], [1000, 0, 0]].forEach(function (s) {
@@ -107,11 +113,22 @@ console.log('[布局]');
   check('屏幕高 ' + s[0] + '：棋盘 7 列 × 10 行、左右框外留出行军道、不出屏',
     b.w === b.cell * 7 && b.h === b.cell * 10 && b.x - b.lane >= 0 && b.x + b.w + b.lane <= L.W && b.y >= L.topBar.y + L.topBar.h && b.y + b.h <= L.benchY && b.cell >= 40,
     { cell: b.cell, x: b.x, y: b.y, w: b.w, h: b.h, lane: b.lane });
+  check('屏幕高 ' + s[0] + '：框外通道宽约 0.9 格、加描边也不出屏（35 文档事实 1）',
+    b.lane >= Math.round(b.cell * 0.85) && b.lane <= b.cell && b.x - b.lane - 4 >= 0 && b.x + b.w + b.lane + 4 <= L.W,
+    { lane: b.lane, cell: b.cell, x: b.x, right: b.x + b.w + b.lane + 4 });
   check('屏幕高 ' + s[0] + '：征兵栏 5 格、行动按钮都在屏内', L.hand.length === 5 && L.hand[4].x + L.hand[4].w <= L.W && L.summon.y + L.summon.h <= L.H, L.summon);
+  check('屏幕高 ' + s[0] + '：操作区贴屏幕底边、征兵钮够宽（33 文档事实 1/2）',
+    L.H - L.safeBottom - (L.summon.y + L.summon.h) <= Math.round(s[0] * 0.05) + 2 && L.summon.w >= Math.round(L.W * 0.42) && L.summon.h >= Math.max(64, Math.round(s[0] * 0.07)),
+    { gapBottom: L.H - L.safeBottom - (L.summon.y + L.summon.h), w: L.summon.w, h: L.summon.h });
 });
+// 巨鹿分界石脊：左低右高、第 4 列处上折（33 文档事实 3，上一轮左右画反）
+var jd = cfg.MAPS.julu.divider;
+check('巨鹿分界折线左低右高、在第 4 列附近上折',
+  jd.length === 4 && jd[0][1] === 6 && jd[1][1] === 6 && jd[1][0] === 3.7 && jd[2][1] === 4 && jd[3][1] === 4,
+  jd);
 
 console.log('[局外页面]');
-['weapons', 'rank', 'settings'].forEach(function (page) {
+['weapons', 'rank', 'settings', 'taoyuan'].forEach(function (page) {
   check('能打开 ' + page, tapButton(p, game, page) && game.screen === page, { screen: game.screen });
   p.run(32);
   check(page + ' 页面画出了内容、有返回按钮', game.buttons.some(function (b) { return b.id === 'back'; }), game.buttons.map(function (b) { return b.id; }).slice(0, 12));
@@ -119,15 +136,58 @@ console.log('[局外页面]');
   p.run(32);
   check(page + ' 返回主页', game.screen === 'home', game.screen);
 });
-// 新版首页没有公告/桃园入口：页面代码保留，直接切屏验证仍能画、能返回（不再从首页点进去）
-['notice', 'taoyuan'].forEach(function (page) {
+// 公告页已从首页恢复入口；这里补测直接切屏也能画、能返回
+['notice'].forEach(function (page) {
   game.screen = page; game.overlay = null;
   p.run(32);
-  check(page + ' 页面（无首页入口）仍能画出并有返回按钮', game.buttons.some(function (b) { return b.id === 'back'; }), game.buttons.map(function (b) { return b.id; }).slice(0, 12));
+  check(page + ' 页面能画出并有返回按钮', game.buttons.some(function (b) { return b.id === 'back'; }), game.buttons.map(function (b) { return b.id; }).slice(0, 12));
   tapButton(p, game, 'back');
   p.run(32);
   check(page + ' 返回到主页', game.screen === 'home', game.screen);
 });
+
+console.log('[桃园结义玩法]');
+tapButton(p, game, 'taoyuan');
+p.run(32);
+var tyText = (game.visibleText || '').replace(/\|/g, ' ');
+check('桃园：三条规则/分享按钮/十二技能名牌齐全',
+  game.screen === 'taoyuan' && /好友上线每日/.test(tyText) && /前2名好友生效/.test(tyText) &&
+  /我兄弟呢/.test(tyText) && game.buttons.filter(function (b) { return /^taoyuan:card:/.test(b.id); }).length === 12,
+  { screen: game.screen, cards: game.buttons.filter(function (b) { return /^taoyuan:card:/.test(b.id); }).length });
+tapButton(p, game, 'taoyuan:card:0');
+p.run(32);
+check('点技能名牌给出可读反馈', /有福同享/.test(game.toastMsg || ''), game.toastMsg);
+tapButton(p, game, 'share');
+p.run(32);
+check('我兄弟呢按钮走分享流程', /分享/.test(game.toastMsg || ''), game.toastMsg);
+tapButton(p, game, 'back');
+p.run(32);
+check('桃园返回主页', game.screen === 'home', game.screen);
+
+console.log('[二级界面文案与控件]');
+function screenText(page, setup) {
+  game.screen = page; game.overlay = null;
+  if (setup) setup();
+  p.run(32);
+  return (game.visibleText || '').replace(/\|/g, ' ');
+}
+var nt = screenText('notice');
+check('公告：四条原文关键句齐全且面板内无本地复刻说明',
+  /桃园结义/.test(nt) && /孙尚香/.test(nt) && /boss/.test(nt) && /黑名单/.test(nt) && /已阅/.test(nt) && !/本地复刻说明/.test(nt), nt.slice(0, 160));
+var st = screenText('settings');
+check('设置：勾选/音乐/音效/uid/复制齐全', /显示伤害数字/.test(st) && /流畅模式/.test(st) && /音乐/.test(st) && /音效/.test(st) && /uid/.test(st) && /复制/.test(st), st.slice(0, 160));
+check('设置：两条滑条按钮存在', ['musicSlide', 'soundSlide'].every(function (id) { return game.buttons.some(function (b) { return b.id === id; }); }), game.buttons.map(function (b) { return b.id; }));
+var vt = screenText('stamina');
+check('体力：获取体力/体力状态/两入口齐全', /获取体力/.test(vt) && /(体力充沛|再来一点体力)/.test(vt) && /看视频/.test(vt) && /分享/.test(vt), vt.slice(0, 160));
+check('体力：只有视频/分享两按钮（原版无刀币购买）',
+  ['staminaVideo', 'staminaShare'].every(function (id) { return game.buttons.some(function (b) { return b.id === id; }); }) &&
+  !game.buttons.some(function (b) { return b.id === 'buyStamina'; }), game.buttons.map(function (b) { return b.id; }));
+var rt = screenText('rank', function () { game.rankTab = 'total'; });
+check('排行榜：牌坊标题/两tab/俸禄小钮/榜单齐全',
+  /排行榜/.test(rt) && /省榜/.test(rt) && /总榜/.test(rt) && /俸/.test(rt) && /大帝/.test(rt) && !/离线模拟榜单/.test(rt), rt.slice(0, 160));
+var wt = screenText('weapons', function () { game.data.newWeapons = []; });
+check('武器装备：标题/我的武将/回收齐全', /武器装备/.test(wt) && /我的武将/.test(wt) && /一键回收/.test(wt), wt.slice(0, 160));
+game.screen = 'home'; game.overlay = null; p.run(32);
 
 console.log('[武器背包]');
 tapButton(p, game, 'weapons');
@@ -137,11 +197,66 @@ check('我的武将 16 格', game.buttons.filter(function (b) { return /^hero:/.
 tapButton(p, game, 'w:0');
 p.run(32);
 check('点武器打开详情', game.overlay === 'detail', game.overlay);
-check('详情页有装备和关闭', game.buttons.some(function (b) { return b.id === 'equip'; }) && game.buttons.some(function (b) { return b.id === 'closeDetail'; }));
-tapButton(p, game, 'equip');
-p.run(32);
-check('装备后数据里有对应武将的武器', Object.keys(game.data.equipped).length >= 12, Object.keys(game.data.equipped));
+check('详情页按原版：有关闭大叉、没有装备按钮',
+  game.buttons.some(function (b) { return b.id === 'closeDetail'; }) &&
+  !game.buttons.some(function (b) { return b.id === 'equip'; }), game.buttons.map(function (b) { return b.id; }));
+check('详情页提示拖放装备', /拖到对应武将/.test(game.visibleText), game.visibleText.slice(-80));
 tapButton(p, game, 'closeDetail');
+p.run(32);
+check('详情大叉能关闭且不误触底层武器签', game.overlay === null, game.overlay);
+
+// 拖放装备（原版核心玩法）：找一件龙胆亮银枪实例，拖到赵云身上。
+game.data.weapons.w991 = { d: 'longdan', q: 'gold' };
+game.data.weapons.w992 = { d: 'longdan', q: 'gold' };
+game.data.heroUnlocked.zhaoyun = true;
+delete game.data.equipped.zhaoyun;
+p.run(32);
+var stackList = game.weaponStacks(), dragIdx = -1, si;
+for (si = 0; si < stackList.length; si++) if (stackList[si].d === 'longdan') { dragIdx = si; break; }
+check('同名武器聚合成栈并带数量', dragIdx >= 0 && game.weaponStacks()[dragIdx].count >= 2,
+  dragIdx >= 0 ? { d: stackList[dragIdx].d, count: stackList[dragIdx].count } : dragIdx);
+var wbtn = null, hbtn = null, hb, wb;
+for (si = 0; si < game.buttons.length; si++) {
+  wb = game.buttons[si]; hb = game.buttons[si];
+  if (wb.id === 'w:' + dragIdx) wbtn = wb;
+  if (hb.id === 'hero:zhaoyun') hbtn = hb;
+}
+check('拖动源与目标按钮都在', !!wbtn && !!hbtn, { w: !!wbtn, h: !!hbtn });
+if (wbtn && hbtn) {
+  drag(p, center(wbtn), center(hbtn));
+  p.run(32);
+  check('拖武器到对应武将完成装备', !!game.data.equipped.zhaoyun,
+    { equipped: game.data.equipped.zhaoyun, stack: stackList[dragIdx].ids });
+  check('装备实例来自被拖的那把武器', stackList[dragIdx].ids.indexOf(game.data.equipped.zhaoyun) >= 0,
+    game.data.equipped.zhaoyun);
+  // 错误目标：同样是拖放，拖到武器类型不符的张飞应被拒绝
+  var beforeZhang = game.data.equipped.zhangfei || '';
+  p.run(32);
+  var wbtn2 = null, zbtn = null;
+  for (si = 0; si < game.buttons.length; si++) {
+    if (game.buttons[si].id === 'w:' + dragIdx) wbtn2 = game.buttons[si];
+    if (game.buttons[si].id === 'hero:zhangfei') zbtn = game.buttons[si];
+  }
+  if (wbtn2 && zbtn) {
+    drag(p, center(wbtn2), center(zbtn));
+    p.run(32);
+    check('拖到不匹配的武将不改变装备', (game.data.equipped.zhangfei || '') === beforeZhang && /专属/.test(game.toastMsg || ''),
+      { before: beforeZhang, after: game.data.equipped.zhangfei, toast: game.toastMsg });
+  }
+  // 未解锁武将：貂蝉仍显示碎片状态，拖上去应提示且数据不变
+  p.run(32);
+  var wbtn3 = null, dbtn = null;
+  for (si = 0; si < game.buttons.length; si++) {
+    if (game.buttons[si].id === 'w:' + dragIdx) wbtn3 = game.buttons[si];
+    if (game.buttons[si].id === 'hero:diaochan') dbtn = game.buttons[si];
+  }
+  if (wbtn3 && dbtn) {
+    drag(p, center(wbtn3), center(dbtn));
+    p.run(32);
+    check('未解锁武将拒绝装备并给出原因', !game.data.equipped.diaochan && /碎片/.test(game.toastMsg || ''),
+      { diaochan: game.data.equipped.diaochan, toast: game.toastMsg });
+  }
+}
 // 点武将：打开武将详情，能一键装备
 tapButton(p, game, 'hero:zhaoyun');
 p.run(32);
@@ -163,7 +278,7 @@ tapButton(p, game, 'back');
 console.log('[排行榜与俸禄]');
 tapButton(p, game, 'rank');
 p.run(32);
-check('排行榜默认总榜、有三张标签', game.rankTab === 'total' && ['tab:province', 'tab:total', 'tab:salary'].every(function (id) {
+check('排行榜默认总榜、两张可见标签 + 俸禄小钮', game.rankTab === 'total' && ['tab:province', 'tab:total', 'tab:salary'].every(function (id) {
   return game.buttons.some(function (b) { return b.id === id; });
 }));
 tapButton(p, game, 'tab:province');
@@ -185,11 +300,7 @@ tapButton(p, game, 'toggleDamage');
 check('显示伤害数字开关真的写进存档', game.data.settings.damage === !dmg);
 tapButton(p, game, 'musicPlus');
 check('音乐滑条能调', game.data.settings.music >= 70);
-tapButton(p, game, 'resetAsk');
-p.run(32);
-check('清除存档要先确认', game.resetAsk === true && game.buttons.some(function (b) { return b.id === 'resetYes'; }));
-tapButton(p, game, 'resetNo');
-check('取消清除', game.resetAsk === false);
+check('设置面板不再显示清除存档按钮（原版无此项）', !game.buttons.some(function (b) { return b.id === 'resetAsk'; }));
 tapButton(p, game, 'back');
 // 公告页已无首页入口：直接切屏验证"已阅"仍能回主页并存下已读状态
 game.screen = 'notice'; game.overlay = null;
@@ -198,18 +309,34 @@ check('公告页有正文和已阅按钮', game.buttons.some(function (b) { retu
 tapButton(p, game, 'noticeRead');
 check('已阅后回到主页，已读状态存下来', game.screen === 'home' && game.data.noticeRead === true);
 p.run(32);
-// 新版首页的体力加号：花刀币买体力仍可用
-var buy = game.buttons.filter(function (b) { return b.id === 'buyStamina'; })[0];
-check('首页有体力加号入口（买体力）', !!buy && buy.x >= 0 && buy.y >= 0 && buy.x + buy.w <= 750, buy);
-if (buy) {
-  game.data.coins = 100;
-  game.data.energy = Math.max(0, game.data.energy - 5);
-  var en0 = game.data.energy;
-  p.touch('down', buy.x + buy.w / 2, buy.y + buy.h / 2);
-  p.touch('up', buy.x + buy.w / 2, buy.y + buy.h / 2);
+// 体力二级界面：加号打开，含看视频+10 / 分享+5 / 刀币买+5
+var plus = game.buttons.filter(function (b) { return b.id === 'stamina'; })[0];
+check('首页有体力加号入口（打开体力页）', !!plus && plus.x >= 0 && plus.y >= 0 && plus.x + plus.w <= 750, plus);
+if (plus) {
+  p.touch('down', plus.x + plus.w / 2, plus.y + plus.h / 2);
+  p.touch('up', plus.x + plus.w / 2, plus.y + plus.h / 2);
   p.run(32);
-  check('点体力加号：扣 30 刀币、体力 +5', game.data.coins === 70 && game.data.energy === en0 + 5, { coins: game.data.coins, energy: game.data.energy });
 }
+check('点加号进入体力二级界面', game.screen === 'stamina', game.screen);
+check('体力页只有 看视频/分享 两入口（原版构图）',
+  ['staminaVideo', 'staminaShare'].every(function (id) {
+    return game.buttons.some(function (b) { return b.id === id; });
+  }) && !game.buttons.some(function (b) { return b.id === 'buyStamina'; }), game.buttons.map(function (b) { return b.id; }));
+// 看视频 +10（先留出余量）
+game.data.energy = Math.max(0, cfg.meta.META_ECON.maxStamina - 12);
+var enV = game.data.energy;
+tapButton(p, game, 'staminaVideo');
+p.run(32);
+check('看视频补体力 +10', game.data.energy === Math.min(cfg.meta.META_ECON.maxStamina, enV + 10), game.data.energy);
+// 分享 +5（先留出余量）
+game.data.energy = Math.max(0, cfg.meta.META_ECON.maxStamina - 8);
+var enS = game.data.energy;
+tapButton(p, game, 'staminaShare');
+p.run(32);
+check('分享补体力 +5', game.data.energy === Math.min(cfg.meta.META_ECON.maxStamina, enS + 5), game.data.energy);
+tapButton(p, game, 'back');
+p.run(32);
+check('体力页返回主页', game.screen === 'home', game.screen);
 
 console.log('[开局]');
 var energy0 = game.data.energy;
@@ -219,10 +346,37 @@ check('开始游戏扣体力、进入匹配页', game.screen === 'match' && game
 check('匹配页画出了双方胜率', /胜率/.test(game.visibleText || '') && /正在进入战场/.test(game.visibleText || ''), game.visibleText);
 p.run(2000);
 check('匹配页自动进入战斗', game.screen === 'battle' && game.battle, game.screen);
-p.run(1600);
+p.run(700);
+check('开局 VS 横幅画出双方胜率', /胜率/.test(game.visibleText || '') && /主公/.test(game.visibleText || ''), game.visibleText);
+p.run(3200);
 check('开局入场动画结束、对局开始走', game.overlay === null && game.battle.tick > 0, [game.overlay, game.battle.tick]);
 var B = game.battle.boards[0];
 check('开局自动布了 3 个兵、征兵栏有 4 张卡', B.units.length === 3 && B.bench.filter(Boolean).length === 4, { units: B.units.length, bench: B.bench.filter(Boolean).length });
+
+console.log('[战斗特效映射]');
+function hasFx(k, gold) {
+  var i;
+  for (i = 0; i < game.fx.length; i++) {
+    if (game.fx[i].k === k && (gold === undefined || !!game.fx[i].gold === gold)) return true;
+  }
+  return false;
+}
+game.onEvent({ t: 'death', b: 0, x: 3000, y: 7000, g: 1 });
+check('死亡推墨溅和馒头掉落特效', hasFx('ink') && hasFx('bun'), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'shoot', b: 0, c: 40, x1: 3000, y1: 7000, x2: 4500, y2: 7000, unitType: 'dao' });
+check('近战攻击推黑剑飞旋特效', hasFx('swordfly', false), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'shoot', b: 0, c: 40, x1: 3000, y1: 7000, x2: 4500, y2: 7000, unitType: 'qiang' });
+check('枪兵攻击推戳刺特效', hasFx('thrust'), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'shoot', b: 0, c: 40, x1: 3000, y1: 7000, x2: 4500, y2: 7000, unitType: 'gong' });
+check('弓兵攻击推箭矢特效', hasFx('proj'), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'shoot', b: 0, c: 40, x1: 3000, y1: 7000, x2: 4500, y2: 7000, hero: '黄忠', weapon: 'luori', unitKind: 'hero' });
+check('武将（弓系神兵）攻击推箭矢特效', hasFx('proj'), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'shoot', b: 0, c: 40, x1: 3000, y1: 7000, x2: 4500, y2: 7000, hero: '黄盖', weapon: 'xuanyuan', unitKind: 'hero' });
+check('武将（剑系神兵）攻击推戳刺特效', hasFx('thrust'), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'hero', b: 0, c: 45, hero: 'machao' });
+check('合成武将推黄底高亮、深环、毛笔、黄字四件特效', hasFx('glow') && hasFx('heroring') && hasFx('brush') && hasFx('herotext'), game.fx.map(function (f) { return f.k; }).join(','));
+game.onEvent({ t: 'skill', b: 0, k: 'burst', x: 3000, y: 7000, hero: '马超', pts: [[4500, 7000]] });
+check('主技能推金色剑光特效', hasFx('swordfly', true), game.fx.map(function (f) { return f.k; }).join(','));
 
 console.log('[征兵与拖卡]');
 B.gold = 100;
@@ -252,6 +406,24 @@ if (c >= 0) {
   check('两张名字字拖到相邻格，合成马超', B.cellUnit[c] && B.cellUnit[c].kind === 'hero' && B.cellUnit[c].hero === 'machao', B.cellUnit[c] && B.cellUnit[c].kind);
   check('马超是两格宽牌，第二格也归它', B.cellUnit[c] && B.cellUnit[c].ext === 2 && B.cellUnit[c + 1] === B.cellUnit[c], B.cellUnit[c] && B.cellUnit[c].ext);
 } else check('两张名字字拖到相邻格，合成马超', false);
+
+console.log('[武将换字（界面操作）]');
+B.units.forEach(function (u) { B.removeUnit(u); });
+if (c >= 0) {
+  B.bench[0] = { kind: 'char', ch: '黄', level: 1 };
+  B.bench[1] = { kind: 'char', ch: '忠', level: 1 };
+  drag(p, center(L.hand[0]), cellCenter(L, c));
+  p.run(150);
+  drag(p, center(L.hand[1]), cellCenter(L, c + 1));
+  p.run(150);
+  B.cellUnit[c].level = 5;
+  B.bench[2] = { kind: 'char', ch: '盖', level: 1 };
+  drag(p, center(L.hand[2]), cellCenter(L, c + 1));
+  p.run(150);
+  check('把"忠"换成"盖"：5 级黄忠当场重组黄盖、封顶 3 级', B.cellUnit[c] && B.cellUnit[c].kind === 'hero' && B.cellUnit[c].hero === 'huanggai' && B.cellUnit[c].level === 3,
+    B.cellUnit[c] && { hero: B.cellUnit[c].hero, level: B.cellUnit[c].level });
+  check('被换下的"忠"回到征兵栏', B.bench[2] && B.bench[2].kind === 'char' && B.bench[2].ch === '忠', B.bench[2]);
+} else check('把"忠"换成"盖"：5 级黄忠当场重组黄盖、封顶 3 级', false);
 
 console.log('[营帐里的农、练兵、撤兵]');
 B.gold = 100;
