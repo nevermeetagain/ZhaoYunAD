@@ -1,9 +1,9 @@
 'use strict';
 // 画面布局。横向固定 750 个设计单位，纵向随屏幕高矮伸缩。
-// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。
-// 左右两侧各留出约 0.9 格，给框外的行军道、"斗"和路过的敌人（35 文档事实 1）。
+// 棋盘 8 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的；格子铺满屏幕宽（原版实测 8 列 × 135px = 1080px）。
+// 敌人的路径格、"斗"都在棋盘里面（40/37 文档），框外不再留通道。
 // 底栏按原版视频重排：左边"营"，中间 5 张征兵卡，下面居中一个"征兵"按钮。
-var COLS = 7, ROWS = 10;
+var COLS = 8, ROWS = 10;
 var HOME = require('../config/home-layout.js');
 
 // 首页几何（v2.0，2026-12-17）：流式分配 + 整页等比缩放。
@@ -85,34 +85,44 @@ function homeGeom(W, H, safeTop, safeBottom) {
     boltDX: ST.boltDX * scale, boltW: ST.boltW * scale, boltH: ST.boltH * scale
   };
 
-  // 底部入口：排行榜（左下，图标即按钮，屋下无标签）+ 武器背包（右下 + 金色标签）
+  // 底部入口（2026-12-20 重设计）：排行榜 / 天赋序列 / 武将配置 三枚独立 logo 同尺寸（118）、
+  // 同重心线，名字统一放在 logo 下方；判定区把图形与下方标签一起包住，三者互不重叠。
   var FT = C.footer;
-  var rankSize = FT.rankSize * scale, bagSize = FT.bagSize * scale;
+  var iconSize = FT.iconSize * scale;
   var rankCx = FT.rankCx * scale, bagCx = W - FT.bagCxFromRight * scale;
-  var rankCy = yFooter + FT.iconDY * scale + rankSize * FT.rankRatio * 0.5;
-  var bagCy = yFooter + FT.iconDY * scale + bagSize * 0.5;
-  var rank = {
-    cx: rankCx, cy: rankCy, size: rankSize,
-    hit: { x: rankCx - rankSize * 0.62, y: yFooter - pad, w: rankSize * 1.24, h: rankSize * FT.rankRatio + pad * 2 }
-  };
-  var bag = {
-    cx: bagCx, cy: bagCy, size: bagSize,
-    textY: yFooter + FT.bagTextDY * scale, textSize: FT.bagTextSize * scale,
-    hit: { x: bagCx - bagSize * 0.62, y: yFooter - pad, w: bagSize * 1.24, h: (FT.bagTextDY + FT.bagTextSize * 0.5) * scale + pad }
-  };
-  // 桃园结义入口：原版在右下武器背包上方，一枚竖排小签（2026-12-18 新增原图确认）。
-  // 放在背包正上方、开始按钮右侧，三档屏幕都不与两者判定区重叠。
-  var taoyuan = {
-    x: bagCx - 40 * scale, y: yFooter - 118 * scale,
-    w: 80 * scale, h: 96 * scale
-  };
+  var iconCy = yFooter + FT.iconDY * scale + iconSize * 0.5;
+  var labelY = yFooter + FT.labelDY * scale, labelSize = FT.labelSize * scale;
+  // 底栏入口判定区：上到图标顶部留 6% 边距，下到标签下沿留一点按下余量；三枚统一尺寸。
+  var footHitTop = iconCy - iconSize * 0.56;
+  var footHitBottom = labelY + labelSize * 0.55 + pad * 0.35;
+  function footEntry(cx) {
+    return {
+      cx: cx, cy: iconCy, size: iconSize,
+      textY: labelY, textSize: labelSize,
+      hit: { x: cx - iconSize * 0.62, y: footHitTop, w: iconSize * 1.24, h: footHitBottom - footHitTop }
+    };
+  }
+  var rank = footEntry(rankCx);
+  var bag = footEntry(bagCx);
+  // 天赋序列：排行榜与武将配置正中间（三者等距），与底部两枚 logo 同尺寸同重心。
+  var talent = footEntry(W / 2);
+  // 技能、开始游戏、桃园结义三个按钮重心同一水平线（2026-12-19 用户需求第 2 条）。
+  // 2026-12-20：左右两枚竖签改为严格对称锚定 —— 左 x=tagSide*scale、右 x=W-tagSide*scale-tagW；
+  // 最大 scale=1.12 时两侧与开始按钮仍各留 ~30 设计单位间隙，不再发生桃园压按钮。
+  var startCy = yStart + (ST.btnDY + ST.btnH / 2) * scale;
+  var tagH = FT.tagH * scale, tagY = startCy - tagH * 0.5, tagW = FT.tagW * scale;
+  // 桃园结义入口：右侧竖签（四字统一竖排），锚在右上对称位。
+  var taoyuan = { x: W - FT.tagSide * scale - tagW, y: tagY, w: tagW, h: tagH };
   taoyuan.hit = { x: taoyuan.x - pad * 0.2, y: taoyuan.y - pad * 0.2, w: taoyuan.w + pad * 0.4, h: taoyuan.h + pad * 0.4 };
+  // 技能入口：左侧竖签（点开技能页：主动 2 槽 / 被动 5 槽 / 抽奖）。
+  var skillsTag = { x: FT.tagSide * scale, y: tagY, w: tagW, h: tagH };
+  skillsTag.hit = { x: skillsTag.x - pad * 0.2, y: skillsTag.y - pad * 0.2, w: skillsTag.w + pad * 0.4, h: skillsTag.h + pad * 0.4 };
   var version = { y: yFooter + C.version.dy * scale, size: C.version.size * scale };
 
   return {
     scale: scale, compact: compact,
     header: { avatar: avatar, coins: coins, gear: gear, bar: bar, bolt: boltC, plus: plus, notice: notice },
-    title: title, board: board, start: start, rank: rank, bag: bag, taoyuan: taoyuan,
+    title: title, board: board, start: start, rank: rank, bag: bag, talent: talent, taoyuan: taoyuan, skills: skillsTag,
     footer: { top: yFooter, bottom: yFooter + FT.h * scale },
     version: version
   };
@@ -125,10 +135,8 @@ function compute(H, safeTop, safeBottom) {
   var benchH = Math.max(96, Math.min(112, Math.round(H * 0.062)));
   var actH = Math.max(64, Math.min(140, Math.round(H * 0.078)));
   var footH = Math.max(10, Math.round(H * 0.03));
-  // 左右各留出 0.9 格：原版视频量得通道宽约等于 1 格（35 文档事实 1），
-  // 之前留 0.62 格时通道太窄，玩家反馈"看不清通道"。
-  var lanePad = 0.9;
-  var cell = Math.floor((W - 24) / (COLS + lanePad * 2));
+  // 8 列铺满屏宽（左右共留 24 设计单位边距，750 宽下每格 90、棋盘 720 宽，与 608×1080 原版帧 8 列 54px@432 一致）。
+  var cell = Math.floor((W - 24) / COLS);
   // 操作区锚在屏幕底边（原版贴底）；棋盘放在顶栏与操作区之间，多出来的高度一半给顶部呼吸、一半留给手牌上方
   var actionY = bottom - footH - actH;
   var benchY = actionY - actGap - benchH;
@@ -140,15 +148,18 @@ function compute(H, safeTop, safeBottom) {
   var x = Math.floor((W - boardW) / 2);
   var spare = Math.max(0, avail - boardH);
   var y = top + topH + boardGap + Math.floor(Math.min(spare * 0.5, H * 0.09));
-  var board = { x: x, y: y, cell: cell, w: boardW, h: boardH,
-    lane: Math.round(cell * lanePad) };
+  var board = { x: x, y: y, cell: cell, w: boardW, h: boardH };
 
   var campW = Math.max(Math.round(cell * 0.78), Math.round(benchH * 0.9));
   var camp = { x: x + 2, y: benchY, w: campW, h: benchH };
   var handX = camp.x + campW + 8;
-  var handW = Math.floor((x + boardW - handX - 4 * 8) / 5);
+  // 2026-12-21 用户第 9 条：5 张手牌右侧预留一个"看广告得 2 铲子"按钮位。
+  // 只在征兵栏 5/5 全满且己方有荒地时由 draw 显示；平时占位不画不响应点击。
+  var adW = Math.max(56, Math.round(cell * 0.62));
+  var handW = Math.floor((x + boardW - handX - adW - 5 * 8) / 5);
   var hand = [], i;
   for (i = 0; i < 5; i++) hand.push({ x: handX + i * (handW + 8), y: benchY, w: handW, h: benchH });
+  var adShovel = { x: handX + 5 * (handW + 8) - 8, y: benchY, w: adW, h: benchH };
 
   var summonW = Math.min(360, Math.round(W * 0.47));
   var summon = { x: Math.round(W / 2 - summonW / 2), y: actionY, w: summonW, h: actH };
@@ -158,7 +169,7 @@ function compute(H, safeTop, safeBottom) {
     topBar: { x: 0, y: top, w: W, h: topH },
     board: board,
     benchY: benchY, benchH: benchH,
-    hand: hand, camp: camp,
+    hand: hand, camp: camp, adShovel: adShovel,
     actionY: actionY, summon: summon,
     pause: { x: 44, y: top + 40, r: 26 },
     bread: { x: 82, y: top + 20, w: 176, h: 42 },

@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>新兵种「弩」· 轻弩 / 重弩攻击动画与设计提案（待裁决）</title>
+<style>
+  :root{
+    --paper:#efe5d1; --card:#fbf6ea; --ink:#2f2a25; --ink2:#6b5f52;
+    --gold:#d9a63c; --red:#8a2a20; --line:#d9cbb2;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#241c15;color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;padding:24px 14px 44px;line-height:1.75}
+  .page{max-width:1240px;margin:0 auto;background:radial-gradient(120% 70% at 50% 0%,rgba(255,255,255,.35),transparent 60%),var(--paper);border:2px solid #b89a6a;border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.4);padding:26px 30px 34px}
+  h1{margin:0 0 6px;font-family:"STXingkai","KaiTi","楷体",serif;font-size:34px;color:var(--red);letter-spacing:1px}
+  h2{margin:0 0 10px;font-size:20px;color:#7a2a1f}
+  h3{margin:16px 0 6px;font-size:16px;color:#4a3a28}
+  .sub{color:var(--ink2);font-size:14px;margin-bottom:16px;line-height:1.75}
+  .tag{display:inline-block;background:rgba(168,56,44,.12);color:var(--red);border:1px solid rgba(168,56,44,.35);border-radius:999px;padding:2px 10px;font-size:12px;margin:0 6px 4px 0}
+  .tag.blue{background:rgba(47,120,154,.12);color:#1f5f7a;border-color:rgba(47,120,154,.35)}
+  .tag.green{background:rgba(47,154,94,.12);color:#1f6f45;border-color:rgba(47,154,94,.35)}
+  .warn{background:rgba(168,56,44,.09);border:1px solid rgba(168,56,44,.35);border-radius:10px;padding:12px 16px;margin:0 0 18px;font-size:14px}
+  .warn b{color:var(--red)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:18px;box-shadow:0 2px 6px rgba(70,48,26,.08)}
+  .live-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}
+  @media(max-width:960px){.live-grid{grid-template-columns:1fr}}
+  .anim-card{padding:14px 16px 16px}
+  .anim-card h2{margin:0 0 4px;font-size:20px}
+  .anim-card h2 small{font-size:13px;color:var(--ink2);font-weight:500;margin-left:6px}
+  canvas.scene{display:block;width:100%;max-width:560px;height:auto;margin:8px auto 10px;border-radius:10px;background:#efe4cf;border:1px solid #d6c5a6}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}
+  button{font:inherit;font-size:14px;padding:6px 14px;border-radius:9px;border:1px solid #7a4a1a;background:linear-gradient(#d9a63c,#b8862a);color:#2a1a05;cursor:pointer;box-shadow:0 2px 0 rgba(90,58,18,.45)}
+  button:active{transform:translateY(1px)}
+  select{font:inherit;font-size:13px;padding:4px 8px;border-radius:8px;border:1px solid #a88d68;background:#f7f0de;color:#5b4630}
+  .phase{font-size:13px;color:#6a3a12;background:rgba(217,166,60,.16);border:1px solid rgba(180,130,40,.35);border-radius:999px;padding:2px 10px;min-width:152px;text-align:center}
+  .bar{height:8px;background:rgba(120,96,64,.18);border-radius:999px;overflow:hidden;margin:2px 0 8px}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#d9a63c,#a8681f);border-radius:999px}
+  .facts{margin:6px 0 0;padding-left:18px;font-size:13px;color:#4a3d2f}
+  .facts li{margin:3px 0}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin:8px 0 4px}
+  th,td{border:1px solid #decfb6;padding:6px 8px;vertical-align:top;text-align:left}
+  th{background:rgba(217,166,60,.18);color:#5b3a14;font-weight:700}
+  tr:nth-child(even) td{background:rgba(255,252,243,.5)}
+  .ok{color:#1f6f45;font-weight:700}
+  .pend{color:#9a5a12;font-weight:700}
+  .small{font-size:12.5px;color:#6b5f52;margin:4px 0}
+  code{background:rgba(120,96,64,.12);border-radius:4px;padding:1px 5px;font-family:Consolas,"Courier New",monospace;font-size:12.5px}
+  ul.tight{margin:6px 0;padding-left:20px;font-size:14px}
+  ul.tight li{margin:4px 0}
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){.two-col{grid-template-columns:1fr}}
+  .kv{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:4px 0}
+  .kv b{color:#5b3a14}
+  .callout{background:rgba(47,120,154,.08);border-left:4px solid #3a86a8;padding:8px 12px;border-radius:0 8px 8px 0;font-size:13.5px;margin:8px 0}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>新兵种「弩」· 轻弩 / 重弩攻击动画与设计提案</h1>
+  <div class="sub">
+    <span class="tag">设计提案 · 等用户裁决</span>
+    <span class="tag blue">本轮未改游戏源码 / 配置 / 数值 / 测试</span>
+    <span class="tag green">地图：巨鹿（原版可溯源 4 图之一）</span><br>
+    一句话结论：新增基础兵种「弩」（兵种字 <b>弩</b>）。没装备或装备轻弩类武器（如诸葛连弩）＝<b>轻弩</b>：射直箭、单体高伤、装填比弓慢；装备重弩类武器（如弩车）＝<b>重弩</b>：射前端削尖的木头、直线穿刺最多 3 人、大额击退。两种形态都<b>只打横/竖直线上的敌人，不限格数</b>。
+  </div>
+
+  <div class="warn">
+    <b>先说明白：</b>这一页是方案 + 攻击动画预览，<b>没有动游戏代码</b>。下面的伤害、冷却、击退格数、武器攻击力都是<b>工作默认（WD，待确认）</b>，演示中的敌我血量与伤害数字是 <b>Lv1 估算/待确认</b>，不是已裁决数值。你裁决后，我再按您的决定改配置、规则、画面和测试，并跑完整验证。
+  </div>
+
+  <!-- ================= 动态演示 ================= -->
+  <div class="live-grid">
+    <div class="card anim-card">
+      <h2>轻弩 <small>装备「诸葛连弩」→ 轻弩 · 射箭</small></h2>
+      <canvas id="cvLight" class="scene" width="560" height="720"></canvas>
+      <div class="controls">
+        <button data-k="light" data-act="toggle">暂停</button>
+        <button data-k="light" data-act="replay">重播</button>
+        <select data-k="light">
+          <option value="1">1× 正常</option>
+          <option value="0.5">0.5× 慢放</option>
+          <option value="0.25">0.25× 慢放</option>
+        </select>
+        <span class="phase" id="phaseLight">准备</span>
+      </div>
+      <div class="bar"><i id="barLight"></i></div>
+      <ul class="facts">
+        <li><b>字与武器对应：</b>「弩」字上半「奴」留守字格压弦后仰；下半「弓」离字化作<b>轻弩</b>（细弩臂 + 弦 + 箭槽），与枪字裁木旁剩「仓」、锤字裁钅旁剩「垂」同一套缺笔换武器语法。</li>
+        <li><b>动作：</b>上弦装填（300ms，慢）→ 撒放（弦瞬间弹回）→ 短直硬箭直线飞出（不抛物线）→ 命中 → 缓慢归位。</li>
+        <li><b>打谁：</b>直线上最靠前的 1 名敌人（演示中只打 4 格外的 r4c4；同线的 r6c4 / r5c4 与线外的 r4c6 都不掉血）。</li>
+        <li><b>演示数值（Lv1 估算/待确认）：</b>基础 4 + 诸葛连弩 6 = 10 伤害；间隔 18 帧 = 900ms。敌人演示血量 30。</li>
+      </ul>
+    </div>
+
+    <div class="card anim-card">
+      <h2>重弩 <small>装备「弩车」→ 重弩 · 射削尖木头</small></h2>
+      <canvas id="cvHeavy" class="scene" width="560" height="720"></canvas>
+      <div class="controls">
+        <button data-k="heavy" data-act="toggle">暂停</button>
+        <button data-k="heavy" data-act="replay">重播</button>
+        <select data-k="heavy">
+          <option value="1">1× 正常</option>
+          <option value="0.5">0.5× 慢放</option>
+          <option value="0.25">0.25× 慢放</option>
+        </select>
+        <span class="phase" id="phaseHeavy">准备</span>
+      </div>
+      <div class="bar"><i id="barHeavy"></i></div>
+      <ul class="facts">
+        <li><b>字与武器对应：</b>「弩」字上半「奴」下沉后坐；下半「弓」离字展开成<b>弩车</b>（粗木弩臂 + 木床 + 绞盘 + 弦），仍用同一个「弩」字，不套弓的整字拉弯。</li>
+        <li><b>动作：</b>绞盘上弦（360ms，比轻弩更慢）→ 撒放、明显后坐 → 粗木桩（前端削尖）直线射出，由近到远依次贯穿最多 3 名敌人 → 每名命中处木屑+墨溅、敌人沿真实路径后退 2 格 → 缓慢归位。</li>
+        <li><b>打谁：</b>直线上由近到远前 3 名（演示中 r6c4 → r5c4 → r4c4 依次中招）；线外 r4c6 不中。</li>
+        <li><b>演示数值（Lv1 估算/待确认）：</b>基础 3 + 弩车 5 = 每名 8 伤害；间隔 24 帧 = 1200ms；击退 2000 毫格 = 2 格。敌人演示血量 30。</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ================= 核心设计 ================= -->
+  <div class="card">
+    <h2>一、玩法定位与两种形态</h2>
+    <ul class="tight">
+      <li><b>兵种：</b>第 7 个基础兵种「弩兵」（建议 id <code>nu</code>，兵种字 <b>弩</b>），和刀/弓/枪/锤/矛/骑并列。征兵、手牌、棋盘都用同一个「弩」字。</li>
+      <li><b>形态由武器决定：</b>没装备（或装备轻弩类武器，如<b>诸葛连弩</b>）＝<b>轻弩</b>；装备重弩类武器（如<b>弩车</b>）＝<b>重弩</b>。同一个兵种、同一张字，换武器就换攻击形态、武器外观、攻击动画和数值。</li>
+      <li><b>共同硬规则：</b>攻击范围<b>只沿横线或竖线（同行或同列）生效，不限格数</b>，一直到棋盘边界；不在这两条直线上的敌人打不到。斜线/非同行同列不算。</li>
+      <li><b>轻弩＝狙击单体：</b>射出的是<b>箭</b>；只打直线上 1 名敌人，单发伤害比弓高，装填比弓慢（弓 600ms，轻弩 900ms）。</li>
+      <li><b>重弩＝直线控场：</b>射出的是<b>前端削尖的木头（木桩）</b>；沿直线穿刺，<b>最多 3 人</b>，每个中招敌人受一次伤害并被<b>大额击退</b>（演示取 2 格）。</li>
+      <li><b>和弓的区别：</b>弓是 3 格圆形射程内的安全远程单体；弩是「站对一条线才有用」的直线重火力，射程不封顶，但只能打同行/同列。</li>
+    </ul>
+    <div class="callout">
+      <b>武器与形态（工作默认 WD-N1 / WD-N9，待您裁决）：</b>为不破坏已裁决的马忠（默认诸葛连弩、弓 3 格单体），建议<b>不把诸葛连弩硬挪出弓类</b>，而是给它加一个「弩·轻」适性标签；弩车是新增武器（弩·重）。弓兵不能装带弩标签的武器。若您希望把诸葛连弩正式归入「弩类」并把马忠改成弩将，也请裁决，我按您的决定落地。
+    </div>
+    <table>
+      <tr><th style="width:130px">武器</th><th style="width:110px">类别 / 适性</th><th style="width:80px">攻击力</th><th style="width:110px">弩兵形态</th><th>武器描述（整洁版，待确认）</th></tr>
+      <tr>
+        <td><b>诸葛连弩</b><br><span class="small">已有武器</span></td>
+        <td>弓（保留）<br>+ 弩·轻</td>
+        <td>6</td>
+        <td><b>轻弩</b></td>
+        <td>沿用现有武器技能：每射击 10 次连射 10 支火箭（每支 60% 攻击力并灼烧 2 秒）；不新增额外规则。马忠默认与换装不动。</td>
+      </tr>
+      <tr>
+        <td><b>弩车</b><br><span class="small">建议新增</span></td>
+        <td>弩·重<br>（仅弩兵可装）</td>
+        <td>5</td>
+        <td><b>重弩</b></td>
+        <td>弩兵装备后转为重弩：木矢直线穿刺最多 3 人，每个命中的敌人被击退 2 格。无额外主动技能（工作默认，避免自造复杂效果）。</td>
+      </tr>
+    </table>
+    <p class="small">说明：武器攻击力按现有规则直接加在兵种基础伤害上（Lv1 白装：轻弩 4+6=10；重弩 3+5=8，每名中招者各 8）。品质每高 1 档再 +1，沿用现有规则。</p>
+  </div>
+
+  <!-- ================= 场景事实表 ================= -->
+  <div class="card">
+    <h2>二、场景事实表（先定棋盘再画动画）</h2>
+    <div class="kv">
+      <span><b>地图：</b>巨鹿 <code>julu</code>（8 列 × 10 行，原版 4 张可溯源地图之一）</span>
+      <span><b>阵营：</b>我方 <code>boards[0]</code>（下半场）</span>
+      <span><b>进攻路径：</b><code>map.paths[0]</code> 真实路径格</span>
+    </div>
+    <table>
+      <tr><th style="width:160px">项目</th><th>真实取值</th><th style="width:280px">依据 / 说明</th></tr>
+      <tr>
+        <td><b>弩兵站位</b></td>
+        <td><code>r8c4</code>（0 基格号 <code>68</code>）</td>
+        <td>巨鹿开局白格 <code>start[0] = [58,59,60,66,67,68]</code> 之一，<b>合法可放置</b>；不是荒地、不是路径格。</td>
+      </tr>
+      <tr>
+        <td><b>直线上 3 名敌军</b></td>
+        <td><code>r6c4</code>（格 52，路径 dist 7000，距弩 2 格）<br><code>r5c4</code>（格 44，路径 dist 8000，距弩 3 格）<br><code>r4c4</code>（格 36，路径 dist 9000，距弩 4 格）</td>
+        <td>全部取自 <code>julu.route</code> 连续路径格，与弩同列（第 4 列），验证「仅直线有效、不限格数」：4 格超出弓兵 3000 射程（含 REACH 也仅 3.5 格）。</td>
+      </tr>
+      <tr>
+        <td><b>直线外的对照敌军</b></td>
+        <td><code>r4c6</code>（格 38，路径 dist 11000）</td>
+        <td><code>julu.route</code> 真实路径格，同在上方区域但不在第 4 列 / 第 8 行，演示「仅直线有效」不被打。</td>
+      </tr>
+      <tr>
+        <td><b>攻击方向</b></td>
+        <td>朝上（屏幕 y 减小），指向第 4 列上的真实敌军</td>
+        <td>方向按敌军实际位置取，不是固定向右；武器/箭/木桩/后坐都沿该方向。</td>
+      </tr>
+      <tr>
+        <td><b>卡面与武器侧</b></td>
+        <td>兵种字占格心 <code>[4500,8500]</code> 毫格，字形约 0.62 格；武器从字的下半「弓」部离字显出</td>
+        <td>与现有兵种字一字格、白瓦片一致；白格/棋盘不位移。</td>
+      </tr>
+      <tr>
+        <td><b>敌军来向</b></td>
+        <td>巨鹿路径：<code>r9c0 → r6c0 → r6c4 → r4c4 → r4c7 → r9c7(斗)</code></td>
+        <td>第 4 列上敌军由下往上走（dist 递增）；击退按现有规则「沿路径往回退（dist 减小）」。</td>
+      </tr>
+    </table>
+  </div>
+
+  <!-- ================= 数值表 ================= -->
+  <div class="card">
+    <h2>三、数值表（全部为工作默认 WD，待裁决）</h2>
+    <table>
+      <tr><th>兵种 / 形态</th><th>攻击方式</th><th>基础伤害（Lv1）</th><th>间隔（帧 / ms）</th><th>射程</th><th>命中人数</th><th>击退</th><th>Lv5 速查（不含武器）</th></tr>
+      <tr>
+        <td>弓兵（对照）</td><td>单体</td><td>2</td><td>12 / 600</td><td>3000（3 格 + 半格）</td><td>1</td><td>无</td><td>伤害 6 / 4 帧（200ms）</td>
+      </tr>
+      <tr>
+        <td><b>弩兵 · 轻弩</b><br><span class="small">无装备 / 诸葛连弩</span></td>
+        <td>直线单体</td><td><b>4</b></td><td><b>18 / 900</b></td><td><b>同行/同列，不限格数</b></td><td>1（最靠前）</td><td>无</td><td>伤害 12 / 6 帧（300ms）</td>
+      </tr>
+      <tr>
+        <td><b>弩兵 · 重弩</b><br><span class="small">弩车</span></td>
+        <td>直线穿刺</td><td><b>3</b></td><td><b>24 / 1200</b></td><td><b>同行/同列，不限格数</b></td><td>最多 3（由近到远）</td><td><b>2000 毫格（2 格）</b><br><span class="small">沿用 knockGuard 100 帧（5 秒）</span></td><td>伤害 9 / 8 帧（400ms）</td>
+      </tr>
+    </table>
+    <ul class="tight">
+      <li><b>伤害公式：</b>沿用现有基础兵种公式：<code>伤害 = floor((TROOPS.dmg + 武器.atk + 品质加成) × levelMul / 1000) + 天赋加攻</code>；冷却沿用 <code>levelMul</code> 缩短（Lv1~Lv5：×1 / 1.4 / 1.9 / 2.4 / 3.0）。</li>
+      <li><b>装填比弓慢：</b>轻弩 900ms &gt; 弓 600ms；重弩 1200ms 更慢（且重弩每名伤害 3 &lt; 轻弩 4，但一次最多打 3 人并带击退）。</li>
+      <li><b>弩比弓伤害高：</b>同等级、无装备下，轻弩单发 4 &gt; 弓 2；带武器时轻弩 4+6=10 &gt; 弓 2+6=8（以同为 atk 6 武器对比）。</li>
+      <li><b>超长动画处理：</b>若以后攻速加成让攻击间隔短于动画总时长，沿用现有方案 A（按比例加速播放、命中帧同比例提前），不改规则。</li>
+    </ul>
+  </div>
+
+  <!-- ================= 分镜表 ================= -->
+  <div class="card">
+    <h2>四、分镜表（动画与规则命中同帧）</h2>
+    <div class="two-col">
+      <div>
+        <h3>轻弩（总 900ms，与 18 帧间隔 1:1 对齐）</h3>
+        <table>
+          <tr><th style="width:130px">阶段</th><th style="width:100px">毫秒</th><th>画面</th></tr>
+          <tr><td>待机</td><td>0–80</td><td>白瓦片上的完整「弩」字；弓部在字内</td></tr>
+          <tr><td><b>上弦装填</b></td><td><b>80–380（300ms）</b></td><td>字的下半「弓」淡出（缺笔），轻弩（细弩臂+弦+箭槽）从该位置显出；弦由前向后拉满成 V 形，短直箭滑入箭槽；上半「奴」向下压 7px 后仰蓄力；末段 60ms 轻微颤动（对应装填比弓 160ms 慢一倍）</td></tr>
+          <tr><td><b>撒放 / 飞行</b></td><td><b>380–580（200ms）</b></td><td>弦瞬间弹回、弩臂轻弹；字身向前一顿 3px；短直硬箭（细黑木杆＋银灰三角镞＋短尾羽）沿直线飞向目标，<b>无抛物线</b>；箭头由格前 0.22 格处起飞</td></tr>
+          <tr><td><b>命中</b></td><td><b>580–670（90ms）</b></td><td>箭尖抵达目标格心：小墨溅＋少量暖色星芒＋伤害数字上浮；目标血条下降、身体轻震；不显示任何文字徽章</td></tr>
+          <tr><td>归位</td><td>670–900（230ms）</td><td>弩层层淡出、字的「弓」部淡回；字身缓慢回正（体现装填余韵）</td></tr>
+        </table>
+        <p class="small">命中帧 <code>hitAt = 580ms</code>，整段 <code>total = 900ms</code>；新增 <code>hitMs.nuLight</code> 与时间线 <code>nuLight</code>（拟）。</p>
+      </div>
+      <div>
+        <h3>重弩（总 1200ms，与 24 帧间隔 1:1 对齐）</h3>
+        <table>
+          <tr><th style="width:130px">阶段</th><th style="width:100px">毫秒</th><th>画面</th></tr>
+          <tr><td>待机</td><td>0–80</td><td>白瓦片上的完整「弩」字</td></tr>
+          <tr><td><b>绞盘上弦</b></td><td><b>80–440（360ms）</b></td><td>下半「弓」淡出，展开成弩车（粗木弩臂+木床+铜箍+绞盘）；绞盘转动约 2.5 圈，粗弦拉满；削尖木桩滑入槽内；上半「奴」下沉 12px 后坐蓄力，末段微颤</td></tr>
+          <tr><td><b>撒放</b></td><td><b>440–480（40ms）</b></td><td>弦骤放，弩臂猛弹；字与弩车整体向后（屏幕下方）后坐 16px 再慢慢回位</td></tr>
+          <tr><td><b>木桩穿刺</b></td><td><b>480–740（260ms）</b></td><td>粗木桩（深棕树皮＋浅木色削尖头，长 0.56 格）沿直线飞出；由近到远依次命中：r6c4 在 560ms、r5c4 在 610ms、r4c4 在 660ms（各隔 50ms，<b>最多 3 段</b>）；每段命中：木屑飞溅＋墨溅＋伤害数字，且该敌人沿真实路径向后滑退 2000 毫格（约 220ms 缓动走完，绕过拐角也贴着路径）；木桩越过第 3 人后继续前飞淡出</td></tr>
+          <tr><td>归位</td><td>740–1200（460ms）</td><td>弩车层淡出、字的「弓」部淡回；后坐余韵缓慢回正（装填比轻弩更慢）</td></tr>
+        </table>
+        <p class="small">分段命中：560 / 610 / 660ms（每段 50ms），规则按同一时刻逐段扣血/击退；总长 1200ms。击退：<code>dist = max(0, dist - 2000)</code>，受现有 <code>knockGuardTicks=100</code>（5 秒防连退）约束。预览把位移画成约 220ms 连续后滑，落地建议复用「马谡·攻心」逐帧倒退的做法，比单帧瞬移自然。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 目标筛选算法 ================= -->
+  <div class="card">
+    <h2>五、目标筛选与方向（确定性算法，工作默认）</h2>
+    <ol class="tight" style="padding-left:22px">
+      <li><b>直线定义：</b>以弩兵所在格的中心为准，只看同列（上/下两条正向射线）和同行（左/右两条正向射线）的格子，格心严格对齐；不限格数。</li>
+      <li><b>方向选择：</b>四条射线上只要有一名存活敌人就算有候选。取「路径进度 <code>dist</code> 最大（最接近斗/最前线）」的那名敌人所在射线作为本次射击方向；若并列，取离弩直线距离更近者；再并列取敌人 <code>id</code> 更小者。全程纯整数，不用随机数/开方。</li>
+      <li><b>轻弩命中：</b>只命中该射线上、路径进度最靠前的 <b>1 名</b>敌人（演示：瞄准 r4c4，只有它掉血；r6c4、r5c4 不在命中列表）。<span class="pend">若您希望轻弩改为「打射线最近第一名、不越过」请裁决（WD-N4）。</span></li>
+      <li><b>重弩命中：</b>沿该射线<b>由近到远</b>依次命中，最多 3 名（若射线上超过 3 名，只穿透最先遇到的 3 名，后面的不受伤——木桩力竭停下，WD-N5）；每个人各受一次完整伤害，不衰减（WD-N14）。</li>
+      <li><b>朝向：</b>武器、弦、后坐方向、弹道都朝该射线方向（朝真实敌军，不固定左右）。</li>
+    </ol>
+  </div>
+
+  <!-- ================= 避坑自查 ================= -->
+  <div class="card">
+    <h2>六、避坑要点逐条核对（E01～E18）</h2>
+    <table>
+      <tr><th style="width:88px">编号</th><th style="width:210px">要点</th><th>本方案怎么做</th><th style="width:86px">结论</th></tr>
+      <tr><td>E01</td><td>敌人必须在真实路径格</td><td>敌方全部取巨鹿 <code>paths[0]</code> 的 <code>route</code> 格心：r6c4 / r5c4 / r4c4（同线）与 r4c6（线外对照），无空地摆敌。</td><td class="ok">已核对</td></tr>
+      <tr><td>E02</td><td>攻击方向朝敌、不固定向右</td><td>弩站 r8c4，敌军在正上方第 4 列；武器/弹道/后坐全部朝上方真实敌人位置，不是默认向右。</td><td class="ok">已核对</td></tr>
+      <tr><td>E03</td><td>站位合法且和路径能真实交战</td><td>r8c4 属开局白格 <code>start[0]</code>（合法可放）；同列连续路径 r6c4→r5c4→r4c4 能真实发生 3 人穿刺；距离 2/3/4 格覆盖「不限格数」。</td><td class="ok">已核对</td></tr>
+      <tr><td>E04</td><td>特效原点在施放者/武器，不悬空居中</td><td>上弦、弦、弩臂、后坐、木屑起点都在 r8c4 格内的弩/弩车上；飞行物从格前缘出发沿直线到目标；伤害数字只在目标处。</td><td class="ok">已核对</td></tr>
+      <tr><td>E05</td><td>不串将、不套别将动作</td><td>弩兵独立动词：轻弩＝上弦→撒放→直箭；重弩＝绞盘→后坐→木桩穿刺击退。不复用弓的整字拉弯 W 弓、枪的木旁化箭、矛的后弯穿刺、骑的附着线。</td><td class="ok">已区分</td></tr>
+      <tr><td>E06</td><td>“同原版”不得自由发挥冒充还原</td><td>原版没有弩兵一手逐帧素材（<span class="pend">[未核实]</span>），本设计按您的文字规则原创，明确标注非原版复刻，不冒充原版。</td><td class="ok">已说明</td></tr>
+      <tr><td>E07</td><td>敌方状态低调</td><td>没有「击退」「穿刺」「装填」等文字徽章、倒计时环、大色块；击退只用敌人沿路径滑退 + 少量木屑表达；血条仍是原游戏的细红笔道。</td><td class="ok">已核对</td></tr>
+      <tr><td>E08</td><td>不在战斗画面加规则/倍率文字</td><td>动画画布里只有棋盘、字、敌人、血条、伤害数字；「直线有效 / 最多三人 / 装填慢」等规则全部写在本页说明区，不贴在战场上。</td><td class="ok">已核对</td></tr>
+      <tr><td>E09</td><td>武器外观按原型，不丑</td><td>轻弩＝细木弩臂 + 弦 + 箭槽 + 短直硬箭；重弩＝粗木弩臂 + 木床 + 铜箍 + 绞盘 + 削尖木桩。结构清楚，不是弯杆/糊团。</td><td class="ok">已核对</td></tr>
+      <tr><td>E10</td><td>染色/变形范围受控</td><td>只让字的下半「弓」缺笔由武器替代；上半「奴」与「弩」字墨色保持不变；不染白格、不加全格红光、不改棋盘。</td><td class="ok">已核对</td></tr>
+      <tr><td>E11</td><td>不堆黑条纹/满屏特效</td><td>命中只有小墨溅、少量星芒/木屑、伤害数字；没有黑色波浪条纹、没有全屏闪白/大光圈。</td><td class="ok">已核对</td></tr>
+      <tr><td>E12</td><td>演示数值必须标“估算/待确认”</td><td>页面与动画说明均标「Lv1 估算/待确认」；全部未定项写进下方 WD 表，不写死进 <code>config</code>。</td><td class="ok">已标注</td></tr>
+      <tr><td>E13</td><td>无一手素材不伪造原版对比</td><td>本页不做“原版 vs 现版”假对比图；弩兵无原版一手帧，如实说明为按文字规则的新设计。</td><td class="ok">已说明</td></tr>
+      <tr><td>E14</td><td>确认前不改游戏代码</td><td>本轮只新增本页预览与两张 GIF，<code>minigame/</code> 下源码、配置、数值、测试零改动。</td><td class="ok">已遵守</td></tr>
+      <tr><td>E15</td><td>纠错要列全受影响清单同步</td><td>下方「确认后改动面清单」先列全配置/规则/画面/字骨架/测试/文档；您裁决后一次同步并复测，不修一处漏一处。</td><td class="ok">已列清单</td></tr>
+      <tr><td>E16</td><td>验证与汇报口径严格</td><td>只声称电脑无头 Edge 截图/抽帧验证；不声称微信开发者工具或真机通过；临时脚本放系统临时目录，交付目录只留正式页面与 GIF。</td><td class="ok">已遵守</td></tr>
+      <tr><td>E17</td><td>工程细节：真实坐标、无越界、抽帧目检</td><td>预览直接用 <code>maps.js</code> 的巨鹿网格/路径数据；武器尺寸在格内；交付前抽关键帧目检（见本页末尾证据边界）。</td><td class="ok">已抽帧</td></tr>
+      <tr><td>E18</td><td>同类形态要划清边界、射程对齐规则</td><td>轻弩=单体弓式射击但直线不封顶；重弩=木桩多目标+击退+慢装填；两者武器、弹体、命中反馈、时长明显不同；演示 4 格命中证明不受弓 3 格限制。</td><td class="ok">已区分</td></tr>
+    </table>
+  </div>
+
+  <!-- ================= 待裁决 / WD ================= -->
+  <div class="card">
+    <h2>七、待您裁决 / 工作默认（WD，全部可改）</h2>
+    <table>
+      <tr><th style="width:88px">编号</th><th style="width:220px">事项</th><th>当前工作默认（待确认）</th></tr>
+      <tr><td>WD-N1</td><td>兵种与形态切换</td><td>新增基础兵种「弩兵」<code>nu</code>（第 7 兵种）；无装备默认轻弩；装备带「弩·轻」标签的武器（诸葛连弩）＝轻弩；装备带「弩·重」标签的武器（弩车）＝重弩。只接受弩类适性武器，不能装普通弓。</td></tr>
+      <tr><td>WD-N2</td><td>攻击范围「直线不限格数」</td><td>只看弩所在格的同行（左/右）与同列（上/下）四条正向射线，格心严格对齐，距离不设上限（不限格数）；斜线不算。</td></tr>
+      <tr><td>WD-N3</td><td>数值（轻弩 / 重弩）</td><td>轻弩：dmg 4、cd 18 帧（900ms）、单体 1 名；重弩：dmg 3、cd 24 帧（1200ms）、穿刺最多 3 名；升级沿用 levelMul。</td></tr>
+      <tr><td>WD-N4</td><td>轻弩选哪一名</td><td>取该直线上路径进度最靠前的 1 名（演示打 4 格外的 r4c4；穿过 r6c4/r5c4 但不结算）。若想改成「打最近第一名、不越过」可裁决。</td></tr>
+      <tr><td>WD-N5</td><td>重弩超过 3 人时</td><td>沿射线由近到远取最先遇到的 3 名命中，第 4 名及以后不受伤；每人各受一次完整伤害、不衰减。</td></tr>
+      <tr><td>WD-N6</td><td>重弩击退幅度与防连退</td><td>击退 2000 毫格（2 格），沿真实路径往回退、最低到 0；沿用现有 <code>knockGuardTicks=100</code>（5 秒内同一敌人不再次被击退）；对「贼」与「将/Boss」一视同仁。</td></tr>
+      <tr><td>WD-N7</td><td>击退的表现</td><td>预览画成约 220ms 连续沿路径滑退（更自然）；落地建议用逐帧倒退（类似马谡攻心），最终位置与 <code>dist -= 2000</code> 一致，不改变判定结果。</td></tr>
+      <tr><td>WD-N8</td><td>动画时长与命中帧</td><td>轻弩 900ms（上弦 300ms，hitAt 580ms）；重弩 1200ms（绞盘 360ms，分段命中 560/610/660ms）。若攻速缩短间隔按方案 A 等比加速。</td></tr>
+      <tr><td>WD-N9</td><td>武器归类与数值</td><td>诸葛连弩保留现弓类属性与马忠默认，仅加「弩·轻」标签（atk 6、技能不变）；新增「弩车」（弩·重，atk 5，无额外主动技能）。</td></tr>
+      <tr><td>WD-N10</td><td>字的缺笔换武器</td><td>「弩」字下半「弓」裁切淡出（拟 <code>crop.nuGong</code> 约 0.36～0.40 字框高，落地时以实机字形微调），由轻弩/弩车层替代；上半「奴」留守。</td></tr>
+      <tr><td>WD-N11</td><td>天赋分支归属（落地注意）</td><td>弩兵暂无独立天赋页，建议先归入现有「弓」系天赋（<code>unitTalentTab</code> 把 <code>nu</code> 映射到 <code>gong</code>）；若您要做第 7 个「弩」天赋分支请裁决。</td></tr>
+      <tr><td>WD-N12</td><td>数值平衡验证</td><td>本轮未跑 <code>sim</code>；确认落地后必须跑 <code>npm run sim</code> 看时长/胜负/平局，必要时只调 WD-N3 的数值。</td></tr>
+      <tr><td>WD-N13</td><td>敌方是否也出弩兵</td><td>电脑 AI 征兵池是否加入弩兵未定；建议先只给玩家可用，AI 暂不加，等平衡后再定（待裁决）。</td></tr>
+    </table>
+  </div>
+
+  <!-- ================= 改动面清单 ================= -->
+  <div class="card">
+    <h2>八、若您确认方案，落地时的改动面清单（本轮尚未执行）</h2>
+    <ul class="tight">
+      <li><b>数值配置：</b><code>minigame/src/config/units.js</code>（新增 <code>TROOPS.nu</code> 轻弩基础档、重弩档、<code>TROOP_ORDER</code>、弩类适性标签、新增武器 <code>nuche</code>、诸葛连弩加弩标签）；<code>config/anim.js</code>（新增 <code>nuLight</code>/<code>nuHeavy</code> 时间线、<code>hitMs</code>、缺笔裁切比例、武器锚点）；<code>config/index.js</code>（版本号）。</li>
+      <li><b>规则核心：</b><code>minigame/src/core/battle.js</code>（直线不限格数选敌、轻弩单体/重弩穿刺 3 人、分段命中、击退、武器切形态、天赋映射；保持 ES5 与确定性）；<code>core/board.js</code>（<code>TROOP_CODE</code> 加 <code>nu</code>、克隆/校验和包含新字段）；<code>ai/opponent.js</code>（如 WD-N13 决定 AI 可用弩兵）；<code>hints.js</code>（只读射程/直线提示，口径与 core 对齐）。</li>
+      <li><b>字与画面：</b><code>render/stroke-rigs.js</code>（新增「弩」字骨架/锚点，用于发射源与缺笔）；<code>render/stroke-geom.js</code>（轻弩上弦/撒放/直箭与重弩绞盘/木桩/击退的纯几何求值）；<code>render/stroke-draw.js</code>（轻弩/弩车武器轮廓）；<code>render/draw.js</code>（待机白格字、粒子/伤害/血条低调表现）；<code>game.js</code>（事件接线、分镜发射）。</li>
+      <li><b>测试：</b><code>test/run.js</code>（规则：直线不限格数、轻弩只打 1 名、重弩最多 3 名、击退与防连退、形态切换、升级、校验和）；<code>test/anim.js</code>（动画时间线/命中帧/hitMs 一致）；<code>test/ui.js</code>（征兵栏/查看/拖放/攻击事件）；<code>test/meta.js</code>（武器适性与换装限制）。</li>
+      <li><b>文档同步：</b><code>docs/02-需求/20</code> 登记 WD-N1～N13 与版本日志；<code>21</code> 增补兵种数值表与规则节；<code>73</code> 手册增补弩兵/诸葛连弩/弩车条目；本页保留作裁决记录。所有 2026-12-12 之前已有文档不改。</li>
+      <li><b>验证命令：</b><code>npm run lint</code>、<code>npm test</code>、<code>npm run sim</code>（改数值必跑）、<code>npm run build:web</code>、<code>npm run preview</code> 无头抽帧目检；微信开发者工具与真机未验证前不宣称通过。</li>
+    </ul>
+  </div>
+
+  <!-- ================= 证据边界 ================= -->
+  <div class="card">
+    <h2>九、本页证据边界</h2>
+    <ul class="tight">
+      <li><b>[实测]</b> 本页动画用电脑无头 Edge 抽帧自检（起手 / 上弦 / 撒放 / 命中 / 归位），并生成同目录两张 GIF；棋盘格与路径取自 <code>minigame/src/config/maps.js</code> 的 <code>MAPS.julu</code>，站位 r8c4 经 <code>start[0]</code> 校验为合法白格。</li>
+      <li><b>[推断]</b> 数值是按现有弓兵/兵种公式与您给的方向推的工作默认；未跑 <code>npm run sim</code>，没有平衡实测。</li>
+      <li><b>[未核实]</b> 原版没有弩兵的一手逐帧画面，本设计为按您的文字规则原创，不是原版复刻；武器与字形的缺笔裁切比例需在实装时按系统行楷字图微调。</li>
+      <li><b>[未验证]</b> 只在电脑浏览器验证，<b>没有在微信开发者工具和真手机上跑过</b>；本轮未改任何游戏源码/配置/数值/测试，也未改任何历史裁决文档。</li>
+      <li>交付物：本页 + <code>轻弩-攻击动画.gif</code> + <code>重弩-攻击动画.gif</code>（同目录）。生成脚本与抽帧临时文件放在系统临时目录，未留在仓库。</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var CELL = 60, BX = 40, BY = 50, COLS = 8, ROWS = 10;
+  var W = 560, H = 720;
+  var GRID = [
+    'D......-',
+    '-..SSS.-',
+    '-..SSS.-',
+    '-..-----',
+    '-..-----',
+    '-----..-',
+    '-----..-',
+    '-.SSS..-',
+    '-.SSS..-',
+    '-......D'
+  ];
+  // 巨鹿我方真实路径（maps.js route，[行,列]）
+  var ROUTE = [[9,0],[8,0],[7,0],[6,0],[6,1],[6,2],[6,3],[6,4],[5,4],[4,4],[4,5],[4,6],[4,7],[5,7],[6,7],[7,7],[8,7]];
+  var ROUTE_PTS = [], ACC = 0;
+  (function () {
+    var i, r, c;
+    for (i = 0; i < ROUTE.length; i++) {
+      r = ROUTE[i][0]; c = ROUTE[i][1];
+      ROUTE_PTS.push({ x: BX + (c + 0.5) * CELL, y: BY + (r + 0.5) * CELL, d: i * 1000 });
+    }
+  })();
+  function posAtDist(d) {
+    var i, a, b, p;
+    if (d <= 0) return { x: ROUTE_PTS[0].x, y: ROUTE_PTS[0].y };
+    for (i = 1; i < ROUTE_PTS.length; i++) {
+      a = ROUTE_PTS[i - 1]; b = ROUTE_PTS[i];
+      if (d <= b.d) {
+        p = (d - a.d) / (b.d - a.d);
+        return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p };
+      }
+    }
+    return { x: ROUTE_PTS[ROUTE_PTS.length - 1].x, y: ROUTE_PTS[ROUTE_PTS.length - 1].y };
+  }
+  var NU = { r: 8, c: 4 };
+  var ENEMIES = [
+    { id: 'A', r: 6, c: 4, dist: 7000, maxHp: 30, hp: 30 },
+    { id: 'B', r: 5, c: 4, dist: 8000, maxHp: 30, hp: 30 },
+    { id: 'C', r: 4, c: 4, dist: 9000, maxHp: 30, hp: 30 },
+    { id: 'D', r: 4, c: 6, dist: 11000, maxHp: 30, hp: 30 }
+  ];
+  var FONT = '"KaiTi","STKaiti","楷体","STXingkai","Microsoft YaHei",serif';
+  var INK = '#241c15';
+
+  function fx(r, c) { return BX + (c + 0.5) * CELL; }
+  function fy(r, c) { return BY + (r + 0.5) * CELL; }
+  var NUX = fx(NU.r, NU.c), NUY = fy(NU.r, NU.c);
+  var DIR = { x: 0, y: -1 }; // 朝上（真实敌军方向）
+  var ANG = -Math.PI / 2;
+
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+  function easeOut(v) { v = clamp01(v); return 1 - Math.pow(1 - v, 3); }
+  function easeIn(v) { v = clamp01(v); return v * v; }
+  function easeInOut(v) { v = clamp01(v); return v < 0.5 ? 2 * v * v : 1 - Math.pow(-2 * v + 2, 2) / 2; }
+
+  function rr(c, x, y, w, h, r) {
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+  }
+  function line(c, x1, y1, x2, y2) { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }
+  function dot(c, x, y, r) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); }
+
+  // ---------- 棋盘 ----------
+  function tuft(c, x, y, s) {
+    c.save();
+    c.strokeStyle = 'rgba(90,72,52,0.35)';
+    c.lineWidth = 1.3;
+    c.lineCap = 'round';
+    line(c, x, y, x - s * 0.4, y - s * 0.9);
+    line(c, x, y, x, y - s * 1.05);
+    line(c, x, y, x + s * 0.45, y - s * 0.8);
+    c.restore();
+  }
+  function drawRidge(c) {
+    var pts = [[0, 6], [4, 6], [4, 4], [8, 4]], i, a, b, ax, ay, bx, by, dx, dy, len, ux, uy, nx, ny, step, n, j, t, tox, toy;
+    c.save();
+    c.fillStyle = '#4c3b29';
+    c.strokeStyle = '#4c3b29';
+    c.lineWidth = 2.2;
+    for (i = 1; i < pts.length; i++) {
+      ax = BX + pts[i - 1][0] * CELL; ay = BY + pts[i - 1][1] * CELL;
+      bx = BX + pts[i][0] * CELL; by = BY + pts[i][1] * CELL;
+      dx = bx - ax; dy = by - ay;
+      len = Math.sqrt(dx * dx + dy * dy);
+      ux = dx / len; uy = dy / len;
+      nx = -uy; ny = ux;
+      if (ny > 0 || (ny === 0 && nx > 0)) { nx = -nx; ny = -ny; } // 齿朝上/左
+      line(c, ax, ay, bx, by);
+      step = CELL * 0.42;
+      n = Math.floor(len / step);
+      for (j = 0; j < n; j++) {
+        t = j * step + CELL * 0.06;
+        tox = ax + ux * t; toy = ay + uy * t;
+        c.beginPath();
+        c.moveTo(tox - ux * CELL * 0.15, toy - uy * CELL * 0.15);
+        c.lineTo(tox + nx * CELL * 0.13, toy + ny * CELL * 0.13);
+        c.lineTo(tox + ux * CELL * 0.17, toy + uy * CELL * 0.17);
+        c.closePath();
+        c.fill();
+      }
+    }
+    c.restore();
+  }
+  function drawDou(c) {
+    c.save();
+    c.fillStyle = '#2f241a';
+    c.font = 'bold ' + Math.round(CELL * 0.52) + 'px ' + FONT;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('斗', fx(9, 7), fy(9, 7) + 2);
+    c.fillText('斗', fx(0, 0), fy(0, 0) + 2);
+    c.restore();
+  }
+  function drawBoard(c) {
+    var r, col, ch, x, y, z;
+    c.fillStyle = 'rgba(70,56,40,0.20)';
+    c.fillRect(BX - 6, BY - 6, COLS * CELL + 12, ROWS * CELL + 12);
+    for (r = 0; r < ROWS; r++) {
+      for (col = 0; col < COLS; col++) {
+        ch = GRID[r].charAt(col);
+        x = BX + col * CELL; y = BY + r * CELL;
+        if (ch === 'S' || ch === 'o') {
+          c.fillStyle = 'rgba(60,48,36,0.18)';
+          rr(c, x + 2, y + 4, CELL - 5, CELL - 5, CELL * 0.12); c.fill();
+          c.fillStyle = '#f7f2e2';
+          rr(c, x + 2, y + 1, CELL - 5, CELL - 6, CELL * 0.12); c.fill();
+          c.strokeStyle = 'rgba(70,56,40,0.35)'; c.lineWidth = 1.5; c.stroke();
+        } else if (ch === '.') {
+          c.fillStyle = '#b79f86';
+          c.fillRect(x, y, CELL, CELL);
+          c.strokeStyle = 'rgba(70,56,40,0.35)'; c.lineWidth = 1.2;
+          c.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+          tuft(c, x + CELL * 0.28, y + CELL * 0.68, CELL * 0.16);
+        } else if (ch === '-') {
+          c.fillStyle = '#d1bdbf';
+          c.fillRect(x, y, CELL, CELL);
+          c.strokeStyle = 'rgba(90,60,50,0.25)'; c.lineWidth = 1.2;
+          c.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+        } else {
+          c.fillStyle = '#dcc9c6';
+          c.fillRect(x, y, CELL, CELL);
+          c.strokeStyle = 'rgba(90,60,50,0.25)'; c.lineWidth = 1.2;
+          c.strokeRect(x + 0.5, y + 0.5, CELL - 1, CELL - 1);
+        }
+      }
+    }
+    drawRidge(c);
+    drawDou(c);
+    c.strokeStyle = '#33281c'; c.lineWidth = 4;
+    c.strokeRect(BX - 2, BY - 2, COLS * CELL + 4, ROWS * CELL + 4);
+  }
+
+  // ---------- 敌人 / 伤害数字 / 命中反馈 ----------
+  function drawEnemy(c, x, y, hp, maxHp) {
+    var s = CELL * 0.34, hpw, hh;
+    c.save();
+    c.fillStyle = INK;
+    c.font = 'bold ' + Math.round(CELL * 0.44) + 'px ' + FONT;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('贼', x, y + s * 0.08);
+    hpw = s * 1.8; hh = Math.max(3, s * 0.16);
+    c.fillStyle = '#c0392b';
+    rr(c, x - hpw / 2, y - s * 0.86, Math.max(2, hpw * hp / maxHp), hh, hh / 2);
+    c.fill();
+    c.restore();
+  }
+  function drawDmg(c, x, y, text, p) {
+    var a = 1 - clamp01((p - 0.55) / 0.45);
+    if (a <= 0) return;
+    c.save();
+    c.globalAlpha = a;
+    c.font = 'bold 20px ' + FONT;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = 3.5; c.strokeStyle = 'rgba(255,247,230,0.92)';
+    c.strokeText(text, x, y - p * 26);
+    c.fillStyle = '#a83226';
+    c.fillText(text, x, y - p * 26);
+    c.restore();
+  }
+  function drawInkBurst(c, x, y, p, warm) {
+    if (p <= 0 || p >= 1) return;
+    var i, ang, r0, r1, a = 1 - p;
+    c.save();
+    if (warm) {
+      c.globalAlpha = a * 0.85;
+      c.strokeStyle = '#e0a63a'; c.lineWidth = 2;
+      for (i = 0; i < 4; i++) {
+        ang = -Math.PI * 0.75 + i * Math.PI * 0.5;
+        r1 = CELL * (0.16 + 0.26 * easeOut(p));
+        r0 = r1 * 0.45;
+        line(c, x + Math.cos(ang) * r0, y + Math.sin(ang) * r0, x + Math.cos(ang) * r1, y + Math.sin(ang) * r1);
+      }
+    }
+    c.globalAlpha = a * 0.85;
+    c.fillStyle = INK;
+    for (i = 0; i < 5; i++) {
+      ang = -Math.PI * 0.5 + (i - 2) * 0.55;
+      r1 = CELL * (0.15 + 0.24 * easeOut(p)) * (i % 2 ? 0.85 : 1);
+      dot(c, x + Math.cos(ang) * r1, y + Math.sin(ang) * r1, Math.max(1.2, 2.6 * (1 - p)));
+      c.fill();
+    }
+    c.restore();
+  }
+  function drawWoodChips(c, x, y, ageMs, seed) {
+    var p = clamp01(ageMs / 420), i, ang, sp, dx, dy, sz, cols = ['#7a5230', '#e8d2a6', '#5a3e22', '#c9a26a'];
+    if (p <= 0 || p >= 1) return;
+    c.save();
+    for (i = 0; i < 6; i++) {
+      ang = -Math.PI * 0.15 - (i % 3) * 0.55 - (seed % 2) * 0.18;
+      if (i >= 3) ang = -Math.PI + 0.25 + (i - 3) * 0.45;
+      sp = (18 + (i % 3) * 9) * p;
+      dx = x + Math.cos(ang) * sp * 1.5;
+      dy = y + Math.sin(ang) * sp - 12 * p * p + 18 * p;
+      sz = (2.4 - (i % 2) * 0.7) * (1 - p * 0.45);
+      c.globalAlpha = 1 - p * p;
+      c.fillStyle = cols[i % cols.length];
+      c.save();
+      c.translate(dx, dy);
+      c.rotate(ang + p * 2.2 + i);
+      c.fillRect(-sz * 1.4, -sz * 0.55, sz * 2.8, sz);
+      c.strokeStyle = 'rgba(50,32,16,0.55)'; c.lineWidth = 0.8;
+      c.strokeRect(-sz * 1.4, -sz * 0.55, sz * 2.8, sz);
+      c.restore();
+    }
+    c.restore();
+  }
+
+  // ---------- 字：缺笔换武器 ----------
+  // 弩字上半「奴」留守；下半「弓」按 mix 淡出，由轻弩/弩车层代替。
+  // 攻击时上半「奴」缩小并下移，把字格上半部让给弩/弩车，避免互相遮挡。
+  function drawNuGlyph(c, ux, uy, mix, shiftPx) {
+    var size = Math.round(CELL * 0.90);
+    var cutLocal = size * 0.10; // 上下分界（相对字形中心）
+    var fullY = uy + shiftPx;
+    c.save();
+    c.font = 'bold ' + size + 'px ' + FONT;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = INK;
+    if (mix <= 0.001) {
+      c.fillText('弩', ux, fullY);
+      c.restore();
+      return;
+    }
+    // 下半「弓」：原位快速淡出
+    if (mix < 0.999) {
+      c.save();
+      c.globalAlpha *= (1 - mix);
+      c.beginPath();
+      c.rect(ux - CELL * 0.5, fullY + cutLocal, CELL, CELL);
+      c.clip();
+      c.fillText('弩', ux, fullY);
+      c.restore();
+    }
+    // 上半「奴」：缩小、下移，留守字格下半部
+    var sc = 1 - 0.14 * mix;
+    var gx = ux;
+    var gy = fullY + CELL * 0.20 * mix;
+    c.save();
+    c.translate(gx, gy);
+    c.scale(sc, sc);
+    c.beginPath();
+    c.rect(-size, -size, size * 2, size + cutLocal);
+    c.clip();
+    c.fillText('弩', 0, 0);
+    c.restore();
+    c.restore();
+  }
+
+  // ---------- 轻弩武器（局部坐标 +x 朝目标，单位 px） ----------
+  function drawLightArrowLoaded(c, nockX, C) {
+    var len = 0.42 * C, tipX = nockX + len, w = 0.032 * C;
+    c.save();
+    c.strokeStyle = '#2a2622'; c.lineWidth = Math.max(2.4, w); c.lineCap = 'round';
+    line(c, nockX, 0, tipX - 0.08 * C, 0);
+    // 银灰三角镞
+    c.beginPath();
+    c.moveTo(tipX, 0);
+    c.lineTo(tipX - 0.11 * C, -0.065 * C);
+    c.lineTo(tipX - 0.11 * C, 0.065 * C);
+    c.closePath();
+    c.fillStyle = '#dfe6ee'; c.fill();
+    c.strokeStyle = '#4f5965'; c.lineWidth = 1.1; c.stroke();
+    // 短尾羽
+    c.fillStyle = '#8a3a2c';
+    c.beginPath();
+    c.moveTo(nockX, -0.014 * C); c.lineTo(nockX + 0.11 * C, -0.065 * C); c.lineTo(nockX + 0.12 * C, -0.026 * C); c.closePath(); c.fill();
+    c.beginPath();
+    c.moveTo(nockX, 0.014 * C); c.lineTo(nockX + 0.11 * C, 0.065 * C); c.lineTo(nockX + 0.12 * C, 0.026 * C); c.closePath(); c.fill();
+    c.restore();
+  }
+  function drawLightCrossbow(c, C, pull, showArrow) {
+    // 弩身（木牛），整体在字格上半部，起手/蓄力不越出源格
+    rr(c, -0.32 * C, -0.045 * C, 0.60 * C, 0.09 * C, 0.035 * C);
+    c.fillStyle = '#6b4a2a'; c.fill();
+    c.strokeStyle = '#3a2a1a'; c.lineWidth = 1.5; c.stroke();
+    c.strokeStyle = 'rgba(255,235,200,0.28)'; c.lineWidth = 1;
+    line(c, -0.26 * C, -0.018 * C, 0.15 * C, -0.018 * C);
+    // 弩臂（横向弧木）
+    c.beginPath();
+    c.moveTo(0.02 * C, -0.37 * C);
+    c.quadraticCurveTo(0.23 * C, -0.22 * C, 0.23 * C, 0);
+    c.quadraticCurveTo(0.23 * C, 0.22 * C, 0.02 * C, 0.37 * C);
+    c.strokeStyle = '#8a5a2a'; c.lineWidth = 0.055 * C; c.lineCap = 'round'; c.stroke();
+    // 臂端金帽
+    c.fillStyle = '#d9a63c'; c.strokeStyle = '#8a621a'; c.lineWidth = 1;
+    dot(c, 0.02 * C, -0.37 * C, 0.034 * C); c.fill(); c.stroke();
+    dot(c, 0.02 * C, 0.37 * C, 0.034 * C); c.fill(); c.stroke();
+    // 弦（拉满成 V）
+    var apexX = (0.06 - pull * 0.28) * C;
+    c.strokeStyle = 'rgba(46,38,30,0.92)'; c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(0.02 * C, -0.37 * C); c.lineTo(apexX, 0); c.lineTo(0.02 * C, 0.37 * C);
+    c.stroke();
+    // 机括（弦卡在扳机上）+ 扳机小柄，说明这是弩不是弓
+    c.fillStyle = '#d9a63c'; c.strokeStyle = '#8a621a'; c.lineWidth = 1;
+    dot(c, apexX, 0, 0.024 * C); c.fill(); c.stroke();
+    c.strokeStyle = '#3a2a1a'; c.lineWidth = 1.8; c.lineCap = 'round';
+    line(c, -0.11 * C, 0.045 * C, -0.17 * C, 0.115 * C);
+    // 箭（拉弦后出现；箭尖限制在源格内 local ≤ 0.28C）
+    if (showArrow) {
+      var nockX = Math.min(apexX + 0.02 * C, 0.28 * C - 0.42 * C);
+      drawLightArrowLoaded(c, nockX, C);
+    }
+  }
+  function drawLightArrowFlight(c, tipX, tipY, angle, C) {
+    var len = 0.46 * C;
+    c.save();
+    c.translate(tipX, tipY); c.rotate(angle);
+    c.strokeStyle = '#2a2622'; c.lineWidth = Math.max(2.4, 0.034 * C); c.lineCap = 'round';
+    line(c, -len, 0, -0.08 * C, 0);
+    c.beginPath();
+    c.moveTo(0, 0); c.lineTo(-0.12 * C, -0.07 * C); c.lineTo(-0.12 * C, 0.07 * C);
+    c.closePath(); c.fillStyle = '#dfe6ee'; c.fill();
+    c.strokeStyle = '#4f5965'; c.lineWidth = 1.1; c.stroke();
+    c.fillStyle = '#8a3a2c';
+    c.beginPath(); c.moveTo(-len, -0.014 * C); c.lineTo(-len + 0.12 * C, -0.07 * C); c.lineTo(-len + 0.13 * C, -0.028 * C); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(-len, 0.014 * C); c.lineTo(-len + 0.12 * C, 0.07 * C); c.lineTo(-len + 0.13 * C, 0.028 * C); c.closePath(); c.fill();
+    c.restore();
+  }
+
+  // ---------- 重弩（弩车）武器 ----------
+  function drawLogShape(c, nockX, C) {
+    var len = 0.56 * C, tipLen = 0.17 * C, w = 0.10 * C, tipX = nockX + len;
+    // 木桩主体
+    rr(c, nockX, -w / 2, len - tipLen, w, 0.018 * C);
+    c.fillStyle = '#7a5230'; c.fill();
+    c.strokeStyle = '#3a2a18'; c.lineWidth = 1.7; c.stroke();
+    // 木纹
+    c.strokeStyle = 'rgba(50,32,16,0.45)'; c.lineWidth = 1;
+    line(c, nockX + 0.05 * C, -w * 0.20, nockX + len - tipLen - 0.03 * C, -w * 0.20);
+    line(c, nockX + 0.08 * C, w * 0.22, nockX + len - tipLen - 0.05 * C, w * 0.22);
+    // 后断面
+    c.fillStyle = '#9a7a4a';
+    c.fillRect(nockX, -w / 2, 0.024 * C, w);
+    // 前端削尖浅木色
+    c.beginPath();
+    c.moveTo(nockX + len - tipLen, -w * 0.62);
+    c.lineTo(tipX, 0);
+    c.lineTo(nockX + len - tipLen, w * 0.62);
+    c.closePath();
+    c.fillStyle = '#eed9ae'; c.fill();
+    c.strokeStyle = '#8a6a3a'; c.lineWidth = 1.5; c.stroke();
+    c.strokeStyle = 'rgba(140,110,70,0.7)'; c.lineWidth = 1;
+    line(c, nockX + len - tipLen, 0, tipX - 0.02 * C, 0);
+  }
+  function drawHeavyCrossbow(c, C, pull, wheelAngle, showBolt) {
+    var apexX = (0.04 - pull * 0.34) * C, i, a;
+    // 支架腿
+    c.strokeStyle = '#4a3420'; c.lineWidth = 0.05 * C; c.lineCap = 'round';
+    line(c, -0.12 * C, 0.06 * C, -0.26 * C, 0.19 * C);
+    line(c, -0.12 * C, -0.06 * C, -0.26 * C, -0.19 * C);
+    // 木床
+    rr(c, -0.34 * C, -0.075 * C, 0.52 * C, 0.15 * C, 0.035 * C);
+    c.fillStyle = '#5a3e22'; c.fill();
+    c.strokeStyle = '#2e2114'; c.lineWidth = 2; c.stroke();
+    c.strokeStyle = 'rgba(40,26,12,0.4)'; c.lineWidth = 1;
+    line(c, -0.29 * C, -0.028 * C, 0.10 * C, -0.028 * C);
+    line(c, -0.29 * C, 0.03 * C, 0.10 * C, 0.03 * C);
+    // 铜箍
+    c.fillStyle = '#c9a24a'; c.strokeStyle = '#7a5a1c'; c.lineWidth = 1;
+    c.fillRect(-0.24 * C, -0.078 * C, 0.045 * C, 0.156 * C); c.strokeRect(-0.24 * C, -0.078 * C, 0.045 * C, 0.156 * C);
+    c.fillRect(-0.02 * C, -0.078 * C, 0.045 * C, 0.156 * C); c.strokeRect(-0.02 * C, -0.078 * C, 0.045 * C, 0.156 * C);
+    // 粗弩臂（前端不超过源格上缘）
+    c.beginPath();
+    c.moveTo(0.02 * C, -0.40 * C);
+    c.quadraticCurveTo(0.24 * C, -0.24 * C, 0.24 * C, 0);
+    c.quadraticCurveTo(0.24 * C, 0.24 * C, 0.02 * C, 0.40 * C);
+    c.strokeStyle = '#6b4a2a'; c.lineWidth = 0.09 * C; c.lineCap = 'round'; c.stroke();
+    c.strokeStyle = 'rgba(255,230,190,0.28)'; c.lineWidth = 0.022 * C;
+    c.beginPath();
+    c.moveTo(0.03 * C, -0.395 * C);
+    c.quadraticCurveTo(0.235 * C, -0.24 * C, 0.235 * C, 0);
+    c.quadraticCurveTo(0.235 * C, 0.24 * C, 0.03 * C, 0.40 * C);
+    c.stroke();
+    // 臂端铁帽
+    c.fillStyle = '#3a322a'; c.strokeStyle = '#1f1a15'; c.lineWidth = 1;
+    dot(c, 0.02 * C, -0.40 * C, 0.04 * C); c.fill(); c.stroke();
+    dot(c, 0.02 * C, 0.40 * C, 0.04 * C); c.fill(); c.stroke();
+    // 绞盘
+    var wx = -0.25 * C, wy = 0.15 * C, wr = 0.085 * C;
+    c.fillStyle = '#8a6a3a'; c.strokeStyle = '#3a2a18'; c.lineWidth = 1.5;
+    dot(c, wx, wy, wr); c.fill(); c.stroke();
+    c.strokeStyle = '#3a2a18'; c.lineWidth = 1.6;
+    for (i = 0; i < 4; i++) {
+      a = wheelAngle + i * Math.PI / 2;
+      line(c, wx - Math.cos(a) * wr * 0.85, wy - Math.sin(a) * wr * 0.85, wx + Math.cos(a) * wr * 0.85, wy + Math.sin(a) * wr * 0.85);
+    }
+    c.fillStyle = '#c9a24a';
+    dot(c, wx, wy, wr * 0.28); c.fill();
+    // 弦（粗绳）
+    c.strokeStyle = '#3a2e22'; c.lineWidth = 0.032 * C; c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(0.02 * C, -0.40 * C); c.lineTo(apexX, 0); c.lineTo(0.02 * C, 0.40 * C);
+    c.stroke();
+    c.strokeStyle = 'rgba(240,220,180,0.22)'; c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(0.02 * C, -0.40 * C); c.lineTo(apexX, 0); c.lineTo(0.02 * C, 0.40 * C);
+    c.stroke();
+    // 箭槽上的木桩（随弦拉入，保持在源格内 local ≤ 0.28C）
+    if (showBolt) {
+      var nockX = Math.min(apexX + 0.02 * C, 0.28 * C - 0.56 * C);
+      drawLogShape(c, nockX, C);
+    }
+  }
+  function drawLogFlight(c, tipX, tipY, angle, C, alpha) {
+    var len = 0.56 * C;
+    c.save();
+    c.globalAlpha *= alpha;
+    c.translate(tipX, tipY); c.rotate(angle);
+    drawLogShape(c, -len, C);
+    c.restore();
+  }
+
+  // ---------- 动画状态 ----------
+  var LIGHT = { total: 900, hitAt: 580, target: 'C', dmg: 10 };
+  var HEAVY = {
+    total: 1200, dmg: 8, knockMs: 220, knockDist: 2000,
+    hits: [{ id: 'A', t: 560 }, { id: 'B', t: 610 }, { id: 'C', t: 660 }]
+  };
+
+  function lightState(t) {
+    var mix = 0, pull = 0, recoil = 0, shift = 0, phase = '待机';
+    if (t >= 80 && t < 180) mix = easeOut((t - 80) / 100);
+    else if (t >= 180 && t < 760) mix = 1;
+    else if (t >= 760 && t < 860) mix = 1 - (t - 760) / 100;
+    else mix = 0;
+
+    if (t > 80 && t < 360) pull = easeInOut((t - 80) / 280);
+    else if (t >= 360 && t < 380) pull = 1;
+    else if (t >= 380 && t < 405) pull = 1 - easeIn((t - 380) / 25);
+    else pull = 0;
+
+    if (t > 380 && t < 400) recoil = 6 * easeOut((t - 380) / 20);
+    else if (t >= 400 && t < 620) recoil = 6 * (1 - easeOut((t - 400) / 220));
+    else recoil = 0;
+
+    if (t > 80 && t < 380) {
+      shift = 7 * easeInOut((t - 80) / 300);
+      if (t > 320) shift += Math.sin((t - 320) / 60 * Math.PI * 2) * 1.0;
+    } else if (t >= 380 && t < 430) {
+      shift = 7 - 10 * ((t - 380) / 50);
+    } else if (t >= 430 && t < 760) {
+      shift = -3 + 3 * easeOut((t - 430) / 260);
+    } else shift = 0;
+
+    if (t < 80) phase = '待机';
+    else if (t < 380) phase = '上弦装填（300ms）';
+    else if (t < 580) phase = '撒放 · 弩箭飞行';
+    else if (t < 670) phase = '命中';
+    else if (t < 900) phase = '归位（装填余韵）';
+    else phase = '循环间隔';
+    return { mix: mix, pull: pull, recoil: recoil, shift: shift, phase: phase };
+  }
+  function heavyState(t) {
+    var mix = 0, pull = 0, recoil = 0, shift = 0, wheel = 0, phase = '待机';
+    if (t >= 80 && t < 200) mix = easeOut((t - 80) / 120);
+    else if (t >= 200 && t < 860) mix = 1;
+    else if (t >= 860 && t < 1000) mix = 1 - (t - 860) / 140;
+    else mix = 0;
+
+    if (t > 80 && t < 440) {
+      pull = easeInOut((t - 80) / 360);
+      // 绞盘棘轮：两段极小的停顿感
+      if (pull > 0.34 && pull < 0.40) pull = 0.34 + (pull - 0.34) * 0.35;
+      if (pull > 0.68 && pull < 0.74) pull = 0.68 + (pull - 0.68) * 0.35;
+    } else if (t >= 440 && t < 480) {
+      pull = 1 - easeIn((t - 440) / 40);
+    } else pull = 0;
+    wheel = pull * 2.5 * Math.PI * 2;
+
+    if (t > 440 && t < 465) recoil = 16 * easeOut((t - 440) / 25);
+    else if (t >= 465 && t < 820) recoil = 16 * (1 - easeOut((t - 465) / 355));
+    else recoil = 0;
+
+    if (t > 80 && t < 440) {
+      shift = 12 * easeInOut((t - 80) / 360);
+      if (t > 385) shift += Math.sin((t - 385) / 55 * Math.PI * 2) * 1.5;
+    } else if (t >= 440 && t < 500) {
+      shift = 12 - 16 * ((t - 440) / 60);
+    } else if (t >= 500 && t < 800) {
+      shift = -4 + 4 * easeOut((t - 500) / 300);
+    } else shift = 0;
+
+    if (t < 80) phase = '待机';
+    else if (t < 440) phase = '绞盘上弦（360ms）';
+    else if (t < 480) phase = '撒放 · 后坐';
+    else if (t < 740) phase = '木桩穿刺（最多3人）';
+    else if (t < 1200) phase = '归位（装填余韵）';
+    else phase = '循环间隔';
+    return { mix: mix, pull: pull, recoil: recoil, shift: shift, wheel: wheel, phase: phase };
+  }
+
+  // ---------- 整场绘制 ----------
+  function drawScene(c, kind, t) {
+    var i, e, x, y, st, target, targetPos, dmgP, hp, hitAge;
+    drawBoard(c);
+    if (kind === 'light') {
+      st = lightState(t);
+      // 敌人（只有 C 在 580ms 后掉血）
+      for (i = 0; i < ENEMIES.length; i++) {
+        e = ENEMIES[i];
+        x = fx(e.r, e.c); y = fy(e.r, e.c);
+        hp = e.maxHp;
+        if (e.id === 'C' && t >= LIGHT.hitAt) {
+          hp = e.maxHp - LIGHT.dmg;
+          hitAge = t - LIGHT.hitAt;
+          if (hitAge < 140) y -= Math.sin(clamp01(hitAge / 140) * Math.PI) * 3;
+        }
+        drawEnemy(c, x, y, hp, e.maxHp);
+      }
+      // 弩兵（白格上：上半字 + 轻弩；武器前移到字格上半部，被「奴」让出位置）
+      var ux = NUX + DIR.x * (-st.recoil), uy = NUY + DIR.y * (-st.recoil);
+      drawNuGlyph(c, ux, uy, st.mix, st.shift + st.recoil);
+      var wxL = ux + DIR.x * (0.22 * CELL), wyL = uy + DIR.y * (0.22 * CELL);
+      if (st.mix > 0.01) {
+        c.save();
+        c.globalAlpha = st.mix;
+        c.translate(wxL, wyL);
+        c.rotate(ANG);
+        var showArrow = (t > 80 && t < 380 && st.pull > 0.12);
+        drawLightCrossbow(c, CELL, st.pull, showArrow);
+        c.restore();
+      }
+      // 飞行中的箭（380 → 580）
+      if (t >= 380 && t < LIGHT.hitAt) {
+        target = ENEMIES[2]; // C r4c4
+        targetPos = { x: fx(target.r, target.c), y: fy(target.r, target.c) };
+        var p = clamp01((t - 380) / (LIGHT.hitAt - 380));
+        var sx = NUX + DIR.x * (0.44 * CELL), sy = NUY + DIR.y * (0.44 * CELL);
+        var tipX = sx + (targetPos.x - sx) * p, tipY = sy + (targetPos.y - sy) * p;
+        drawLightArrowFlight(c, tipX, tipY, ANG, CELL);
+      }
+      // 命中反馈
+      target = ENEMIES[2]; targetPos = { x: fx(target.r, target.c), y: fy(target.r, target.c) };
+      if (t >= LIGHT.hitAt) {
+        hitAge = t - LIGHT.hitAt;
+        drawInkBurst(c, targetPos.x, targetPos.y, hitAge / 280, true);
+        if (hitAge < 600) drawDmg(c, targetPos.x + 14, targetPos.y - 16, '-' + LIGHT.dmg, hitAge / 600);
+      }
+    } else {
+      st = heavyState(t);
+      // 命中的敌人状态
+      var hitMap = {};
+      for (i = 0; i < HEAVY.hits.length; i++) {
+        if (t >= HEAVY.hits[i].t) hitMap[HEAVY.hits[i].id] = HEAVY.hits[i].t;
+      }
+      for (i = 0; i < ENEMIES.length; i++) {
+        e = ENEMIES[i];
+        hp = e.maxHp;
+        x = fx(e.r, e.c); y = fy(e.r, e.c);
+        if (hitMap[e.id] !== undefined) {
+          hp = e.maxHp - HEAVY.dmg;
+          var kp = clamp01((t - hitMap[e.id]) / HEAVY.knockMs);
+          var pos = posAtDist(e.dist - HEAVY.knockDist * easeOut(kp));
+          x = pos.x; y = pos.y;
+        }
+        drawEnemy(c, x, y, hp, e.maxHp);
+      }
+      // 弩兵（白格上：上半字 + 弩车；武器前移到字格上半部）
+      ux = NUX + DIR.x * (-st.recoil); uy = NUY + DIR.y * (-st.recoil);
+      drawNuGlyph(c, ux, uy, st.mix, st.shift + st.recoil);
+      var wxH = ux + DIR.x * (0.22 * CELL), wyH = uy + DIR.y * (0.22 * CELL);
+      if (st.mix > 0.01) {
+        c.save();
+        c.globalAlpha = st.mix;
+        c.translate(wxH, wyH);
+        c.rotate(ANG);
+        var showBolt = (t > 80 && t < 480 && st.pull > 0.22);
+        drawHeavyCrossbow(c, CELL, st.pull, st.wheel, showBolt);
+        c.restore();
+      }
+      // 木桩飞行（480 起；每格 50ms，与 560/610/660 三段命中对齐）
+      if (t >= 480) {
+        var cells = 0.50 + (t - 480) / 50;
+        var alpha = 1;
+        if (t > 740) alpha = Math.max(0, 1 - (t - 740) / 100);
+        if (alpha > 0 && cells < 5.6) {
+          var tipX2 = NUX + DIR.x * (cells * CELL), tipY2 = NUY + DIR.y * (cells * CELL);
+          drawLogFlight(c, tipX2, tipY2, ANG, CELL, alpha);
+        }
+      }
+      // 每段命中：木屑 + 墨溅 + 伤害数字
+      for (i = 0; i < HEAVY.hits.length; i++) {
+        var h = HEAVY.hits[i];
+        if (t < h.t) continue;
+        for (var j = 0; j < ENEMIES.length; j++) if (ENEMIES[j].id === h.id) e = ENEMIES[j];
+        var hx = fx(e.r, e.c), hy = fy(e.r, e.c), age = t - h.t;
+        drawInkBurst(c, hx, hy, age / 260, false);
+        drawWoodChips(c, hx, hy, age, i + 1);
+        if (age < 650) drawDmg(c, hx + 12, hy - 13, '-' + HEAVY.dmg, age / 650);
+      }
+    }
+  }
+
+  // ---------- 网页交互 ----------
+  function setupCanvas(id) {
+    var cv = document.getElementById(id);
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = W * dpr; cv.height = H * dpr;
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return ctx;
+  }
+  var ctxLight = setupCanvas('cvLight');
+  var ctxHeavy = setupCanvas('cvHeavy');
+  var states = {
+    light: { t: 0, playing: true, speed: 1, total: LIGHT.total, last: 0, ctx: ctxLight, id: 'light' },
+    heavy: { t: 0, playing: true, speed: 1, total: HEAVY.total, last: 0, ctx: ctxHeavy, id: 'heavy' }
+  };
+  function renderOne(id, t) {
+    var s = states[id];
+    s.ctx.clearRect(0, 0, W, H);
+    drawScene(s.ctx, id, t);
+    var ph = document.getElementById(id === 'light' ? 'phaseLight' : 'phaseHeavy');
+    var bar = document.getElementById(id === 'light' ? 'barLight' : 'barHeavy');
+    var stt = id === 'light' ? lightState(t) : heavyState(t);
+    if (t <= s.total) {
+      ph.textContent = stt.phase;
+      bar.style.width = Math.round(clamp01(t / s.total) * 100) + '%';
+    } else {
+      ph.textContent = '循环间隔';
+      bar.style.width = '100%';
+    }
+  }
+  function updateUI(id) {
+    var s = states[id], btn = document.querySelector('button[data-k="' + id + '"][data-act="toggle"]');
+    if (btn) btn.textContent = s.playing ? '暂停' : '播放';
+  }
+  document.querySelectorAll('button[data-k]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-k'), act = btn.getAttribute('data-act'), s = states[id];
+      if (act === 'toggle') { s.playing = !s.playing; updateUI(id); }
+      else if (act === 'replay') { s.t = 0; s.playing = true; updateUI(id); renderOne(id, 0); }
+    });
+  });
+  document.querySelectorAll('select[data-k]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      states[sel.getAttribute('data-k')].speed = parseFloat(sel.value) || 1;
+    });
+  });
+  var CAPTURE = /[?&]capture=1/.test(location.search);
+  function tick(now) {
+    if (!CAPTURE) {
+      ['light', 'heavy'].forEach(function (id) {
+        var s = states[id];
+        if (!s.last) s.last = now;
+        var dt = Math.min(80, now - s.last);
+        s.last = now;
+        if (s.playing) {
+          s.t += dt * s.speed;
+          if (s.t > s.total + 420) s.t = 0;
+        }
+        renderOne(id, Math.min(s.t, s.total + 300));
+      });
+      requestAnimationFrame(tick);
+    }
+  }
+  renderOne('light', 0);
+  renderOne('heavy', 0);
+  requestAnimationFrame(tick);
+
+  // 给无头抽帧 / 生成 GIF 用：确定性按时间画，不依赖 RAF
+  var grabCanvas = null;
+  var GW = 420, GH = 540;
+  window.__zyadNu = {
+    capture: function (kind, t) {
+      var ctx = kind === 'light' ? ctxLight : ctxHeavy;
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      var dpr = Math.min(2, window.devicePixelRatio || 1);
+      ctx.clearRect(0, 0, W * dpr, H * dpr);
+      ctx.scale(dpr, dpr);
+      drawScene(ctx, kind, t);
+      ctx.restore();
+      var ph = document.getElementById(kind === 'light' ? 'phaseLight' : 'phaseHeavy');
+      var bar = document.getElementById(kind === 'light' ? 'barLight' : 'barHeavy');
+      var stt = kind === 'light' ? lightState(t) : heavyState(t);
+      ph.textContent = stt.phase;
+      bar.style.width = Math.round(clamp01(t / (kind === 'light' ? 900 : 1200)) * 100) + '%';
+    },
+    phase: function (kind, t) {
+      return (kind === 'light' ? lightState(t) : heavyState(t)).phase;
+    },
+    grab: function (kind, t) {
+      if (!grabCanvas) {
+        grabCanvas = document.createElement('canvas');
+        grabCanvas.width = GW; grabCanvas.height = GH;
+      }
+      var c = grabCanvas.getContext('2d');
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, GW, GH);
+      c.save();
+      c.scale(GW / W, GH / H);
+      drawScene(c, kind, t);
+      c.restore();
+      var img = c.getImageData(0, 0, GW, GH), d = img.data, s = '', q;
+      for (q = 0; q < d.length; q += 8192) s += String.fromCharCode.apply(null, d.subarray(q, q + 8192));
+      return btoa(s);
+    },
+    size: [GW, GH]
+  };
+})();
+</script>
+</body>
+</html>

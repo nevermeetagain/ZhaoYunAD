@@ -1,0 +1,974 @@
+[
+  {
+    "mapId": "julu",
+    "mapName": "巨鹿",
+    "tier": 1,
+    "bossIdx": 0,
+    "name": "张梁",
+    "skill": "hunluan",
+    "skillName": "混乱",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 20,
+    "cdTicks": 70,
+    "warnTicks": 20,
+    "lagTicks": 12,
+    "cycleSec": 4.5,
+    "walk": {
+      "file": "gif/walk-julu-0.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-julu-0.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "julu",
+    "mapName": "巨鹿",
+    "tier": 1,
+    "bossIdx": 1,
+    "name": "张宝",
+    "skill": "fuhuo",
+    "skillName": "招魂",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 25,
+    "cdTicks": 60,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4,
+    "walk": {
+      "file": "gif/walk-julu-1.gif",
+      "w": 180,
+      "h": 228
+    },
+    "skillGif": {
+      "file": "gif/skill-julu-1.gif",
+      "w": 200,
+      "h": 210
+    }
+  },
+  {
+    "mapId": "julu",
+    "mapName": "巨鹿",
+    "tier": 1,
+    "bossIdx": 2,
+    "name": "张角",
+    "skill": "huangtian",
+    "skillName": "黄天",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 15,
+    "cdTicks": 80,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5,
+    "walk": {
+      "file": "gif/walk-julu-2.gif",
+      "w": 180,
+      "h": 228
+    },
+    "skillGif": {
+      "file": "gif/skill-julu-2.gif",
+      "w": 200,
+      "h": 130
+    }
+  },
+  {
+    "mapId": "yunmeng",
+    "mapName": "云梦泽",
+    "tier": 1,
+    "bossIdx": 0,
+    "name": "孙尚香",
+    "skill": "suoge",
+    "skillName": "锁格",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 20,
+    "cdTicks": 80,
+    "warnTicks": 20,
+    "lagTicks": 14,
+    "cycleSec": 5,
+    "walk": {
+      "file": "gif/walk-yunmeng-0.gif",
+      "w": 180,
+      "h": 130
+    },
+    "skillGif": {
+      "file": "gif/skill-yunmeng-0.gif",
+      "w": 200,
+      "h": 226
+    }
+  },
+  {
+    "mapId": "yunmeng",
+    "mapName": "云梦泽",
+    "tier": 1,
+    "bossIdx": 1,
+    "name": "甄宓",
+    "skill": "jiangyu",
+    "skillName": "降雨",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 25,
+    "cdTicks": 85,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5.25,
+    "walk": {
+      "file": "gif/walk-yunmeng-1.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-yunmeng-1.gif",
+      "w": 200,
+      "h": 163
+    }
+  },
+  {
+    "mapId": "yunmeng",
+    "mapName": "云梦泽",
+    "tier": 1,
+    "bossIdx": 2,
+    "name": "貂蝉",
+    "skill": "meihuo",
+    "skillName": "魅惑",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 15,
+    "cdTicks": 80,
+    "warnTicks": 40,
+    "lagTicks": 16,
+    "cycleSec": 6,
+    "walk": {
+      "file": "gif/walk-yunmeng-2.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-yunmeng-2.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "guandu",
+    "mapName": "官渡",
+    "tier": 2,
+    "bossIdx": 0,
+    "name": "颜良",
+    "skill": "xuanyun",
+    "skillName": "击晕",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 20,
+    "cdTicks": 73,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.65,
+    "walk": {
+      "file": "gif/walk-guandu-0.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-guandu-0.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "guandu",
+    "mapName": "官渡",
+    "tier": 2,
+    "bossIdx": 1,
+    "name": "文丑",
+    "skill": "yaji",
+    "skillName": "降级变形",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 25,
+    "cdTicks": 73,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.65,
+    "walk": {
+      "file": "gif/walk-guandu-1.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-guandu-1.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "guandu",
+    "mapName": "官渡",
+    "tier": 2,
+    "bossIdx": 2,
+    "name": "袁绍",
+    "skill": "duanliang",
+    "skillName": "断粮",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 83,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5.15,
+    "walk": {
+      "file": "gif/walk-guandu-2.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-guandu-2.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "xiangyang",
+    "mapName": "襄阳",
+    "tier": 2,
+    "bossIdx": 0,
+    "name": "蔡瑁",
+    "skill": "suoge",
+    "skillName": "锁格",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 20,
+    "cdTicks": 78,
+    "warnTicks": 20,
+    "lagTicks": 14,
+    "cycleSec": 4.9,
+    "walk": {
+      "file": "gif/walk-xiangyang-0.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-xiangyang-0.gif",
+      "w": 200,
+      "h": 212
+    }
+  },
+  {
+    "mapId": "xiangyang",
+    "mapName": "襄阳",
+    "tier": 2,
+    "bossIdx": 1,
+    "name": "张允",
+    "skill": "hunluan",
+    "skillName": "混乱",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 25,
+    "cdTicks": 68,
+    "warnTicks": 20,
+    "lagTicks": 12,
+    "cycleSec": 4.4,
+    "walk": {
+      "file": "gif/walk-xiangyang-1.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-xiangyang-1.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "xiangyang",
+    "mapName": "襄阳",
+    "tier": 2,
+    "bossIdx": 2,
+    "name": "文聘",
+    "skill": "jushou",
+    "skillName": "据守",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 83,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5.15,
+    "walk": {
+      "file": "gif/walk-xiangyang-2.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-xiangyang-2.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "hefei",
+    "mapName": "合肥",
+    "tier": 2,
+    "bossIdx": 0,
+    "name": "朱光",
+    "skill": "fuhuo",
+    "skillName": "招魂",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 20,
+    "cdTicks": 58,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 3.9,
+    "walk": {
+      "file": "gif/walk-hefei-0.gif",
+      "w": 180,
+      "h": 182
+    },
+    "skillGif": {
+      "file": "gif/skill-hefei-0.gif",
+      "w": 200,
+      "h": 210
+    }
+  },
+  {
+    "mapId": "hefei",
+    "mapName": "合肥",
+    "tier": 2,
+    "bossIdx": 1,
+    "name": "满宠",
+    "skill": "fengyin",
+    "skillName": "封印",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 25,
+    "cdTicks": 103,
+    "warnTicks": 20,
+    "lagTicks": 15,
+    "cycleSec": 6.15,
+    "walk": {
+      "file": "gif/walk-hefei-1.gif",
+      "w": 180,
+      "h": 182
+    },
+    "skillGif": {
+      "file": "gif/skill-hefei-1.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "hefei",
+    "mapName": "合肥",
+    "tier": 2,
+    "bossIdx": 2,
+    "name": "薛悌",
+    "skill": "jushou",
+    "skillName": "据守",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 83,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5.15,
+    "walk": {
+      "file": "gif/walk-hefei-2.gif",
+      "w": 180,
+      "h": 182
+    },
+    "skillGif": {
+      "file": "gif/skill-hefei-2.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "dingjunshan",
+    "mapName": "定军山",
+    "tier": 3,
+    "bossIdx": 0,
+    "name": "赵颙",
+    "skill": "xuanyun",
+    "skillName": "击晕",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 20,
+    "cdTicks": 71,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.55,
+    "walk": {
+      "file": "gif/walk-dingjunshan-0.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-dingjunshan-0.gif",
+      "w": 200,
+      "h": 158
+    }
+  },
+  {
+    "mapId": "dingjunshan",
+    "mapName": "定军山",
+    "tier": 3,
+    "bossIdx": 1,
+    "name": "杜袭",
+    "skill": "suoge",
+    "skillName": "锁格",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 25,
+    "cdTicks": 76,
+    "warnTicks": 20,
+    "lagTicks": 14,
+    "cycleSec": 4.8,
+    "walk": {
+      "file": "gif/walk-dingjunshan-1.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-dingjunshan-1.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "dingjunshan",
+    "mapName": "定军山",
+    "tier": 3,
+    "bossIdx": 2,
+    "name": "夏侯渊",
+    "skill": "tieji",
+    "skillName": "铁骑号令",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 15,
+    "cdTicks": 91,
+    "warnTicks": 30,
+    "lagTicks": 0,
+    "cycleSec": 6.05,
+    "walk": {
+      "file": "gif/walk-dingjunshan-2.gif",
+      "w": 180,
+      "h": 187
+    },
+    "skillGif": {
+      "file": "gif/skill-dingjunshan-2.gif",
+      "w": 200,
+      "h": 206
+    }
+  },
+  {
+    "mapId": "hanshui",
+    "mapName": "汉水",
+    "tier": 3,
+    "bossIdx": 0,
+    "name": "曹仁",
+    "skill": "jushou",
+    "skillName": "据守",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 20,
+    "cdTicks": 81,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5.05,
+    "walk": {
+      "file": "gif/walk-hanshui-0.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-hanshui-0.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "hanshui",
+    "mapName": "汉水",
+    "tier": 3,
+    "bossIdx": 1,
+    "name": "于禁",
+    "skill": "duanliang",
+    "skillName": "断粮",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 25,
+    "cdTicks": 81,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 5.05,
+    "walk": {
+      "file": "gif/walk-hanshui-1.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-hanshui-1.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "hanshui",
+    "mapName": "汉水",
+    "tier": 3,
+    "bossIdx": 2,
+    "name": "曹操",
+    "skill": "shibing",
+    "skillName": "噬兵回血",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 15,
+    "cdTicks": 56,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 3.8,
+    "walk": {
+      "file": "gif/walk-hanshui-2.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-hanshui-2.gif",
+      "w": 200,
+      "h": 164
+    }
+  },
+  {
+    "mapId": "yiling",
+    "mapName": "夷陵",
+    "tier": 3,
+    "bossIdx": 0,
+    "name": "朱然",
+    "skill": "xuanyun",
+    "skillName": "击晕",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 20,
+    "cdTicks": 71,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.55,
+    "walk": {
+      "file": "gif/walk-yiling-0.gif",
+      "w": 180,
+      "h": 232
+    },
+    "skillGif": {
+      "file": "gif/skill-yiling-0.gif",
+      "w": 200,
+      "h": 214
+    }
+  },
+  {
+    "mapId": "yiling",
+    "mapName": "夷陵",
+    "tier": 3,
+    "bossIdx": 1,
+    "name": "韩当",
+    "skill": "yaji",
+    "skillName": "降级变形",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 25,
+    "cdTicks": 71,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.55,
+    "walk": {
+      "file": "gif/walk-yiling-1.gif",
+      "w": 180,
+      "h": 205
+    },
+    "skillGif": {
+      "file": "gif/skill-yiling-1.gif",
+      "w": 200,
+      "h": 214
+    }
+  },
+  {
+    "mapId": "yiling",
+    "mapName": "夷陵",
+    "tier": 3,
+    "bossIdx": 2,
+    "name": "陆逊",
+    "skill": "huoqong",
+    "skillName": "火攻",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 66,
+    "warnTicks": 20,
+    "lagTicks": 11,
+    "cycleSec": 4.3,
+    "walk": {
+      "file": "gif/walk-yiling-2.gif",
+      "w": 180,
+      "h": 232
+    },
+    "skillGif": {
+      "file": "gif/skill-yiling-2.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "jieting",
+    "mapName": "街亭",
+    "tier": 4,
+    "bossIdx": 0,
+    "name": "孙礼",
+    "skill": "hunluan",
+    "skillName": "混乱",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 20,
+    "cdTicks": 64,
+    "warnTicks": 20,
+    "lagTicks": 12,
+    "cycleSec": 4.2,
+    "walk": {
+      "file": "gif/walk-jieting-0.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-jieting-0.gif",
+      "w": 200,
+      "h": 158
+    }
+  },
+  {
+    "mapId": "jieting",
+    "mapName": "街亭",
+    "tier": 4,
+    "bossIdx": 1,
+    "name": "曹真",
+    "skill": "jushou",
+    "skillName": "据守",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 25,
+    "cdTicks": 79,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 4.95,
+    "walk": {
+      "file": "gif/walk-jieting-1.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-jieting-1.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "jieting",
+    "mapName": "街亭",
+    "tier": 4,
+    "bossIdx": 2,
+    "name": "郭淮",
+    "skill": "duanliang",
+    "skillName": "断粮",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 79,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 4.95,
+    "walk": {
+      "file": "gif/walk-jieting-2.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-jieting-2.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "wuzhangyuan",
+    "mapName": "五丈原",
+    "tier": 4,
+    "bossIdx": 0,
+    "name": "辛毗",
+    "skill": "jiangyu",
+    "skillName": "降雨",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 20,
+    "cdTicks": 79,
+    "warnTicks": 20,
+    "lagTicks": 0,
+    "cycleSec": 4.95,
+    "walk": {
+      "file": "gif/walk-wuzhangyuan-0.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-wuzhangyuan-0.gif",
+      "w": 200,
+      "h": 163
+    }
+  },
+  {
+    "mapId": "wuzhangyuan",
+    "mapName": "五丈原",
+    "tier": 4,
+    "bossIdx": 1,
+    "name": "夏侯霸",
+    "skill": "qixi",
+    "skillName": "奇袭",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 25,
+    "cdTicks": 74,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.7,
+    "walk": {
+      "file": "gif/walk-wuzhangyuan-1.gif",
+      "w": 180,
+      "h": 173
+    },
+    "skillGif": {
+      "file": "gif/skill-wuzhangyuan-1.gif",
+      "w": 200,
+      "h": 231
+    }
+  },
+  {
+    "mapId": "wuzhangyuan",
+    "mapName": "五丈原",
+    "tier": 4,
+    "bossIdx": 2,
+    "name": "司马懿",
+    "skill": "fengyin",
+    "skillName": "封印",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 99,
+    "warnTicks": 20,
+    "lagTicks": 15,
+    "cycleSec": 5.95,
+    "walk": {
+      "file": "gif/walk-wuzhangyuan-2.gif",
+      "w": 180,
+      "h": 192
+    },
+    "skillGif": {
+      "file": "gif/skill-wuzhangyuan-2.gif",
+      "w": 200,
+      "h": 181
+    }
+  },
+  {
+    "mapId": "xiaoyaojin",
+    "mapName": "逍遥津",
+    "tier": 4,
+    "bossIdx": 0,
+    "name": "张虎",
+    "skill": "hunluan",
+    "skillName": "混乱",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 20,
+    "cdTicks": 64,
+    "warnTicks": 20,
+    "lagTicks": 12,
+    "cycleSec": 4.2,
+    "walk": {
+      "file": "gif/walk-xiaoyaojin-0.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-xiaoyaojin-0.gif",
+      "w": 200,
+      "h": 132
+    }
+  },
+  {
+    "mapId": "xiaoyaojin",
+    "mapName": "逍遥津",
+    "tier": 4,
+    "bossIdx": 1,
+    "name": "陈兰",
+    "skill": "suoge",
+    "skillName": "锁格",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 25,
+    "cdTicks": 74,
+    "warnTicks": 20,
+    "lagTicks": 14,
+    "cycleSec": 4.7,
+    "walk": {
+      "file": "gif/walk-xiaoyaojin-1.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-xiaoyaojin-1.gif",
+      "w": 200,
+      "h": 158
+    }
+  },
+  {
+    "mapId": "xiaoyaojin",
+    "mapName": "逍遥津",
+    "tier": 4,
+    "bossIdx": 2,
+    "name": "乐进",
+    "skill": "xuanyun",
+    "skillName": "击晕",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 15,
+    "cdTicks": 69,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.45,
+    "walk": {
+      "file": "gif/walk-xiaoyaojin-2.gif",
+      "w": 180,
+      "h": 240
+    },
+    "skillGif": {
+      "file": "gif/skill-xiaoyaojin-2.gif",
+      "w": 200,
+      "h": 132
+    }
+  },
+  {
+    "mapId": "jiange",
+    "mapName": "剑阁",
+    "tier": 4,
+    "bossIdx": 0,
+    "name": "诸葛绪",
+    "skill": "yaji",
+    "skillName": "降级变形",
+    "speed": 24,
+    "speedTier": "mid",
+    "gait": "mid",
+    "wave": 20,
+    "cdTicks": 69,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.45,
+    "walk": {
+      "file": "gif/walk-jiange-0.gif",
+      "w": 180,
+      "h": 192
+    },
+    "skillGif": {
+      "file": "gif/skill-jiange-0.gif",
+      "w": 200,
+      "h": 240
+    }
+  },
+  {
+    "mapId": "jiange",
+    "mapName": "剑阁",
+    "tier": 4,
+    "bossIdx": 1,
+    "name": "邓艾",
+    "skill": "qixi",
+    "skillName": "奇袭",
+    "speed": 36,
+    "speedTier": "fast",
+    "gait": "fast",
+    "wave": 25,
+    "cdTicks": 74,
+    "warnTicks": 20,
+    "lagTicks": 13,
+    "cycleSec": 4.7,
+    "walk": {
+      "file": "gif/walk-jiange-1.gif",
+      "w": 180,
+      "h": 145
+    },
+    "skillGif": {
+      "file": "gif/skill-jiange-1.gif",
+      "w": 200,
+      "h": 194
+    }
+  },
+  {
+    "mapId": "jiange",
+    "mapName": "剑阁",
+    "tier": 4,
+    "bossIdx": 2,
+    "name": "钟会",
+    "skill": "fengyin",
+    "skillName": "封印",
+    "speed": 16,
+    "speedTier": "slow",
+    "gait": "slow",
+    "wave": 15,
+    "cdTicks": 99,
+    "warnTicks": 20,
+    "lagTicks": 15,
+    "cycleSec": 5.95,
+    "walk": {
+      "file": "gif/walk-jiange-2.gif",
+      "w": 180,
+      "h": 161
+    },
+    "skillGif": {
+      "file": "gif/skill-jiange-2.gif",
+      "w": 200,
+      "h": 240
+    }
+  }
+]

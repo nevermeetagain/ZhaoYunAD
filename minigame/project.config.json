@@ -5,7 +5,7 @@
   "compileType": "game",
   "simulatorType": "wechat",
   "setting": {
-    "es6": true,
+    "es6": false,
     "urlCheck": true,
     "postcss": false,
     "compileWorklet": false,

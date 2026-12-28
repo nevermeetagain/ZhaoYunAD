@@ -1,0 +1,743 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>19 将全效果总览 · v0.6.43</title><style>
+*{box-sizing:border-box}
+body{font-family:"Microsoft YaHei",system-ui,-apple-system,sans-serif;background:#f5efe2;color:#33281e;margin:0;padding:22px;line-height:1.65}
+.page{max-width:1240px;margin:0 auto}
+h1{font-size:27px;margin:0 0 4px;color:#6e2a20}h1 small{font-size:14px;color:#7a5a34;font-weight:500;margin-left:8px}
+h2{font-size:20px;margin:22px 0 8px;color:#8a2a20}h3{font-size:15px;margin:12px 0 4px;color:#4a3a28}
+.lead{font-size:14px;color:#5b4a36;margin:6px 0 12px}
+.note{background:#f3ecdc;border-left:4px solid #2f9a94;padding:10px 14px;font-size:13px;margin:10px 0 16px;border-radius:0 6px 6px 0}
+.warn{background:#fff3e0;border-left:4px solid #b4432e;padding:10px 14px;font-size:13px;margin:10px 0 16px;border-radius:0 6px 6px 0}
+table{border-collapse:collapse;font-size:12.5px;margin:8px 0;width:100%;background:#fffdf7}th,td{border:1px solid #e0d2b8;padding:6px 8px;text-align:center;vertical-align:top}th{background:#f3e9d3;color:#5b4a36}td.l,th.l{text-align:left}
+.card{background:#fffaf0;border:1px solid #d9cbb2;border-radius:10px;padding:14px 16px;margin-bottom:18px}
+.hero-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}
+.hero-head h2{margin:0;font-size:21px}
+.chip{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid #cdb58a;background:#fff8e8;color:#4a3520;white-space:nowrap}
+.tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:4px;margin:2px 4px 2px 0;background:#f1e7d0;color:#5b3a18;border:1px solid #d8c39a}
+.tag.ctl{background:#eaf3fb;border-color:#a8c9e8;color:#1f4f7a}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.block{border:1px solid #e4d8c1;border-radius:8px;background:#fbf6ea;padding:9px 11px}
+.block b.t{display:block;font-size:13px;color:#7a3a20;margin-bottom:3px}
+.muted{color:#6a5842;font-size:12px}.small{font-size:12px}
+code{background:#f1e7d0;border-radius:3px;padding:0 4px;font-size:12px}
+.lvtable td{font-variant-numeric:tabular-nums}
+details{margin-top:6px}summary{cursor:pointer;font-size:12.5px;color:#7a3a20}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+</style></head><body><div class="page">
+<h1>守阿斗 · 19 将全效果总览<small>v0.6.43 · 2026-12-27</small></h1>
+<p class="lead">本页直接读取当前 <code>minigame/src/config/units.js</code> 与 <code>minigame/src/core/battle.js</code> 生成：每位武将的<b>普攻、主动技能、默认武器效果、被动、逐级数值</b>都在一处，数字为当前真实配置算出的值（默认武器、白色品质、无天赋）。</p>
+<div class="note"><b>v0.6.39 重新优化的 5 位：</b>① <b>黄忠</b>：主动「对天散射」命中且存活者<b>短暂击退 0.3 格</b>；专武「贯日箭」保持纯伤害、不加控制。② <b>典韦</b>：主动「天降铁锤」命中者<b>僵直 0.5 秒</b>。③ <b>吕蒙</b>：主动「白衣渡江」命中者<b>减速 25% 持续 1.5 秒</b>。④ <b>关平</b>：主动「破军震地」震退 0.3 → <b>0.5 格</b>。⑤ <b>马谡</b>：主动「攻心」倒退 1.0 → <b>1.2 格</b>，并附加「<b>3 秒内受伤 +20%</b>」，仍不造成伤害。<br><b>原则：</b>控制（眩晕 / 减速 / 击退 / 僵直 / 易伤）只放在主动技能上；本轮没有给任何专属武器技能新增控制（方天画戟挑摔砸倒、钩镰枪钩倒、虎头湛金枪枪阵眩晕、剑类小人剑减速均为原版原文效果，原样保留）。以上具体数字为工作默认（WD-143），待试玩确认。<br><b>v0.6.40 追加：</b>弓系武将（马忠 / 黄祖等）出弓与出箭统一从卡左缘持弓手位出发，不再从两字牌正中冒出来；黄祖霸王弓弹射优先范围内最靠前的另一名敌人（WD-144）。</div>
+<div class="warn"><b>说明：</b>本页是<b>规则与数值总览</b>，不是动画对照页。之前的动态 GIF 对照页（<code>00-13将总览.html</code>、<code>66/黄忠三组动态对比.html</code> 等）是此前的设计示意 / 旧版预览，画面不代表本轮新增的僵直 / 减速 / 易伤 / 击退数值变化；本轮验证只跑了电脑 Node 测试与无头 Edge，<b>没有在微信开发者工具和真手机上跑过</b>。</div>
+<h2>一、19 将速览</h2>
+<table><tr><th>武将</th><th>品阶 / 上限</th><th>定位</th><th>默认武器</th><th>普攻 / 射程</th><th>满级伤害 / 间隔（攻速）</th><th class="l">主动技能（每 N 次命中）</th><th>控制 / 功能</th></tr>
+<tr><td><b>刘备</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">功能（全体减速控场）</td><td>轩辕剑<br><span class="muted">剑 · 攻 10</span></td><td>范围（目标 + 周围半格）<br><span class="muted">1 格</span></td><td>24 / 5 帧<br><span class="muted">攻速 4.00</span></td><td class="l"><b>仁德</b>（每 6 次）<br><span class="muted">全场敌人移速 -80%，持续 5 秒</span></td><td><span class="tag ctl">全场减速 -80% · 5 秒</span></td></tr>
+<tr><td><b>关羽</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">功能 + 攻伐（僵直 / 斩将 / 成长）</td><td>青龙偃月刀<br><span class="muted">刀 · 攻 10</span></td><td>范围（目标 + 周围半格）<br><span class="muted">1 格</span></td><td>24 / 5 帧<br><span class="muted">攻速 4.00</span></td><td class="l"><b>单骑</b>（每 6 次）<br><span class="muted">敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 72 伤害；场上无将时 1.6 格内敌人各受 72 伤害</span></td><td><span class="tag ctl">小兵僵直 2 秒</span><span class="tag ctl">残血敌将斩杀</span></td></tr>
+<tr><td><b>张飞</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">功能 + 攻伐（怒吼眩晕 + 爆发）</td><td>丈八蛇矛<br><span class="muted">矛（戟） · 攻 9</span></td><td>单体<br><span class="muted">2 格</span></td><td>32 / 5 帧<br><span class="muted">攻速 4.00</span></td><td class="l"><b>怒吼</b>（每 5 次）<br><span class="muted">1.8 格内敌人各受 48 伤害，存活者眩晕 2 秒</span></td><td><span class="tag ctl">眩晕 2 秒</span></td></tr>
+<tr><td><b>马超</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">功能 + 攻伐（全体眩晕 + 枪阵）</td><td>虎头湛金枪<br><span class="muted">枪 · 攻 6</span></td><td>直线贯穿<br><span class="muted">2 格</span></td><td>14 / 5 帧<br><span class="muted">攻速 4.00</span></td><td class="l"><b>漫天长矛</b>（每 5 次）<br><span class="muted">金枪从天而降：最前 3 名各受 196 伤害，其余敌人各受 56 伤害；全体眩晕 2 秒</span></td><td><span class="tag ctl">眩晕 2 秒</span></td></tr>
+<tr><td><b>黄忠</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">攻伐 + 轻功能（全屏伤害 + 短暂击退）</td><td>落日弓<br><span class="muted">弓 · 攻 6</span></td><td>单体<br><span class="muted">3 格</span></td><td>14 / 6 帧<br><span class="muted">攻速 3.33</span></td><td class="l"><b>对天散射</b>（每 6 次）<br><span class="muted">对全场敌人降下箭雨：每个敌人共受 140 伤害，并被短暂击退 0.3 格</span></td><td><span class="tag ctl">短暂击退 0.3 格</span></td></tr>
+<tr><td><b>赵云</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">攻伐（多段爆发 + 灼烧）</td><td>龙胆亮银枪<br><span class="muted">枪 · 攻 10</span></td><td>直线贯穿<br><span class="muted">2 格</span></td><td>24 / 5 帧<br><span class="muted">攻速 4.00</span></td><td class="l"><b>七进七出</b>（每 8 次）<br><span class="muted">2 秒内 14 段突进，每段 144 伤害</span></td><td><span class="tag ctl">纯输出</span></td></tr>
+<tr><td><b>吕布</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">攻伐（全屏三段 + 斩杀）</td><td>方天画戟<br><span class="muted">矛（戟） · 攻 10</span></td><td>直线贯穿<br><span class="muted">2 格</span></td><td>24 / 5 帧<br><span class="muted">攻速 4.00</span></td><td class="l"><b>无双连招</b>（每 5 次）<br><span class="muted">三段各对全场敌人造成 36 伤害；三段后血量低于 50% 的敌人直接击杀</span></td><td><span class="tag ctl">残血斩杀（&lt;50%）</span></td></tr>
+<tr><td><b>典韦</b></td><td style="color:#8a5a12"><b>金</b> / Lv5</td><td class="l">功能 + 攻伐（范围重锤 + 僵直）</td><td>铁锤<br><span class="muted">锤 · 攻 4×2</span></td><td>单体<br><span class="muted">1 格</span></td><td>19 / 6 帧<br><span class="muted">攻速 3.33</span></td><td class="l"><b>天降铁锤</b>（每 6 次）<br><span class="muted">1.8 格内每个敌人落下一柄铁锤，各造成 316 伤害，并僵直 0.5 秒</span></td><td><span class="tag ctl">僵直 0.5 秒</span></td></tr>
+<tr><td><b>张辽</b></td><td style="color:#145f5b"><b>青</b> / Lv4</td><td class="l">功能（直线眩晕击退）</td><td>钩镰枪<br><span class="muted">枪 · 攻 4</span></td><td>直线贯穿<br><span class="muted">2 格</span></td><td>8 / 7 帧<br><span class="muted">攻速 2.86</span></td><td class="l"><b>铁骑冲锋</b>（每 5 次）<br><span class="muted">沿直线冲锋：每个敌人受 40 伤害，眩晕 1 秒并击退 1.2 格</span></td><td><span class="tag ctl">眩晕 1 秒</span><span class="tag ctl">击退 1.2 格</span></td></tr>
+<tr><td><b>吕蒙</b></td><td style="color:#145f5b"><b>青</b> / Lv4</td><td class="l">攻伐 + 轻功能（三目标伤害 + 减速）</td><td>双股剑<br><span class="muted">剑 · 攻 6</span></td><td>单体<br><span class="muted">1 格</span></td><td>12 / 7 帧<br><span class="muted">攻速 2.86</span></td><td class="l"><b>白衣渡江</b>（每 5 次）<br><span class="muted">主目标及身后 2 格内共 3 名敌人各受 57 伤害并减速 25%，持续 1.5 秒</span></td><td><span class="tag ctl">减速 25% · 1.5 秒</span></td></tr>
+<tr><td><b>李典</b></td><td style="color:#145f5b"><b>青</b> / Lv4</td><td class="l">功能 + 攻伐（易伤 + 穿透）</td><td>梨花枪<br><span class="muted">枪 · 攻 6</span></td><td>单体<br><span class="muted">2 格</span></td><td>12 / 7 帧<br><span class="muted">攻速 2.86</span></td><td class="l"><b>长驱直入</b>（每 5 次）<br><span class="muted">主目标受 26 伤害，身后两名各受 15 伤害；中枪者 3 秒内受伤 +20%</span></td><td><span class="tag ctl">易伤 +20% · 3 秒</span></td></tr>
+<tr><td><b>黄盖</b></td><td style="color:#145f5b"><b>青</b> / Lv4</td><td class="l">攻伐（范围灼烧）</td><td>青釭剑<br><span class="muted">剑 · 攻 7</span></td><td>单体<br><span class="muted">1 格</span></td><td>14 / 7 帧<br><span class="muted">攻速 2.86</span></td><td class="l"><b>苦肉火计</b>（每 6 次）<br><span class="muted">主目标与身后 2 格内敌人各受 51 伤害，之后每秒灼烧 4 伤害，持续 3 秒</span></td><td><span class="tag ctl">持续灼烧</span></td></tr>
+<tr><td><b>张苞</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">攻伐（单体三连刺）</td><td>点钢枪<br><span class="muted">枪 · 攻 5</span></td><td>单体<br><span class="muted">2 格</span></td><td>8 / 10 帧<br><span class="muted">攻速 2.00</span></td><td class="l"><b>燕人三连刺</b>（每 5 次）<br><span class="muted">主目标连刺 3 下，每下 8 伤害</span></td><td><span class="tag ctl">纯输出</span></td></tr>
+<tr><td><b>张郃</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">攻伐（回马枪两次命中）</td><td>梨花枪<br><span class="muted">枪 · 攻 6</span></td><td>直线贯穿<br><span class="muted">2 格</span></td><td>9 / 10 帧<br><span class="muted">攻速 2.00</span></td><td class="l"><b>巧变回马枪</b>（每 5 次）<br><span class="muted">去程造成 12 伤害；回程扫到同一直线敌人各 7 伤害，再命中主目标 7 伤害</span></td><td><span class="tag ctl">纯输出</span></td></tr>
+<tr><td><b>关平</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">功能（范围击退）</td><td>钩镰枪<br><span class="muted">枪 · 攻 4</span></td><td>范围（目标 + 周围半格）<br><span class="muted">2 格</span></td><td>6 / 10 帧<br><span class="muted">攻速 2.00</span></td><td class="l"><b>破军震地</b>（每 6 次）<br><span class="muted">主目标与周围 1.5 格内敌人各受 6 伤害，并震退 0.5 格</span></td><td><span class="tag ctl">击退 0.5 格</span></td></tr>
+<tr><td><b>关兴</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">功能（单体眩晕）</td><td>点钢枪<br><span class="muted">枪 · 攻 5</span></td><td>单体<br><span class="muted">2 格</span></td><td>8 / 10 帧<br><span class="muted">攻速 2.00</span></td><td class="l"><b>虎啸锁喉</b>（每 5 次）<br><span class="muted">主目标受 16 伤害并眩晕 0.6 秒</span></td><td><span class="tag ctl">眩晕 0.6 秒</span></td></tr>
+<tr><td><b>马谡</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">功能（倒退 + 易伤，不造成伤害）</td><td>龙渊剑<br><span class="muted">剑 · 攻 6</span></td><td>单体<br><span class="muted">1 格</span></td><td>9 / 10 帧<br><span class="muted">攻速 2.00</span></td><td class="l"><b>攻心</b>（每 5 次）<br><span class="muted">主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</span></td><td><span class="tag ctl">倒退 1.2 格</span><span class="tag ctl">易伤 +20% · 3 秒</span><span class="tag ctl">不造成伤害</span></td></tr>
+<tr><td><b>黄祖</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">攻伐（最前 4 名箭雨）</td><td>霸王弓<br><span class="muted">弓 · 攻 6</span></td><td>单体<br><span class="muted">3 格</span></td><td>9 / 11 帧<br><span class="muted">攻速 1.82</span></td><td class="l"><b>箭雨</b>（每 5 次）<br><span class="muted">射程内最前 4 名敌人各受 10 伤害</span></td><td><span class="tag ctl">纯输出</span></td></tr>
+<tr><td><b>马忠</b></td><td style="color:#4a2a75"><b>紫</b> / Lv3</td><td class="l">攻伐 + 轻功能（连射 + 减速）</td><td>诸葛连弩<br><span class="muted">弓 · 攻 6</span></td><td>单体<br><span class="muted">3 格</span></td><td>9 / 11 帧<br><span class="muted">攻速 1.82</span></td><td class="l"><b>连珠箭</b>（每 5 次）<br><span class="muted">主目标连射 4 箭，每箭 8 伤害；之后减速 20% 持续 1 秒</span></td><td><span class="tag ctl">减速 20% · 1 秒</span></td></tr>
+</table>
+<h2>二、逐将全部效果</h2>
+<div class="card" id="liubei">
+<div class="hero-head"><h2>1. 刘备</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">剑 · 射程 1 格</span>
+<span class="chip">已确认 6 位</span>
+<span class="chip">定位：功能（全体减速控场）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：范围（目标 + 周围半格）；射程 1 格（+出手半格）；默认武器：<b>轩辕剑</b>（剑 · 攻击力 10）</div>
+<div class="muted">已确认 6 位：攻击间隔仍走「基础间隔 ÷ 等级倍率」，与 13 将的分档表不同。</div>
+<div class="muted">范围普通攻击同时打主目标及其周围半格内敌人。</div>
+</div>
+<div class="block"><b class="t">主动技能「仁德」· 每 6 次命中普攻触发</b>
+<div>所有敌人移速 -80%，持续 5 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">全场减速 -80% · 5 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：全场敌人移速 -80%，持续 5 秒</div>
+<div class="small">满级（Lv5）当前数值：全场敌人移速 -80%，持续 5 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「轩辕剑」</b>
+<div><b>界面简短说明：</b>无额外武器效果（由主动技能「仁德」代替）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>剑气爆发，震晕周围所有敌人（工作默认：原版未点开；每攻击 7 次触发，震晕自身周围 1.6 格敌人 2 秒）；专属：刘备——沿用已确认的「仁德」</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>本人拿专属武器时：不额外触发武器自带技能（`wproc:false`），由主动技能代替；其他武将/小兵装备时按武器说明生效。</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>10</td><td>15 帧 / 750ms</td><td>1.33</td><td>13.3</td><td class="l">全场敌人移速 -80%，持续 5 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>13</td><td>10 帧 / 500ms</td><td>2.00</td><td>26.0</td><td class="l">全场敌人移速 -80%，持续 5 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>16</td><td>7 帧 / 350ms</td><td>2.86</td><td>45.7</td><td class="l">全场敌人移速 -80%，持续 5 秒</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>20</td><td>6 帧 / 300ms</td><td>3.33</td><td>66.7</td><td class="l">全场敌人移速 -80%，持续 5 秒</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>24</td><td>5 帧 / 250ms</td><td>4.00</td><td>96.0</td><td class="l">全场敌人移速 -80%，持续 5 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="guanyu">
+<div class="hero-head"><h2>2. 关羽</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">刀 · 射程 1 格</span>
+<span class="chip">已确认 6 位</span>
+<span class="chip">定位：功能 + 攻伐（僵直 / 斩将 / 成长）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：范围（目标 + 周围半格）；射程 1 格（+出手半格）；默认武器：<b>青龙偃月刀</b>（刀 · 攻击力 10）</div>
+<div class="muted">已确认 6 位：攻击间隔仍走「基础间隔 ÷ 等级倍率」，与 13 将的分档表不同。</div>
+<div class="muted">范围普通攻击同时打主目标及其周围半格内敌人。</div>
+</div>
+<div class="block"><b class="t">主动技能「单骑」· 每 6 次命中普攻触发</b>
+<div>敌方小兵僵直 2 秒；有敌将时「关」字取将，残血的敌将直接斩首</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">小兵僵直 2 秒</span><span class="tag ctl">残血敌将斩杀</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 30 伤害；场上无将时 1.6 格内敌人各受 30 伤害</div>
+<div class="small">满级（Lv5）当前数值：敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 72 伤害；场上无将时 1.6 格内敌人各受 72 伤害</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「青龙偃月刀」</b>
+<div><b>界面简短说明：</b>每击杀 1 名敌人进入「单骑」：攻击与攻速 +15%，持续 5 秒；每多杀 1 名 +5 秒，最长 15 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>武将每斩杀一个敌人，会释放数团刀气无差别攻击所有敌人（原版原文，本作未采用）；专属：关羽——每击杀1名敌人进入「单骑」：攻击与攻速提升15%，持续5秒（每多杀1名+5秒）；技能令敌方小兵僵直，「关」字取将</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>单骑：每击杀 1 名敌人，攻击与攻速 +15%，时长延长 5 秒（多杀可累加），最长 15 秒</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>本人拿专属武器时：不额外触发武器自带技能（`wproc:false`），由主动技能代替；其他武将/小兵装备时按武器说明生效。</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>10</td><td>15 帧 / 750ms</td><td>1.33</td><td>13.3</td><td class="l">敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 30 伤害；场上无将时 1.6 格内敌人各受 30 伤害</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>13</td><td>10 帧 / 500ms</td><td>2.00</td><td>26.0</td><td class="l">敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 39 伤害；场上无将时 1.6 格内敌人各受 39 伤害</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>16</td><td>7 帧 / 350ms</td><td>2.86</td><td>45.7</td><td class="l">敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 48 伤害；场上无将时 1.6 格内敌人各受 48 伤害</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>20</td><td>6 帧 / 300ms</td><td>3.33</td><td>66.7</td><td class="l">敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 60 伤害；场上无将时 1.6 格内敌人各受 60 伤害</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>24</td><td>5 帧 / 250ms</td><td>4.00</td><td>96.0</td><td class="l">敌方小兵僵直 2 秒；有敌将时「关」字取将：血量低于 50% 的敌将直接斩首，否则造成 72 伤害；场上无将时 1.6 格内敌人各受 72 伤害</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="zhangfei">
+<div class="hero-head"><h2>3. 张飞</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">矛（戟） · 射程 2 格</span>
+<span class="chip">已确认 6 位</span>
+<span class="chip">定位：功能 + 攻伐（怒吼眩晕 + 爆发）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 2 格（+出手半格）；默认武器：<b>丈八蛇矛</b>（矛（戟） · 攻击力 9）</div>
+<div class="muted">普攻与技能伤害都吃「丈八」全伤害 +50%。</div>
+<div class="muted">已确认 6 位：攻击间隔仍走「基础间隔 ÷ 等级倍率」，与 13 将的分档表不同。</div>
+</div>
+<div class="block"><b class="t">主动技能「怒吼」· 每 5 次命中普攻触发</b>
+<div>1.8 格内敌人受 150% 伤害，存活者眩晕 2 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">眩晕 2 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：1.8 格内敌人各受 19 伤害，存活者眩晕 2 秒</div>
+<div class="small">满级（Lv5）当前数值：1.8 格内敌人各受 48 伤害，存活者眩晕 2 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「丈八蛇矛」</b>
+<div><b>界面简短说明：</b>攻击伤害 +50%；满 5 级后阿斗危急时召唤雷蛇清场，每局 1 次</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>初始释放一条灵蛇拦路攻击敌人，英雄每升一级，会释放一条新的灵蛇（原版原文，本作未采用）；专属：张飞——攻击直击要害，造成伤害提升50%；张飞满5级后，阿斗危急时召唤雷蛇毁灭路径上所有敌人（每局仅限一次）</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>丈八：所有伤害 +50%；张飞满 5 级后，阿斗只剩 1 心时召唤雷蛇毁灭路径上所有敌人（每局仅一次）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>本人拿专属武器时：不额外触发武器自带技能（`wproc:false`），由主动技能代替；其他武将/小兵装备时按武器说明生效。</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>13</td><td>15 帧 / 750ms</td><td>1.33</td><td>17.3</td><td class="l">1.8 格内敌人各受 19 伤害，存活者眩晕 2 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>17</td><td>10 帧 / 500ms</td><td>2.00</td><td>34.0</td><td class="l">1.8 格内敌人各受 25 伤害，存活者眩晕 2 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>22</td><td>7 帧 / 350ms</td><td>2.86</td><td>62.9</td><td class="l">1.8 格内敌人各受 33 伤害，存活者眩晕 2 秒</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>27</td><td>6 帧 / 300ms</td><td>3.33</td><td>90.0</td><td class="l">1.8 格内敌人各受 40 伤害，存活者眩晕 2 秒</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>32</td><td>5 帧 / 250ms</td><td>4.00</td><td>128.0</td><td class="l">1.8 格内敌人各受 48 伤害，存活者眩晕 2 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="machao">
+<div class="hero-head"><h2>4. 马超</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">已确认 6 位</span>
+<span class="chip">定位：功能 + 攻伐（全体眩晕 + 枪阵）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：直线贯穿；射程 2 格（+出手半格）；默认武器：<b>虎头湛金枪</b>（枪 · 攻击力 6）</div>
+<div class="muted">已确认 6 位：攻击间隔仍走「基础间隔 ÷ 等级倍率」，与 13 将的分档表不同。</div>
+<div class="muted">直线普通攻击只打主目标方向一条直线上的敌人（宽度见核心规则）。</div>
+</div>
+<div class="block"><b class="t">主动技能「漫天长矛」· 每 5 次命中普攻触发</b>
+<div>金枪从天而降：最前 3 名受 350% 攻击力×攻速，其余 100%，全体眩晕 2 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">眩晕 2 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：金枪从天而降：最前 3 名各受 28 伤害，其余敌人各受 8 伤害；全体眩晕 2 秒</div>
+<div class="small">满级（Lv5）当前数值：金枪从天而降：最前 3 名各受 196 伤害，其余敌人各受 56 伤害；全体眩晕 2 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「虎头湛金枪」</b>
+<div><b>界面简短说明：</b>每 8 次命中召唤枪阵阻拦敌人 5 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>首次攻击某个单位时，20%几率从地下戳出3个枪阵（其他武将装备时：共 300% 攻击力伤害并眩晕 0.5 秒）；专属：马超——沿用已确认的「拒敌枪阵」</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>拒敌枪阵：每 8 次命中普攻，在最前敌人前方 1 格召唤 3 名同级枪兵组成枪阵，持续 5 秒（只打尚未越过的迎面敌人）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>本人拿专属武器时：不额外触发武器自带技能（`wproc:false`），由主动技能代替；其他武将/小兵装备时按武器说明生效。</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>15 帧 / 750ms</td><td>1.33</td><td>8.0</td><td class="l">金枪从天而降：最前 3 名各受 28 伤害，其余敌人各受 8 伤害；全体眩晕 2 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>10 帧 / 500ms</td><td>2.00</td><td>14.0</td><td class="l">金枪从天而降：最前 3 名各受 49 伤害，其余敌人各受 14 伤害；全体眩晕 2 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>7 帧 / 350ms</td><td>2.86</td><td>25.7</td><td class="l">金枪从天而降：最前 3 名各受 90 伤害，其余敌人各受 25 伤害；全体眩晕 2 秒</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>12</td><td>6 帧 / 300ms</td><td>3.33</td><td>40.0</td><td class="l">金枪从天而降：最前 3 名各受 140 伤害，其余敌人各受 40 伤害；全体眩晕 2 秒</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>14</td><td>5 帧 / 250ms</td><td>4.00</td><td>56.0</td><td class="l">金枪从天而降：最前 3 名各受 196 伤害，其余敌人各受 56 伤害；全体眩晕 2 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="huangzhong">
+<div class="hero-head"><h2>5. 黄忠</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">弓 · 射程 3 格</span>
+<span class="chip">已确认 6 位</span>
+<span class="chip">定位：攻伐 + 轻功能（全屏伤害 + 短暂击退）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 3 格（+出手半格）；默认武器：<b>落日弓</b>（弓 · 攻击力 6）</div>
+<div class="muted">普攻吃「落日」距离加成。</div>
+<div class="muted">已确认 6 位：攻击间隔仍走「基础间隔 ÷ 等级倍率」，与 13 将的分档表不同。</div>
+</div>
+<div class="block"><b class="t">主动技能「对天散射」· 每 6 次命中普攻触发</b>
+<div>对天散射：每个敌人受 3 秒总伤害（攻击力×攻速），并被短暂击退 0.3 格</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">短暂击退 0.3 格</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：对全场敌人降下箭雨：每个敌人共受 20 伤害，并被短暂击退 0.3 格</div>
+<div class="small">满级（Lv5）当前数值：对全场敌人降下箭雨：每个敌人共受 140 伤害，并被短暂击退 0.3 格</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「落日弓」</b>
+<div><b>界面简短说明：</b>目标越远伤害越高：每远 1 格 +5%，最高 +50%；每 6 次命中充能 1 支贯日箭（200% 攻击力，宽 1 格、射程 3 格）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>攻击距离翻倍，且攻击距离越远，伤害越高（原版原文）；专属：黄忠——按 74 号已确认方案：每远 1 格伤害 +5%、封顶 50%；每 6 次命中充能一支贯日箭</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>落日：目标越远伤害越高——1 格内 +0%，每远 1 格 +5%，上限 +50%（普攻与贯日箭同吃）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>黄忠本人：专武技能「贯日箭」每 6 次命中普攻独立充能（不占对天散射充能）——沿目标主方向横/竖、宽 1 格、射程 3 格，命中敌人各受 200% 攻击力×攻速 ×（100 + 落日加成）/100 的伤害；**纯伤害，无眩晕/减速/击退等控制**。</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>18 帧 / 900ms</td><td>1.11</td><td>6.7</td><td class="l">对全场敌人降下箭雨：每个敌人共受 20 伤害，并被短暂击退 0.3 格</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>12 帧 / 600ms</td><td>1.67</td><td>11.7</td><td class="l">对全场敌人降下箭雨：每个敌人共受 35 伤害，并被短暂击退 0.3 格</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>9 帧 / 450ms</td><td>2.22</td><td>20.0</td><td class="l">对全场敌人降下箭雨：每个敌人共受 60 伤害，并被短暂击退 0.3 格</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>12</td><td>7 帧 / 350ms</td><td>2.86</td><td>34.3</td><td class="l">对全场敌人降下箭雨：每个敌人共受 102 伤害，并被短暂击退 0.3 格</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>14</td><td>6 帧 / 300ms</td><td>3.33</td><td>46.7</td><td class="l">对全场敌人降下箭雨：每个敌人共受 140 伤害，并被短暂击退 0.3 格</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="zhaoyun">
+<div class="hero-head"><h2>6. 赵云</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">已确认 6 位</span>
+<span class="chip">定位：攻伐（多段爆发 + 灼烧）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：直线贯穿；射程 2 格（+出手半格）；默认武器：<b>龙胆亮银枪</b>（枪 · 攻击力 10）</div>
+<div class="muted">已确认 6 位：攻击间隔仍走「基础间隔 ÷ 等级倍率」，与 13 将的分档表不同。</div>
+<div class="muted">直线普通攻击只打主目标方向一条直线上的敌人（宽度见核心规则）。</div>
+</div>
+<div class="block"><b class="t">主动技能「七进七出」· 每 8 次命中普攻触发</b>
+<div>2 秒内 14 段突进，每段 150% 攻击力×攻速</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">纯输出</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：2 秒内 14 段突进，每段 20 伤害</div>
+<div class="small">满级（Lv5）当前数值：2 秒内 14 段突进，每段 144 伤害</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「龙胆亮银枪」</b>
+<div><b>界面简短说明：</b>每击杀 6 名敌人触发「枪出如龙」：路径上敌人受 200% 攻击力，并每秒灼烧 5% 最大生命，持续 5 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每次攻击有10%概率召唤飞枪，对所有敌人无差别打击（其他武将装备时：每个敌人各受 60% 攻击力伤害）；专属：赵云——沿用已确认的「枪出如龙」（每击杀 6 名敌人触发，工作默认WD-126）</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>枪出如龙：每击杀 6 名敌人触发，对路径内所有存活敌军造成 200% 攻击力伤害，并附加每秒 5% 最大生命灼烧，持续 5 秒</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>本人拿专属武器时：不额外触发武器自带技能（`wproc:false`），由主动技能代替；其他武将/小兵装备时按武器说明生效。</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>10</td><td>15 帧 / 750ms</td><td>1.33</td><td>13.3</td><td class="l">2 秒内 14 段突进，每段 20 伤害</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>13</td><td>10 帧 / 500ms</td><td>2.00</td><td>26.0</td><td class="l">2 秒内 14 段突进，每段 39 伤害</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>16</td><td>7 帧 / 350ms</td><td>2.86</td><td>45.7</td><td class="l">2 秒内 14 段突进，每段 68 伤害</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>20</td><td>6 帧 / 300ms</td><td>3.33</td><td>66.7</td><td class="l">2 秒内 14 段突进，每段 100 伤害</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>24</td><td>5 帧 / 250ms</td><td>4.00</td><td>96.0</td><td class="l">2 秒内 14 段突进，每段 144 伤害</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="lvbu">
+<div class="hero-head"><h2>7. 吕布</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">矛（戟） · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐（全屏三段 + 斩杀）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：直线贯穿；射程 2 格（+出手半格）；默认武器：<b>方天画戟</b>（矛（戟） · 攻击力 10）</div>
+<div class="muted">直线普通攻击只打主目标方向一条直线上的敌人（宽度见核心规则）。</div>
+</div>
+<div class="block"><b class="t">主动技能「无双连招」· 每 5 次命中普攻触发</b>
+<div>三段各 150% 攻击力打全场；三段后血量低于 50% 的敌人直接击杀</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">残血斩杀（&lt;50%）</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：三段各对全场敌人造成 15 伤害；三段后血量低于 50% 的敌人直接击杀</div>
+<div class="small">满级（Lv5）当前数值：三段各对全场敌人造成 36 伤害；三段后血量低于 50% 的敌人直接击杀</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「方天画戟」</b>
+<div><b>界面简短说明：</b>攻击时 35% 概率挑摔敌人：共 5 倍伤害，落点 1 格内敌人与目标砸倒 0.5 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每次攻击有概率将敌人挑起扔在地上，造成5倍伤害，并砸倒一片敌人（原版原文：触发 25%、落点周围 1 格眩晕 0.5 秒为工作默认）；专属：吕布——触发几率 35%，被挑起的敌人必定砸倒</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>攻击时 25% 概率将敌人挑起砸地：造成 5 倍伤害，落点 1 格内敌人砸倒 0.5 秒；吕布专属：几率 35%，被挑起的敌人也砸倒</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>10</td><td>15 帧 / 750ms</td><td>1.33</td><td>13.3</td><td class="l">三段各对全场敌人造成 15 伤害；三段后血量低于 50% 的敌人直接击杀</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>13</td><td>12 帧 / 600ms</td><td>1.67</td><td>21.7</td><td class="l">三段各对全场敌人造成 19 伤害；三段后血量低于 50% 的敌人直接击杀</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>16</td><td>9 帧 / 450ms</td><td>2.22</td><td>35.6</td><td class="l">三段各对全场敌人造成 24 伤害；三段后血量低于 50% 的敌人直接击杀</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>20</td><td>7 帧 / 350ms</td><td>2.86</td><td>57.1</td><td class="l">三段各对全场敌人造成 30 伤害；三段后血量低于 50% 的敌人直接击杀</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>24</td><td>5 帧 / 250ms</td><td>4.00</td><td>96.0</td><td class="l">三段各对全场敌人造成 36 伤害；三段后血量低于 50% 的敌人直接击杀</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="dianwei">
+<div class="hero-head"><h2>8. 典韦</h2>
+<span class="chip" style="border-color:#d9a63c;color:#8a5a12;background:#fff7e2;font-weight:700">金 · 最高 Lv5</span>
+<span class="chip">锤 · 射程 1 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：功能 + 攻伐（范围重锤 + 僵直）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 1 格（+出手半格）；默认武器：<b>铁锤</b>（锤 · 攻击力 4×2）</div>
+<div class="muted">锤系武将攻击力 = 武器攻击力 ×2（品质加成不翻倍）。</div>
+</div>
+<div class="block"><b class="t">主动技能「天降铁锤」· 每 6 次命中普攻触发</b>
+<div>1.8 格内每个敌人落下一柄铁锤，各 500% 攻击力×攻速，并僵直 0.5 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">僵直 0.5 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：1.8 格内每个敌人落下一柄铁锤，各造成 40 伤害，并僵直 0.5 秒</div>
+<div class="small">满级（Lv5）当前数值：1.8 格内每个敌人落下一柄铁锤，各造成 316 伤害，并僵直 0.5 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「铁锤」</b>
+<div><b>界面简短说明：</b>攻击时 20% 概率狼嚎：周围 1.5 格友军（含自己）攻速与攻击力各 +20%，持续 10 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每次攻击有10%概率狼嚎，提升周围单位20%攻速，持续10秒（原版原文：范围 1.5 格为工作默认）；专属：典韦——狼嚎几率 20%，加成改为攻速与攻击力各 +20%，典韦自己也享受（原版武器库列表里这件名为「狼牙棒」，按用户裁决显示为「铁锤」、画成圆形锤头）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>狼嚎：每次攻击 20%（专属 20%）触发，1.5 格内友军攻速 +20%、攻击 +20%（自己也享受），持续 10 秒（取较长不叠加）</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>8</td><td>20 帧 / 1000ms</td><td>1.00</td><td>8.0</td><td class="l">1.8 格内每个敌人落下一柄铁锤，各造成 40 伤害，并僵直 0.5 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>10</td><td>15 帧 / 750ms</td><td>1.33</td><td>13.3</td><td class="l">1.8 格内每个敌人落下一柄铁锤，各造成 66 伤害，并僵直 0.5 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>13</td><td>11 帧 / 550ms</td><td>1.82</td><td>23.6</td><td class="l">1.8 格内每个敌人落下一柄铁锤，各造成 118 伤害，并僵直 0.5 秒</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>16</td><td>8 帧 / 400ms</td><td>2.50</td><td>40.0</td><td class="l">1.8 格内每个敌人落下一柄铁锤，各造成 200 伤害，并僵直 0.5 秒</td></tr>
+<tr><td>Lv5</td><td>50 点击杀经验（10×5）</td><td>19</td><td>6 帧 / 300ms</td><td>3.33</td><td>63.3</td><td class="l">1.8 格内每个敌人落下一柄铁锤，各造成 316 伤害，并僵直 0.5 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 100 杀）。</div>
+</div>
+</div>
+<div class="card" id="zhangliao">
+<div class="hero-head"><h2>9. 张辽</h2>
+<span class="chip" style="border-color:#2f9a94;color:#145f5b;background:#eaf8f7;font-weight:700">青 · 最高 Lv4</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：功能（直线眩晕击退）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：直线贯穿；射程 2 格（+出手半格）；默认武器：<b>钩镰枪</b>（枪 · 攻击力 4）</div>
+<div class="muted">直线普通攻击只打主目标方向一条直线上的敌人（宽度见核心规则）。</div>
+</div>
+<div class="block"><b class="t">主动技能「铁骑冲锋」· 每 5 次命中普攻触发</b>
+<div>沿直线冲锋：每个敌人受 500% 攻击力，眩晕 1 秒并击退 1.2 格</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">眩晕 1 秒</span><span class="tag ctl">击退 1.2 格</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：沿直线冲锋：每个敌人受 20 伤害，眩晕 1 秒并击退 1.2 格</div>
+<div class="small">满级（Lv4）当前数值：沿直线冲锋：每个敌人受 40 伤害，眩晕 1 秒并击退 1.2 格</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「钩镰枪」</b>
+<div><b>界面简短说明：</b>首次攻击某敌人时 40% 概率钩倒并往回拖 0.5 格；眩晕 1 秒（将/Boss 0.5 秒）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>首次攻击某个单位时，20%几率使之跌倒（原版原文：跌倒 = 眩晕 1 秒、将/Boss 0.5 秒为工作默认）；专属：张辽——几率 40%，跌倒同时被钩镰往回拖 0.5 格</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>首击 40%（张辽专属 40%）钩倒目标：眩晕 1 秒（将/Boss 0.5 秒），并往回拖 0.5 格</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>4</td><td>15 帧 / 750ms</td><td>1.33</td><td>5.3</td><td class="l">沿直线冲锋：每个敌人受 20 伤害，眩晕 1 秒并击退 1.2 格</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>5</td><td>12 帧 / 600ms</td><td>1.67</td><td>8.3</td><td class="l">沿直线冲锋：每个敌人受 25 伤害，眩晕 1 秒并击退 1.2 格</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>6</td><td>9 帧 / 450ms</td><td>2.22</td><td>13.3</td><td class="l">沿直线冲锋：每个敌人受 30 伤害，眩晕 1 秒并击退 1.2 格</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>8</td><td>7 帧 / 350ms</td><td>2.86</td><td>22.9</td><td class="l">沿直线冲锋：每个敌人受 40 伤害，眩晕 1 秒并击退 1.2 格</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 60 杀）。</div>
+</div>
+</div>
+<div class="card" id="lvmeng">
+<div class="hero-head"><h2>10. 吕蒙</h2>
+<span class="chip" style="border-color:#2f9a94;color:#145f5b;background:#eaf8f7;font-weight:700">青 · 最高 Lv4</span>
+<span class="chip">剑 · 射程 1 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐 + 轻功能（三目标伤害 + 减速）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 1 格（+出手半格）；默认武器：<b>双股剑</b>（剑 · 攻击力 6）</div>
+</div>
+<div class="block"><b class="t">主动技能「白衣渡江」· 每 5 次命中普攻触发</b>
+<div>主目标与沿路径跟在它身后 2 格内的敌人，共 3 名，各受 480% 攻击力并减速 25%，持续 1.5 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">减速 25% · 1.5 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标及身后 2 格内共 3 名敌人各受 28 伤害并减速 25%，持续 1.5 秒</div>
+<div class="small">满级（Lv4）当前数值：主目标及身后 2 格内共 3 名敌人各受 57 伤害并减速 25%，持续 1.5 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「双股剑」</b>
+<div><b>界面简短说明：</b>每 10 次攻击同时触发君子剑与小人剑：周围 1 格内各 100% 攻击力，主目标再受 200% 并减速 30%，持续 2 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每攻击十次触发君子剑或小人剑效果（原版原文；两式数字为工作默认：君子剑＝目标及周围 1 格各 100% 攻击力，小人剑＝目标 200% 攻击力并减速 30% 持续 2 秒）；专属：吕蒙——双剑合璧，君子剑与小人剑必定同时触发</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>剑类每 10 次普攻：君子剑（目标及周围 1 格各 100%）与小人剑（目标 200% + 减速 30% 持续 2 秒）必定同时触发</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>15 帧 / 750ms</td><td>1.33</td><td>8.0</td><td class="l">主目标及身后 2 格内共 3 名敌人各受 28 伤害并减速 25%，持续 1.5 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>12 帧 / 600ms</td><td>1.67</td><td>11.7</td><td class="l">主目标及身后 2 格内共 3 名敌人各受 33 伤害并减速 25%，持续 1.5 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>9 帧 / 450ms</td><td>2.22</td><td>20.0</td><td class="l">主目标及身后 2 格内共 3 名敌人各受 43 伤害并减速 25%，持续 1.5 秒</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>12</td><td>7 帧 / 350ms</td><td>2.86</td><td>34.3</td><td class="l">主目标及身后 2 格内共 3 名敌人各受 57 伤害并减速 25%，持续 1.5 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 60 杀）。</div>
+</div>
+</div>
+<div class="card" id="lidian">
+<div class="hero-head"><h2>11. 李典</h2>
+<span class="chip" style="border-color:#2f9a94;color:#145f5b;background:#eaf8f7;font-weight:700">青 · 最高 Lv4</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：功能 + 攻伐（易伤 + 穿透）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 2 格（+出手半格）；默认武器：<b>梨花枪</b>（枪 · 攻击力 6）</div>
+</div>
+<div class="block"><b class="t">主动技能「长驱直入」· 每 5 次命中普攻触发</b>
+<div>主目标 220%，身后两名各 130%；中枪者 3 秒内受伤 +20%</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">易伤 +20% · 3 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标受 13 伤害，身后两名各受 7 伤害；中枪者 3 秒内受伤 +20%</div>
+<div class="small">满级（Lv4）当前数值：主目标受 26 伤害，身后两名各受 15 伤害；中枪者 3 秒内受伤 +20%</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「梨花枪」</b>
+<div><b>界面简短说明：</b>每击杀 1 名敌人飞出 8 朵梨花，追踪最靠前的 8 名敌人，每朵 80% 攻击力</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每击杀一个敌人，飞出8朵旋转的梨花随机打击8个敌人（原版原文；每朵 50% 攻击力为工作默认，不足 8 个时多余梨花消散）；专属：李典——梨花改为追踪最靠前的 8 名敌人，每朵 80% 攻击力伤害</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>每击杀 1 名敌人飞出 8 朵梨花：基础随机打 8 个敌人每朵 80%；李典专属改为追踪最靠前 8 名，每朵 80%</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>15 帧 / 750ms</td><td>1.33</td><td>8.0</td><td class="l">主目标受 13 伤害，身后两名各受 7 伤害；中枪者 3 秒内受伤 +20%</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>12 帧 / 600ms</td><td>1.67</td><td>11.7</td><td class="l">主目标受 15 伤害，身后两名各受 9 伤害；中枪者 3 秒内受伤 +20%</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>9 帧 / 450ms</td><td>2.22</td><td>20.0</td><td class="l">主目标受 19 伤害，身后两名各受 11 伤害；中枪者 3 秒内受伤 +20%</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>12</td><td>7 帧 / 350ms</td><td>2.86</td><td>34.3</td><td class="l">主目标受 26 伤害，身后两名各受 15 伤害；中枪者 3 秒内受伤 +20%</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 60 杀）。</div>
+</div>
+</div>
+<div class="card" id="huanggai">
+<div class="hero-head"><h2>12. 黄盖</h2>
+<span class="chip" style="border-color:#2f9a94;color:#145f5b;background:#eaf8f7;font-weight:700">青 · 最高 Lv4</span>
+<span class="chip">剑 · 射程 1 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐（范围灼烧）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 1 格（+出手半格）；默认武器：<b>青釭剑</b>（剑 · 攻击力 7）</div>
+</div>
+<div class="block"><b class="t">主动技能「苦肉火计」· 每 6 次命中普攻触发</b>
+<div>主目标与身后 2 格内敌人各受 370% 攻击力，之后每秒灼烧 30% 攻击力，共 3 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">持续灼烧</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标与身后 2 格内敌人各受 25 伤害，之后每秒灼烧 2 伤害，持续 3 秒</div>
+<div class="small">满级（Lv4）当前数值：主目标与身后 2 格内敌人各受 51 伤害，之后每秒灼烧 4 伤害，持续 3 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「青釭剑」</b>
+<div><b>界面简短说明：</b>每 10 次攻击必定触发小人剑：主目标受 400% 攻击力并减速 30%，持续 2 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）；专属：黄盖——必定触发小人剑，伤害翻倍（400% 攻击力）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>剑类每 10 次普攻：必定触发小人剑，目标受 400% 攻击力并减速 30% 持续 2 秒</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>7</td><td>15 帧 / 750ms</td><td>1.33</td><td>9.3</td><td class="l">主目标与身后 2 格内敌人各受 25 伤害，之后每秒灼烧 2 伤害，持续 3 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>9</td><td>12 帧 / 600ms</td><td>1.67</td><td>15.0</td><td class="l">主目标与身后 2 格内敌人各受 33 伤害，之后每秒灼烧 2 伤害，持续 3 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>11</td><td>9 帧 / 450ms</td><td>2.22</td><td>24.4</td><td class="l">主目标与身后 2 格内敌人各受 40 伤害，之后每秒灼烧 3 伤害，持续 3 秒</td></tr>
+<tr><td>Lv4</td><td>40 点击杀经验（10×4）</td><td>14</td><td>7 帧 / 350ms</td><td>2.86</td><td>40.0</td><td class="l">主目标与身后 2 格内敌人各受 51 伤害，之后每秒灼烧 4 伤害，持续 3 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 60 杀）。</div>
+</div>
+</div>
+<div class="card" id="zhangbao">
+<div class="hero-head"><h2>13. 张苞</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐（单体三连刺）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 2 格（+出手半格）；默认武器：<b>点钢枪</b>（枪 · 攻击力 5）</div>
+</div>
+<div class="block"><b class="t">主动技能「燕人三连刺」· 每 5 次命中普攻触发</b>
+<div>主目标连刺三下，每下 100% 攻击力</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">纯输出</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标连刺 3 下，每下 5 伤害</div>
+<div class="small">满级（Lv3）当前数值：主目标连刺 3 下，每下 8 伤害</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">默认武器（3 级将无专属，可同类换装）「点钢枪」</b>
+<div><b>界面简短说明：</b>每击杀 1 名敌人攻速 +50%，持续 2 秒（不叠加）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每击杀一个敌人，攻速+50%，持续2秒（原版原文；重复触发取较长，不叠加）</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>点钢：每击杀 1 名敌人攻速 +50%，持续 2 秒（重复触发取较长，不叠加）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>默认武器无主动武器技能；靠被动：点钢：每击杀 1 名敌人攻速 +50%，持续 2 秒（重复触发取较长，不叠加）。</div>
+<details><summary>同类可换装武器（6 件）：龙胆亮银枪、虎头湛金枪、钩镰枪、梨花枪、长枪、铁枪</summary>
+<div class="small"><div><b>龙胆亮银枪</b>（攻 10）：每次攻击 10% 概率召唤飞枪，每个敌人受 60% 攻击力伤害；赵云专属：每击杀 6 名敌人触发「枪出如龙」</div><div><b>虎头湛金枪</b>（攻 6）：首击 20% 概率戳出 3 个枪阵：共 300% 攻击力并眩晕 0.5 秒；马超专属：每 8 次命中召唤枪阵阻拦敌人 5 秒</div><div><b>钩镰枪</b>（攻 4）：首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）；张辽专属：几率 40%，并往回拖 0.5 格</div><div><b>梨花枪</b>（攻 6）：击杀敌人后飞出 8 朵梨花：随机打 8 个敌人，每朵 50% 攻击力；李典专属：追踪最靠前 8 名，每朵 80% 攻击力</div><div><b>长枪</b>（攻 3）：每 6 次普攻：额外刺穿身后 1 名敌人，造成 80% 攻击力伤害</div><div><b>铁枪</b>（攻 3）：每 7 次普攻：追加 150% 攻击力重击</div></div></details>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>5</td><td>15 帧 / 750ms</td><td>1.33</td><td>6.7</td><td class="l">主目标连刺 3 下，每下 5 伤害</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>6</td><td>12 帧 / 600ms</td><td>1.67</td><td>10.0</td><td class="l">主目标连刺 3 下，每下 6 伤害</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>8</td><td>10 帧 / 500ms</td><td>2.00</td><td>16.0</td><td class="l">主目标连刺 3 下，每下 8 伤害</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<div class="card" id="zhanghe">
+<div class="hero-head"><h2>14. 张郃</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐（回马枪两次命中）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：直线贯穿；射程 2 格（+出手半格）；默认武器：<b>梨花枪</b>（枪 · 攻击力 6）</div>
+<div class="muted">直线普通攻击只打主目标方向一条直线上的敌人（宽度见核心规则）。</div>
+</div>
+<div class="block"><b class="t">主动技能「巧变回马枪」· 每 5 次命中普攻触发</b>
+<div>去程 140% 攻击力；回程扫到同一直线上的敌人各 80%；再中主目标 80%</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">纯输出</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：去程造成 8 伤害；回程扫到同一直线敌人各 4 伤害，再命中主目标 4 伤害</div>
+<div class="small">满级（Lv3）当前数值：去程造成 12 伤害；回程扫到同一直线敌人各 7 伤害，再命中主目标 7 伤害</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「梨花枪」</b>
+<div><b>界面简短说明：</b>每击杀 1 名敌人飞出 8 朵梨花，随机打击 8 个敌人，每朵 50% 攻击力</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每击杀一个敌人，飞出8朵旋转的梨花随机打击8个敌人（原版原文；每朵 50% 攻击力为工作默认，不足 8 个时多余梨花消散）；专属：李典——梨花改为追踪最靠前的 8 名敌人，每朵 80% 攻击力伤害</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>每击杀 1 名敌人飞出 8 朵梨花：基础随机打 8 个敌人每朵 50%</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>15 帧 / 750ms</td><td>1.33</td><td>8.0</td><td class="l">去程造成 8 伤害；回程扫到同一直线敌人各 4 伤害，再命中主目标 4 伤害</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>12 帧 / 600ms</td><td>1.67</td><td>11.7</td><td class="l">去程造成 9 伤害；回程扫到同一直线敌人各 5 伤害，再命中主目标 5 伤害</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>10 帧 / 500ms</td><td>2.00</td><td>18.0</td><td class="l">去程造成 12 伤害；回程扫到同一直线敌人各 7 伤害，再命中主目标 7 伤害</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<div class="card" id="guanping">
+<div class="hero-head"><h2>15. 关平</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：功能（范围击退）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：范围（目标 + 周围半格）；射程 2 格（+出手半格）；默认武器：<b>钩镰枪</b>（枪 · 攻击力 4）</div>
+<div class="muted">范围普通攻击同时打主目标及其周围半格内敌人。</div>
+</div>
+<div class="block"><b class="t">主动技能「破军震地」· 每 6 次命中普攻触发</b>
+<div>主目标与周围 1.5 格内敌人各受 110% 攻击力，并震退 0.5 格</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">击退 0.5 格</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标与周围 1.5 格内敌人各受 4 伤害，并震退 0.5 格</div>
+<div class="small">满级（Lv3）当前数值：主目标与周围 1.5 格内敌人各受 6 伤害，并震退 0.5 格</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">专属武器「钩镰枪」</b>
+<div><b>界面简短说明：</b>首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>首次攻击某个单位时，20%几率使之跌倒（原版原文：跌倒 = 眩晕 1 秒、将/Boss 0.5 秒为工作默认）；专属：张辽——几率 40%，跌倒同时被钩镰往回拖 0.5 格</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>首击 20%（张辽专属 40%）钩倒目标：眩晕 1 秒（将/Boss 0.5 秒），并往回拖 0.5 格</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>4</td><td>15 帧 / 750ms</td><td>1.33</td><td>5.3</td><td class="l">主目标与周围 1.5 格内敌人各受 4 伤害，并震退 0.5 格</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>5</td><td>12 帧 / 600ms</td><td>1.67</td><td>8.3</td><td class="l">主目标与周围 1.5 格内敌人各受 5 伤害，并震退 0.5 格</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>6</td><td>10 帧 / 500ms</td><td>2.00</td><td>12.0</td><td class="l">主目标与周围 1.5 格内敌人各受 6 伤害，并震退 0.5 格</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<div class="card" id="guanxing">
+<div class="hero-head"><h2>16. 关兴</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">枪 · 射程 2 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：功能（单体眩晕）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 2 格（+出手半格）；默认武器：<b>点钢枪</b>（枪 · 攻击力 5）</div>
+</div>
+<div class="block"><b class="t">主动技能「虎啸锁喉」· 每 5 次命中普攻触发</b>
+<div>主目标受 200% 攻击力并眩晕 0.6 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">眩晕 0.6 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标受 10 伤害并眩晕 0.6 秒</div>
+<div class="small">满级（Lv3）当前数值：主目标受 16 伤害并眩晕 0.6 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">默认武器（3 级将无专属，可同类换装）「点钢枪」</b>
+<div><b>界面简短说明：</b>每击杀 1 名敌人攻速 +50%，持续 2 秒（不叠加）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每击杀一个敌人，攻速+50%，持续2秒（原版原文；重复触发取较长，不叠加）</div>
+<div class="small" style="margin-top:4px"><b>被动：</b>点钢：每击杀 1 名敌人攻速 +50%，持续 2 秒（重复触发取较长，不叠加）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>默认武器无主动武器技能；靠被动：点钢：每击杀 1 名敌人攻速 +50%，持续 2 秒（重复触发取较长，不叠加）。</div>
+<details><summary>同类可换装武器（6 件）：龙胆亮银枪、虎头湛金枪、钩镰枪、梨花枪、长枪、铁枪</summary>
+<div class="small"><div><b>龙胆亮银枪</b>（攻 10）：每次攻击 10% 概率召唤飞枪，每个敌人受 60% 攻击力伤害；赵云专属：每击杀 6 名敌人触发「枪出如龙」</div><div><b>虎头湛金枪</b>（攻 6）：首击 20% 概率戳出 3 个枪阵：共 300% 攻击力并眩晕 0.5 秒；马超专属：每 8 次命中召唤枪阵阻拦敌人 5 秒</div><div><b>钩镰枪</b>（攻 4）：首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）；张辽专属：几率 40%，并往回拖 0.5 格</div><div><b>梨花枪</b>（攻 6）：击杀敌人后飞出 8 朵梨花：随机打 8 个敌人，每朵 50% 攻击力；李典专属：追踪最靠前 8 名，每朵 80% 攻击力</div><div><b>长枪</b>（攻 3）：每 6 次普攻：额外刺穿身后 1 名敌人，造成 80% 攻击力伤害</div><div><b>铁枪</b>（攻 3）：每 7 次普攻：追加 150% 攻击力重击</div></div></details>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>5</td><td>15 帧 / 750ms</td><td>1.33</td><td>6.7</td><td class="l">主目标受 10 伤害并眩晕 0.6 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>6</td><td>12 帧 / 600ms</td><td>1.67</td><td>10.0</td><td class="l">主目标受 12 伤害并眩晕 0.6 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>8</td><td>10 帧 / 500ms</td><td>2.00</td><td>16.0</td><td class="l">主目标受 16 伤害并眩晕 0.6 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<div class="card" id="masu">
+<div class="hero-head"><h2>17. 马谡</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">剑 · 射程 1 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：功能（倒退 + 易伤，不造成伤害）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 1 格（+出手半格）；默认武器：<b>龙渊剑</b>（剑 · 攻击力 6）</div>
+</div>
+<div class="block"><b class="t">主动技能「攻心」· 每 5 次命中普攻触发</b>
+<div>主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">倒退 1.2 格</span><span class="tag ctl">易伤 +20% · 3 秒</span><span class="tag ctl">不造成伤害</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</div>
+<div class="small">满级（Lv3）当前数值：主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">默认武器（3 级将无专属，可同类换装）「龙渊剑」</b>
+<div><b>界面简短说明：</b>每 10 次攻击随机触发君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30%，持续 2 秒）</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>剑类每 10 次普攻：50% 君子剑（目标及周围 1 格各 100%）/ 50% 小人剑（目标 200% + 减速 30% 持续 2 秒）</div>
+<details><summary>同类可换装武器（12 件）：轩辕剑、双股剑、青釭剑、倚天剑、莫邪、干将、七星剑、巨阙剑、龙泉剑、长剑、铁剑、独孤九剑</summary>
+<div class="small"><div><b>轩辕剑</b>（攻 10）：每 7 次攻击震晕周围 1.6 格内敌人 2 秒</div><div><b>双股剑</b>（攻 6）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）；吕蒙专属：君子剑与小人剑必定同时触发</div><div><b>青釭剑</b>（攻 7）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）；黄盖专属：必定触发小人剑，伤害 400%</div><div><b>倚天剑</b>（攻 9）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</div><div><b>莫邪</b>（攻 9）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</div><div><b>干将</b>（攻 9）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</div><div><b>七星剑</b>（攻 8）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</div><div><b>巨阙剑</b>（攻 4）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</div><div><b>龙泉剑</b>（攻 5）：每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</div><div><b>长剑</b>（攻 3）：每 8 次普攻触发小人剑：目标受 200% 攻击力并减速 30% 持续 2 秒</div><div><b>铁剑</b>（攻 3）：每 8 次普攻触发君子剑：目标及周围 1 格各受 100% 攻击力</div><div><b>独孤九剑</b>（攻 9）：击杀敌人后召唤飞剑横穿战场：每个敌人 100% 攻击力；累计 9 剑后冷却 10 秒</div></div></details>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>15 帧 / 750ms</td><td>1.33</td><td>8.0</td><td class="l">主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>12 帧 / 600ms</td><td>1.67</td><td>11.7</td><td class="l">主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>10 帧 / 500ms</td><td>2.00</td><td>18.0</td><td class="l">主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<div class="card" id="huangzu">
+<div class="hero-head"><h2>18. 黄祖</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">弓 · 射程 3 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐（最前 4 名箭雨）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 3 格（+出手半格）；默认武器：<b>霸王弓</b>（弓 · 攻击力 6）</div>
+</div>
+<div class="block"><b class="t">主动技能「箭雨」· 每 5 次命中普攻触发</b>
+<div>射程内最前 4 名敌人各受 120% 攻击力</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">纯输出</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：射程内最前 4 名敌人各受 7 伤害</div>
+<div class="small">满级（Lv3）当前数值：射程内最前 4 名敌人各受 10 伤害</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">默认武器（3 级将无专属，可同类换装）「霸王弓」</b>
+<div><b>界面简短说明：</b>每次攻击 50% 概率弹射：对 1.5 格内最靠前的另一名敌人造成 70% 攻击力</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每击中一个单位，有50%概率弹射一次（原版原文：弹向 1.5 格内另一名敌人、70% 攻击力为工作默认；候选多人时优先最靠前的敌人，WD-144）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>每射中 1 个敌人 50% 弹射一次：弹向 1.5 格内另一名敌人，70% 攻击力</div>
+<details><summary>同类可换装武器（8 件）：落日弓、诸葛连弩、射雕弓、铁胎弓、神臂弓、落月弓、角弓、长弓</summary>
+<div class="small"><div><b>落日弓</b>（攻 6）：目标越远伤害越高：每远 1 格 +5%，最高 +50%；黄忠专属：每 6 次命中充能 1 支贯日箭</div><div><b>诸葛连弩</b>（攻 6）：每 10 次射击连射 10 支火箭：每支 60% 攻击力并灼烧 2 秒</div><div><b>射雕弓</b>（攻 4）：每次攻击 10% 概率放出老鹰：沿敌人来路飞 3 格，碰到的敌人各受 100% 攻击力</div><div><b>铁胎弓</b>（攻 5）：每次攻击 10% 概率放出火龙：点燃前方 2 格路径 3 秒，每秒 30% 攻击力灼烧</div><div><b>神臂弓</b>（攻 5）：连续攻击同一目标：每次攻速 +15%，最多 6 层，换目标清零</div><div><b>落月弓</b>（攻 4）：射中后月光笼罩：5 秒后受最大生命 30% 的伤害；目标 2 格内攻速 +10%，1 格内 +20%</div><div><b>角弓</b>（攻 3）：连续攻击同一目标：每次攻速 +5%，最多 8 层，换目标清零</div><div><b>长弓</b>（攻 2）：攻击距离 +0.5 格</div></div></details>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>18 帧 / 900ms</td><td>1.11</td><td>6.7</td><td class="l">射程内最前 4 名敌人各受 7 伤害</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>14 帧 / 700ms</td><td>1.43</td><td>10.0</td><td class="l">射程内最前 4 名敌人各受 8 伤害</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>11 帧 / 550ms</td><td>1.82</td><td>16.4</td><td class="l">射程内最前 4 名敌人各受 10 伤害</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<div class="card" id="mazhong">
+<div class="hero-head"><h2>19. 马忠</h2>
+<span class="chip" style="border-color:#8a5ac2;color:#4a2a75;background:#f3ecfb;font-weight:700">紫 · 最高 Lv3</span>
+<span class="chip">弓 · 射程 3 格</span>
+<span class="chip">13 将 v3</span>
+<span class="chip">定位：攻伐 + 轻功能（连射 + 减速）</span></div>
+<div class="grid2">
+<div class="block"><b class="t">普攻</b>
+<div>方式：单体；射程 3 格（+出手半格）；默认武器：<b>诸葛连弩</b>（弓 · 攻击力 6）</div>
+</div>
+<div class="block"><b class="t">主动技能「连珠箭」· 每 5 次命中普攻触发</b>
+<div>主目标连射四箭，每箭 90% 攻击力；之后减速 20% 持续 1 秒</div>
+<div class="muted">控制 / 功能标签：<span class="tag ctl">减速 20% · 1 秒</span></div>
+<div class="small" style="margin-top:4px">Lv1 当前数值：主目标连射 4 箭，每箭 5 伤害；之后减速 20% 持续 1 秒</div>
+<div class="small">满级（Lv3）当前数值：主目标连射 4 箭，每箭 8 伤害；之后减速 20% 持续 1 秒</div>
+</div>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">默认武器（3 级将无专属，可同类换装）「诸葛连弩」</b>
+<div><b>界面简短说明：</b>每 10 次射击连射 10 支火箭：优先分给最靠前的敌人（每名最多 3 支），每支 60% 攻击力并灼烧 2 秒</div>
+<div class="muted" style="margin-top:3px"><b>完整追溯说明：</b>每射击10次，会射出10支火箭（原版原文；分给射程内最靠前的敌人、每名最多 3 支、每支 60% 攻击力并灼烧 2 秒为工作默认）</div>
+<div class="small" style="margin-top:4px"><b>武器技能：</b>每射击 10 次连射 10 支火箭，分给射程内最靠前的敌人（每名最多 3 支），每支 60% 攻击力并灼烧 2 秒</div>
+<details><summary>同类可换装武器（8 件）：落日弓、霸王弓、射雕弓、铁胎弓、神臂弓、落月弓、角弓、长弓</summary>
+<div class="small"><div><b>落日弓</b>（攻 6）：目标越远伤害越高：每远 1 格 +5%，最高 +50%；黄忠专属：每 6 次命中充能 1 支贯日箭</div><div><b>霸王弓</b>（攻 6）：每次攻击 50% 概率弹射：对 1.5 格内最靠前的另一名敌人造成 70% 攻击力</div><div><b>射雕弓</b>（攻 4）：每次攻击 10% 概率放出老鹰：沿敌人来路飞 3 格，碰到的敌人各受 100% 攻击力</div><div><b>铁胎弓</b>（攻 5）：每次攻击 10% 概率放出火龙：点燃前方 2 格路径 3 秒，每秒 30% 攻击力灼烧</div><div><b>神臂弓</b>（攻 5）：连续攻击同一目标：每次攻速 +15%，最多 6 层，换目标清零</div><div><b>落月弓</b>（攻 4）：射中后月光笼罩：5 秒后受最大生命 30% 的伤害；目标 2 格内攻速 +10%，1 格内 +20%</div><div><b>角弓</b>（攻 3）：连续攻击同一目标：每次攻速 +5%，最多 8 层，换目标清零</div><div><b>长弓</b>（攻 2）：攻击距离 +0.5 格</div></div></details>
+</div>
+<div class="block" style="margin-top:10px"><b class="t">逐级数值（默认武器 · 白色品质 · 无天赋）</b>
+<table class="lvtable"><tr><th>等级</th><th>升到本级需击杀经验</th><th>攻击力</th><th>攻击间隔（帧 / ms）</th><th>攻速（次/秒）</th><th>普攻 DPS</th><th class="l">主动技能当前数值</th></tr>
+<tr><td>Lv1</td><td>—</td><td>6</td><td>18 帧 / 900ms</td><td>1.11</td><td>6.7</td><td class="l">主目标连射 4 箭，每箭 5 伤害；之后减速 20% 持续 1 秒</td></tr>
+<tr><td>Lv2</td><td>20 点击杀经验（10×2）</td><td>7</td><td>14 帧 / 700ms</td><td>1.43</td><td>10.0</td><td class="l">主目标连射 4 箭，每箭 6 伤害；之后减速 20% 持续 1 秒</td></tr>
+<tr><td>Lv3</td><td>30 点击杀经验（10×3）</td><td>9</td><td>11 帧 / 550ms</td><td>1.82</td><td>16.4</td><td class="l">主目标连射 4 箭，每箭 8 伤害；之后减速 20% 持续 1 秒</td></tr>
+</table>
+<div class="small muted">升级规则：击杀 +1.0 经验、助攻 +0.1 经验；从 N 级升到 N+1 级需要 10×N 点经验（升满共 30 杀）。</div>
+</div>
+</div>
+<h2>三、附录：41 件武器效果（当前配置）</h2>
+<table><tr><th>武器</th><th>类</th><th>攻</th><th>专属</th><th class="l">界面简短说明（short）</th></tr>
+<tr><td><b>龙胆亮银枪</b><br><span class="muted">longdan</span></td><td>枪</td><td>10</td><td>赵云</td><td class="l">每次攻击 10% 概率召唤飞枪，每个敌人受 60% 攻击力伤害；赵云专属：每击杀 6 名敌人触发「枪出如龙」</td></tr>
+<tr><td><b>丈八蛇矛</b><br><span class="muted">zhangba</span></td><td>矛（戟）</td><td>9</td><td>张飞</td><td class="l">攻击伤害 +50%；张飞专属：满 5 级后，阿斗危急时召唤雷蛇毁灭全场敌人（每局 1 次）</td></tr>
+<tr><td><b>虎头湛金枪</b><br><span class="muted">hutou</span></td><td>枪</td><td>6</td><td>马超</td><td class="l">首击 20% 概率戳出 3 个枪阵：共 300% 攻击力并眩晕 0.5 秒；马超专属：每 8 次命中召唤枪阵阻拦敌人 5 秒</td></tr>
+<tr><td><b>青龙偃月刀</b><br><span class="muted">qinglong</span></td><td>刀</td><td>10</td><td>关羽</td><td class="l">击杀敌人进入「单骑」：攻击与攻速 +15%，持续 5 秒，每多杀 1 名 +5 秒（最长 15 秒）</td></tr>
+<tr><td><b>落日弓</b><br><span class="muted">luori</span></td><td>弓</td><td>6</td><td>黄忠</td><td class="l">目标越远伤害越高：每远 1 格 +5%，最高 +50%；黄忠专属：每 6 次命中充能 1 支贯日箭</td></tr>
+<tr><td><b>轩辕剑</b><br><span class="muted">xuanyuan</span></td><td>剑</td><td>10<br><span class="muted">工作默认</span></td><td>刘备</td><td class="l">每 7 次攻击震晕周围 1.6 格内敌人 2 秒</td></tr>
+<tr><td><b>方天画戟</b><br><span class="muted">fangtian</span></td><td>矛（戟）</td><td>10</td><td>吕布</td><td class="l">攻击时 25% 概率将敌人挑起砸地：造成 5 倍伤害，落点 1 格内敌人砸倒 0.5 秒；吕布专属：几率 35%，被挑起的敌人也砸倒</td></tr>
+<tr><td><b>铁锤</b><br><span class="muted">langya</span></td><td>锤</td><td>4</td><td>典韦</td><td class="l">攻击时 10% 概率狼嚎：周围 1.5 格友军攻速 +20%，持续 10 秒；典韦专属：几率 20%，攻速与攻击力各 +20%，自己也享受</td></tr>
+<tr><td><b>钩镰枪</b><br><span class="muted">gouliang</span></td><td>枪</td><td>4</td><td>张辽</td><td class="l">首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）；张辽专属：几率 40%，并往回拖 0.5 格</td></tr>
+<tr><td><b>双股剑</b><br><span class="muted">shuanggu</span></td><td>剑</td><td>6</td><td>吕蒙</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）；吕蒙专属：君子剑与小人剑必定同时触发</td></tr>
+<tr><td><b>梨花枪</b><br><span class="muted">lihua</span></td><td>枪</td><td>6</td><td>李典</td><td class="l">击杀敌人后飞出 8 朵梨花：随机打 8 个敌人，每朵 50% 攻击力；李典专属：追踪最靠前 8 名，每朵 80% 攻击力</td></tr>
+<tr><td><b>青釭剑</b><br><span class="muted">qinggang</span></td><td>剑</td><td>7</td><td>黄盖</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）；黄盖专属：必定触发小人剑，伤害 400%</td></tr>
+<tr><td><b>大戟</b><br><span class="muted">daji</span></td><td>矛（戟）</td><td>4</td><td>—</td><td class="l">攻击距离 +1 格</td></tr>
+<tr><td><b>铁蒺藜骨朵</b><br><span class="muted">tiejili</span></td><td>锤</td><td>5</td><td>—</td><td class="l">10% 概率眩晕目标 0.8 秒（将/Boss 0.4 秒）</td></tr>
+<tr><td><b>点钢枪</b><br><span class="muted">diangang</span></td><td>枪</td><td>5</td><td>—</td><td class="l">击杀敌人后攻速 +50%，持续 2 秒（不叠加）</td></tr>
+<tr><td><b>长枪</b><br><span class="muted">changqiang</span></td><td>枪</td><td>3<br><span class="muted">工作默认</span></td><td>—</td><td class="l">每 6 次普攻：额外刺穿身后 1 名敌人，造成 80% 攻击力伤害</td></tr>
+<tr><td><b>铁枪</b><br><span class="muted">tieqiang</span></td><td>枪</td><td>3<br><span class="muted">工作默认</span></td><td>—</td><td class="l">每 7 次普攻：追加 150% 攻击力重击</td></tr>
+<tr><td><b>倚天剑</b><br><span class="muted">yitian</span></td><td>剑</td><td>9</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>莫邪</b><br><span class="muted">moye</span></td><td>剑</td><td>9</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>干将</b><br><span class="muted">ganjiang</span></td><td>剑</td><td>9</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>龙渊剑</b><br><span class="muted">longyuan</span></td><td>剑</td><td>6</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>七星剑</b><br><span class="muted">qixingJ</span></td><td>剑</td><td>8</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>巨阙剑</b><br><span class="muted">juque</span></td><td>剑</td><td>4</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>龙泉剑</b><br><span class="muted">longquan</span></td><td>剑</td><td>5</td><td>—</td><td class="l">每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）</td></tr>
+<tr><td><b>长剑</b><br><span class="muted">changjian</span></td><td>剑</td><td>3<br><span class="muted">工作默认</span></td><td>—</td><td class="l">每 8 次普攻触发小人剑：目标受 200% 攻击力并减速 30% 持续 2 秒</td></tr>
+<tr><td><b>铁剑</b><br><span class="muted">tiejian</span></td><td>剑</td><td>3<br><span class="muted">工作默认</span></td><td>—</td><td class="l">每 8 次普攻触发君子剑：目标及周围 1 格各受 100% 攻击力</td></tr>
+<tr><td><b>独孤九剑</b><br><span class="muted">dugu</span></td><td>剑</td><td>9</td><td>—</td><td class="l">击杀敌人后召唤飞剑横穿战场：每个敌人 100% 攻击力；累计 9 剑后冷却 10 秒</td></tr>
+<tr><td><b>霸王弓</b><br><span class="muted">bawang</span></td><td>弓</td><td>6</td><td>—</td><td class="l">每次攻击 50% 概率弹射：对 1.5 格内最靠前的另一名敌人造成 70% 攻击力</td></tr>
+<tr><td><b>诸葛连弩</b><br><span class="muted">zhuge</span></td><td>弓</td><td>6</td><td>—</td><td class="l">每 10 次射击连射 10 支火箭：每支 60% 攻击力并灼烧 2 秒</td></tr>
+<tr><td><b>射雕弓</b><br><span class="muted">shendiao</span></td><td>弓</td><td>4</td><td>—</td><td class="l">每次攻击 10% 概率放出老鹰：沿敌人来路飞 3 格，碰到的敌人各受 100% 攻击力</td></tr>
+<tr><td><b>铁胎弓</b><br><span class="muted">tietai</span></td><td>弓</td><td>5</td><td>—</td><td class="l">每次攻击 10% 概率放出火龙：点燃前方 2 格路径 3 秒，每秒 30% 攻击力灼烧</td></tr>
+<tr><td><b>神臂弓</b><br><span class="muted">shenbi</span></td><td>弓</td><td>5</td><td>—</td><td class="l">连续攻击同一目标：每次攻速 +15%，最多 6 层，换目标清零</td></tr>
+<tr><td><b>落月弓</b><br><span class="muted">luoyue</span></td><td>弓</td><td>4</td><td>—</td><td class="l">射中后月光笼罩：5 秒后受最大生命 30% 的伤害；目标 2 格内攻速 +10%，1 格内 +20%</td></tr>
+<tr><td><b>角弓</b><br><span class="muted">jiao</span></td><td>弓</td><td>3</td><td>—</td><td class="l">连续攻击同一目标：每次攻速 +5%，最多 8 层，换目标清零</td></tr>
+<tr><td><b>长弓</b><br><span class="muted">changgong</span></td><td>弓</td><td>2<br><span class="muted">工作默认</span></td><td>—</td><td class="l">攻击距离 +0.5 格</td></tr>
+<tr><td><b>古锭刀</b><br><span class="muted">guding</span></td><td>刀</td><td>6</td><td>—</td><td class="l">首次攻击某敌人得 1 个馒头</td></tr>
+<tr><td><b>虎啸战刀</b><br><span class="muted">huxiao</span></td><td>刀</td><td>7</td><td>—</td><td class="l">每次攻击 10% 概率虎啸：周围 1.5 格友军攻速 +30%，持续 10 秒</td></tr>
+<tr><td><b>七星刀</b><br><span class="muted">qixing</span></td><td>刀</td><td>8</td><td>—</td><td class="l">每次攻击 10% 概率流星雨：目标周围 1.5 格内敌人各受 100% 攻击力</td></tr>
+<tr><td><b>三尖刀</b><br><span class="muted">santian</span></td><td>刀</td><td>4</td><td>—</td><td class="l">每 10 次攻击释放刀气：同一直线 2 格内敌人各受 100% 攻击力</td></tr>
+<tr><td><b>长刀</b><br><span class="muted">changdao</span></td><td>刀</td><td>3<br><span class="muted">工作默认</span></td><td>—</td><td class="l">每 6 次普攻：追加 150% 攻击力重击</td></tr>
+<tr><td><b>铁刀</b><br><span class="muted">tiedao</span></td><td>刀</td><td>3<br><span class="muted">工作默认</span></td><td>—</td><td class="l">每 7 次普攻：追加 200% 攻击力重击</td></tr>
+</table>
+<div class="note small"><b>证据与边界：</b>本页所有数值来自当前仓库配置（Node 直接 require，不是手抄）：<code>config/units.js</code>（HEROES / WEAPONS / HERO_SKILLS / HERO_CD / heroExpStep）、<code>core/battle.js</code>（unitStats / skillDescFor）。<code>npm run lint</code>、<code>npm test</code>、<code>npm run sim</code> 结果见 <code>21</code> 号文档第四十六节与 <code>78</code> 号文档第 8 节。仅电脑验证；微信开发者工具与真手机未跑。</div>
+<div class="foot small muted">生成脚本：<code>.workbuddy/shots/gen-19-overview.js</code>；规则真源：<code>minigame/src/config/units.js</code>；规则文档：<code>docs/02-需求/21-核心循环与对战规则.md</code> 第四十六节。</div>
+</div></body></html>

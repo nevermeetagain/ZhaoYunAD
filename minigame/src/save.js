@@ -1,10 +1,10 @@
 'use strict';
 // 本地存档读取。字段迁移由 meta.normalize 统一负责；这里只做 JSON 解析和版本保护。
 var KEY = 'zyad_save';
-var VERSION = 3;
+var VERSION = 4;
 
 function defaults() {
-  return { v: VERSION, coins: 600, stars: 0, plays: 0, wins: 0, bestWave: 0 };
+  return { v: VERSION, coins: 0, stars: 0, plays: 0, wins: 0, bestWave: 0 };
 }
 
 function load(platform) {

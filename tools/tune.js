@@ -5,13 +5,12 @@
 var cfg = require('../minigame/src/config/index.js');
 var Battle = require('../minigame/src/core/battle.js').Battle;
 
-var W = cfg.enemies.WAVES, E = cfg.enemies.ENEMIES, eco = cfg.eco;
+var W = cfg.enemies.WAVES, eco = cfg.eco;
 var MAX_TICKS = 60000;     // 50 分钟还没分出胜负就算没打完
 // 开跑前把配置存一份，每档跑完原样恢复
-var SNAP = JSON.parse(JSON.stringify({ W: W, E: E, eco: eco }));
+var SNAP = JSON.parse(JSON.stringify({ W: W, eco: eco }));
 function reset() {
   copy(SNAP.W, W);
-  copy(SNAP.E, E);
   copy(SNAP.eco, eco);
 }
 function copy(from, to) {
@@ -66,11 +65,11 @@ function show(label, r) {
 var matches = parseInt(process.argv[2], 10) || 30;
 // 第三个参数可以只跑名字里带这些词的几项，用逗号隔开，例如：node tools/tune.js 200 现状,搭档
 var only = (process.argv[3] || '').split(',').filter(function (s) { return s; });
-var weights = eco.itemWeights;
+var weights = eco.rollWeights;
 var variants = [
   ['现状', function () {}],
-  ['每级生命 1', function () { E.zei.hpPerLevel = 1; }],
-  ['每级生命 3', function () { E.zei.hpPerLevel = 3; }],
+  ['每级生命 1', function () { W.hpPerLevel = 1; }],
+  ['每级生命 3', function () { W.hpPerLevel = 3; }],
   ['每波生命 +16%', function () { W.hpStepPct = 16; }],
   ['每波生命 +28%', function () { W.hpStepPct = 28; }],
   ['每波再多 1 只', function () { W.countStep = 2; }],

@@ -79,8 +79,8 @@ SCREENS.forEach(function (s) {
   check(p + '题字在顶栏之下、段位与星槽依次在下',
     T.y - T.brushSize * 0.5 >= top + hh * SC - 1 && T.rankY > T.y && T.starY > T.rankY && T.starY + T.starSize <= T.bottom + 1,
     { title: T.y, brushSize: T.brushSize, rank: T.rankY, star: T.starY, top: top + hh * SC, bottom: T.bottom });
-  check(p + '五格星槽：5 颗、大尺寸（≥24 单位）、间距为正',
-    T.starCount === 5 && T.starSize >= 24 * SC && T.starGap > T.starSize,
+  check(p + '星槽：3 颗（每级 3 星）、大尺寸（≥24 单位）、间距为正',
+    T.starCount === 3 && T.starSize >= 24 * SC && T.starGap > T.starSize,
     { count: T.starCount, size: T.starSize, gap: T.starGap });
   // 5. 棋盘在星槽与按钮之间，四角不出画布
   var qL = W / 2 + HG.board.bl[0] * SC, qR = W / 2 + HG.board.tr[0] * SC;
@@ -96,29 +96,64 @@ SCREENS.forEach(function (s) {
     S.w > 0 && inScreen(S, W, Hh),
     { start: S, boardBottom: B.bottom });
 
-  // 7. 按钮右侧没有任何东西（新版没有桃园结义印章）：按钮右缘到画布右缘之间无其它入口
-  check(p + '开始按钮右侧没有印章/其它入口',
+  // 7. 开始按钮本体不被底栏入口压住：底部三枚入口都在按钮下方，且按钮右缘不压底栏入口
+  check(p + '开始按钮不被底栏入口压住',
     S.x + S.w < W && [RK.hit, BG.hit].every(function (r) { return r.y >= S.y + S.h - 1; }) &&
     !overlap({ x: S.x + S.w, y: S.y, w: 40 * SC, h: S.h }, RK.hit) &&
     !overlap({ x: S.x + S.w, y: S.y, w: 40 * SC, h: S.h }, BG.hit),
     { startRight: S.x + S.w, rank: RK.hit, bag: BG.hit });
 
-  // 8. 底部入口：排行榜在左下、武器背包在右下、互不重叠、都在按钮下方
-  check(p + '排行榜左下 / 武器背包右下，互不重叠且在按钮下方',
-    RK.cx < W * 0.3 && BG.cx > W * 0.7 && !overlap(RK.hit, BG.hit) &&
+  // 8. 底部入口（2026-12-20 按原版取消天赋树）：两枚 logo（排行榜左下 / 武将配置右下）互不重叠、都在按钮下方，
+  //    名字统一在 logo 下方。原版首页只有这两个入口，天赋几何字段保留仅供第二版恢复。
+  check(p + '排行榜左下 / 武将配置右下，互不重叠且在按钮下方，名字在 logo 下方（按原版无天赋入口）',
+    RK.cx < W * 0.3 && BG.cx > W * 0.7 &&
+    !overlap(RK.hit, BG.hit) &&
     RK.hit.y >= S.y + S.h - 1 && BG.hit.y >= S.y + S.h - 1 &&
-    BG.textY > BG.cy + BG.size * 0.3,
+    RK.textY > RK.cy + RK.size * 0.3 && BG.textY > BG.cy + BG.size * 0.3,
     { rank: RK, bag: BG });
 
-  // 9. 所有可点击入口判定区都在屏内（头像 / 设置 / 公告 / 买体力 / 开始 / 排行榜 / 武器背包）
-  var hits = [hd.avatar.hit, hd.gear.hit, hd.notice.hit, hd.plus.hit, S, RK.hit, BG.hit];
-  check(p + '7 个入口判定区全部在屏内',
+  // 9. 所有可点击入口判定区都在屏内（头像 / 设置 / 公告 / 买体力 / 开始 / 排行榜 / 武将配置 / 技能 / 桃园结义）
+  var hits = [hd.avatar.hit, hd.gear.hit, hd.notice.hit, hd.plus.hit, S, RK.hit, BG.hit, G.skills.hit, G.taoyuan.hit];
+  check(p + '9 个入口判定区全部在屏内',
     hits.every(function (r) { return inScreen(r, W, Hh); }),
     hits);
+  // 9b. 技能入口（左）与桃园竖签（右）严格左右对称、夹在开始按钮两侧且都与按钮留空隙，
+  //     最大 scale=1.12 下桃园结义不再压到开始游戏（2026-12-20 修复）
+  var SK = G.skills, TY = G.taoyuan;
+  check(p + '技能/桃园竖签左右对称、都不压开始按钮、不压底部入口、不出左右边',
+    Math.abs(SK.x + SK.w / 2 + TY.x + TY.w / 2 - W) < 0.01 &&
+    SK.y === TY.y && SK.w === TY.w && SK.h === TY.h &&
+    SK.hit.x + SK.hit.w < S.x && S.x + S.w < TY.hit.x &&
+    !overlap(SK.hit, S) && !overlap(TY.hit, S) &&
+    !overlap(SK.hit, RK.hit) && !overlap(TY.hit, BG.hit) && !overlap(TY.hit, RK.hit) && !overlap(SK.hit, BG.hit) &&
+    SK.hit.x >= 0 && TY.hit.x + TY.hit.w <= W,
+    { skills: SK.hit, taoyuan: TY.hit, start: S, taoyuanX: TY.x, startRight: S.x + S.w });
 
-  // 10. 最下沿内容（版本文案 / 底栏 / 判定区）不出屏、不进底部安全区
+  // 9c. 排行榜 / 武将配置 两枚 logo 尺寸一致、重心同高（天赋几何字段保留仅供第二版恢复，不作可见入口断言）
+  var FTc = HG.footer;
+  check(p + '排行榜 / 武将配置 logo 同尺寸、同重心线（按原版两入口）',
+    RK.size === BG.size &&
+    Math.abs(RK.size - FTc.iconSize * SC) < 1e-6 &&
+    Math.abs(RK.cy - BG.cy) < 0.01,
+    { rankSize: RK.size, bagSize: BG.size, rankCy: RK.cy, bagCy: BG.cy });
+  check(p + '两枚底栏标签同 y 同字号、都在各自 logo 下方，且不与底部版本文案重叠',
+    RK.textY === BG.textY &&
+    RK.textSize === BG.textSize &&
+    RK.textY > RK.cy + RK.size * 0.3 &&
+    Math.abs(RK.textY - (G.footer.top + FTc.labelDY * SC)) < 0.01 &&
+    G.version.y - G.version.size * 0.5 > RK.textY + RK.textSize * 0.5 + 2 * SC,
+    { rankText: RK.textY, bagText: BG.textY, size: RK.textSize, version: G.version });
+  // 9d. 开始游戏 / 技能 / 桃园结义 三个按钮重心在同一水平线上
+  var startCy = S.y + S.h / 2, skillCy = SK.y + SK.h / 2, tyCy = G.taoyuan.y + G.taoyuan.h / 2;
+  check(p + '开始游戏 / 技能 / 桃园结义 三按钮重心同一水平线',
+    Math.abs(startCy - skillCy) < 0.01 && Math.abs(startCy - tyCy) < 0.01 && SK.h === G.taoyuan.h,
+    { startCy: startCy, skillCy: skillCy, tyCy: tyCy });
+
+  // 10. 最下沿内容（版本文案 / 底栏 / 标签 / 判定区）不出屏、不进底部安全区
   var bottomMost = Math.max(
-    RK.hit.y + RK.hit.h, BG.hit.y + BG.hit.h, G.footer.bottom,
+    RK.hit.y + RK.hit.h, BG.hit.y + BG.hit.h,
+    G.skills.hit.y + G.skills.hit.h, G.taoyuan.hit.y + G.taoyuan.hit.h, G.footer.bottom,
+    RK.textY + RK.textSize * 0.55, BG.textY + BG.textSize * 0.55,
     G.version.y + G.version.size * 0.5, RK.cy + RK.size * 0.6);
   check(p + '最下沿内容在底部安全区之上',
     bottomMost <= Hh - s.safeBottom + 1.5,
@@ -173,7 +208,7 @@ var need = {
   board: ['h', 'cyInBlock', 'rows', 'cols', 'colU', 'rowV', 'tl', 'tr', 'br', 'bl', 'line', 'lineColor', 'tile', 'tileEdge',
     'mat', 'matColor', 'matLine', 'dou', 'canopy', 'zhaoyun', 'spear', 'rider', 'bushL', 'bushR', 'bushFill', 'bushLine', 'bushDark'],
   start: ['h', 'w', 'btnH', 'btnDY', 'textDX', 'textSize', 'boltDX', 'boltW', 'boltH'],
-  footer: ['h', 'iconDY', 'rankCx', 'rankSize', 'rankRatio', 'bagCxFromRight', 'bagSize', 'bagTextDY', 'bagTextSize'],
+  footer: ['h', 'iconDY', 'iconSize', 'rankCx', 'bagCxFromRight', 'labelDY', 'labelSize', 'tagSide', 'tagW', 'tagH'],
   gap: ['title', 'board', 'start', 'footer'],
   version: ['dy', 'size'],
   root: ['topPad', 'minScale', 'maxScale', 'slack', 'margin']
@@ -191,6 +226,14 @@ check('board.rowV / colU 是 4 个递增值（3 行 3 列分界），quad 四角
   HG.board.colU.length === 4 && HG.board.colU[0] === 0 && HG.board.colU[3] === 1 &&
   HG.board.tl[0] < 0 && HG.board.tr[0] > 0 && HG.board.bl[1] > 0 && HG.board.tl[1] < 0,
   { rowV: HG.board.rowV, colU: HG.board.colU });
+
+// 2026-12-26 实机首页视频对照：长枪必须握在赭色「赵」字右缘（不悬在「赵」「云」之间）
+var ZY = HG.board.zhaoyun, SP = HG.board.spear;
+var zhaoCx = ZY.dx - ZY.gap / 2, yunCx = ZY.dx + ZY.gap / 2;
+var shaftX = SP.bx + (SP.tx - SP.bx) * (SP.by - ZY.dy) / (SP.by - SP.ty);
+check('首页长枪在「赵」字右半握持（不落在「赵」「云」字间空隙、不压「云」）',
+  shaftX > zhaoCx + ZY.size * 0.15 && shaftX < zhaoCx + ZY.size * 0.65 && shaftX < yunCx - ZY.size * 0.5,
+  { zhaoCx: zhaoCx, yunCx: yunCx, shaftX: shaftX });
 
 console.log('\n首页几何基准：' + passed + ' 条通过，' + failed + ' 条失败');
 process.exit(failed ? 1 : 0);

@@ -71,25 +71,58 @@ WechatPlatform.prototype.storageSet = function (key, value) {
   try { wx.setStorageSync(key, value); return true; } catch (e) { return false; }
 };
 
+// 后台地图轮换配置（启停 + 顺序）：原型没有服务端，约定读取本地存储键 zyad_map_rotation 的 JSON；
+// 以后接真实后台时，只需要在这个函数里 wx.request 拉取并把返回 JSON 交给上层（其余代码不用改）。
+WechatPlatform.prototype.getMapRotationConfig = function () {
+  try { return wx.getStorageSync('zyad_map_rotation') || null; } catch (e) { return null; }
+};
+
 WechatPlatform.prototype.vibrate = function () {
   try { wx.vibrateShort({ type: 'light' }); } catch (e) { /* 不支持就算了 */ }
 };
 
 // 分享：只提供中性的转发入口，不带任何奖励（微信禁止用奖励诱导分享）。
 WechatPlatform.prototype.setupShare = function (title) {
+  var self = this;
   this.shareTitle = title;
+  this.shareQuery = '';
   try {
     wx.showShareMenu({ withShareTicket: false, menus: ['shareAppMessage'] });
-    wx.onShareAppMessage(function () { return { title: title }; });
+    wx.onShareAppMessage(function () { return { title: self.shareTitle || title, query: self.shareQuery || '' }; });
   } catch (e) { /* 低版本基础库不支持 */ }
 };
 
-// 只提供中性转发，不承诺体力、刀币或道具奖励。
-WechatPlatform.prototype.share = function (title) {
+// 分享可带 query（好友约战码 / 应战结果码）；query 全是 ASCII，直接放在启动参数里。
+WechatPlatform.prototype.share = function (title, query) {
   try {
-    wx.shareAppMessage({ title: title || this.shareTitle || '守阿斗：文字合成守城' });
+    this.shareQuery = query || '';
+    wx.shareAppMessage({ title: title || this.shareTitle || '守阿斗：文字合成守城', query: this.shareQuery });
     return true;
   } catch (e) { return false; }
+};
+
+// 启动参数（好友从分享卡片点进来时带 duel=约战码 / duelres=应战结果码）
+WechatPlatform.prototype.getLaunchQuery = function () {
+  var q = null, i, out = {};
+  try { q = wx.getLaunchOptionsSync ? wx.getLaunchOptionsSync().query : null; } catch (e) { q = null; }
+  if (q && typeof q === 'object') {
+    for (i in q) if (Object.prototype.hasOwnProperty.call(q, i)) out[i] = q[i];
+  }
+  return out;
+};
+
+// 真人匹配钩子：当前原型没有服务端匹配池，按约定等满 timeoutMs 后回调 null，
+// 由 game.js 落到"相同地图、同段位镜像"。以后接上服务端只要在这里回调真实对手即可。
+WechatPlatform.prototype.findRealMatch = function (opts, cb) {
+  var ms = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0;
+  setTimeout(function () { cb(null); }, ms);
+};
+
+// 激励视频占位：当前原型未接广告位，直接回调成功；adReady=false 时界面不显示任何广告入口。
+// 2026-12-28 审查 E3：真正接入微信激励视频后，再把 adReady 置 true 并替换 showAd。
+WechatPlatform.prototype.adReady = false;
+WechatPlatform.prototype.showAd = function (cb) {
+  if (cb) cb(true);
 };
 
 WechatPlatform.prototype.copyText = function (text) {

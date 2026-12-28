@@ -5,9 +5,11 @@ var enemies = require('./enemies.js');
 var maps = require('./maps.js');
 var eco = require('./economy.js');
 var meta = require('./meta.js');
+var skills = require('./skills.js');
 var homeLayout = require('./home-layout.js');
+var talents = require('./talents.js');
 
-var CONFIG_VERSION = '0.4.0';
+var CONFIG_VERSION = '0.6.58';
 
 // 每种攻击方式一个编号，从 0 开始不重复（电脑算格子覆盖率时用它做缓存下标）
 var coverId = 0;
@@ -25,7 +27,10 @@ module.exports = {
   enemies: enemies,
   eco: eco,
   meta: meta,
+  skills: skills,
+  talents: talents,
   homeLayout: homeLayout,
   MAP_ORDER: maps.MAP_ORDER,
-  MAPS: maps.MAPS
+  MAPS: maps.MAPS,
+  MAP_ROTATION: maps.MAP_ROTATION
 };

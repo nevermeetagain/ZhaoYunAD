@@ -128,6 +128,21 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
+  // 3 棋盘上的同级小兵先合成（2026-12-28 审查 C6：AI 之前只合征兵栏，不合并棋盘上的两只，
+  //   导致格子被 1 级兵占满、武将和升级都出不来；先合并棋盘上的同级同种兵，腾格子也提等级）
+  if (more && issued < cfg.maxCmds) {
+    var bmerged = false, cA, cB;
+    for (cA = 0; cA < n && more && !bmerged; cA++) {
+      var ua = B.cellUnit[cA];
+      if (!ua || ua.kind !== 'troop' || ua.level >= maxLv || !B.buildable(cA)) continue;
+      for (cB = cA + 1; cB < n && more && !bmerged; cB++) {
+        var ub = B.cellUnit[cB];
+        if (!ub || ub.kind !== 'troop' || ub.type !== ua.type || ub.level !== ua.level || ub.level >= maxLv) continue;
+        if (go({ t: 'move', f: cA, c: cB })) bmerged = true;
+      }
+    }
+  }
+
   // 3 格子满了：先合成同级小兵，再铲荒地
   if (more && empties().length === 0) {
     var merged = false;
@@ -171,13 +186,13 @@ AI.prototype.decide = function (battle, bi) {
         if (free.length <= 1 && buddy2 >= 0) { more = go({ t: 'place', h: h, c: buddy2 }); continue; }
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, it.type, true) });
         free = empties();
-      } else if (it.kind === 'char' && (free.length >= 4 || benchCount() >= B.bench.length)) {
+      } else if (it.kind === 'char' && (free.length >= 2 || benchCount() >= B.bench.length)) {
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, 'dao', false) });
         free = empties();
       }
     }
-    // 空着两个以上的格子、馒头也宽裕时，放一个农民
-    if (more && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
+    // 空着两个以上的格子、馒头也宽裕时，放一个农民（2026-12-21 农民暂不做，farmerOpen=false 关闭）
+    if (more && rules.eco.farmerOpen && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
       go({ t: 'farmer', c: battle.pickCell(bi, free, 'dao', false) });
     }
   }
@@ -193,29 +208,262 @@ AI.prototype.decide = function (battle, bi) {
 module.exports = { AI: AI };
 
 };
+__m["src/config/anim.js"] = function (module, exports, require) {
+'use strict';
+// 战斗表现层的动画参数（2026-12-21 v0.6.12「文字笔画幻化武器」；2026-12-22 v0.6.16 按一手 24fps 抽帧重做）。
+// 只影响画面：时长、阶段划分、并发上限、落点同步都在这里调，不改任何规则/数值。
+// 依据：原版体验视频抽帧（见 docs/02-需求/47 逐帧表与 48 越界优化方案；实施记录见 52）。
+
+module.exports = {
+  // 同时在播的笔画动画上限（超出丢最旧，防止低端机堆积）
+  maxAnims: 32,
+  // 多目标技能：每目标 1 支、最多 8 支、默认间隔 70ms（马超虎头湛金枪技能按一手帧成对齐射，见 game.js）
+  staggerMs: 70,
+  maxMulti: 8,
+  // 命中反馈（墨溅/金爆）在飞笔抵达时才播；伤害数字仍按规则事件即时产生
+  hitSync: true,
+  // 兵种字骨架在棋盘格内的占位：box 为格子边长的比例
+  glyphBox: 0.62,
+  // v0.6.17 缺笔裁切比例（始终用同一张系统行楷字图裁切，不换字体、不用骨架重画字身）：
+  // 枪：木字旁约在字图左侧 38%，离格后只显示右侧的「仓」，回格时木旁从左侧长回；
+  // 锤：钅旁约在字图左侧 30%，摇锤/抛出期只显示右侧的「垂」，砸地后恢复整字。
+  crop: { qiangWood: 0.38, chuiJin: 0.30, maoPie: 0.30, nuGong: 0.60 },
+  // 2026-12-22 v0.6.16 格宽归一化硬约束（WD-99；单位：毫格，1 格 = 1000）
+  // 目的：起手/蓄力阶段 100% 留在源格；离格只允许细线/短弧；实体兵器有明确上限，不再跨 4~5 格压屏。
+  bounds: {
+    sourceCell: [0, 1000],
+    weaponMax: 850,       // 小兵实体兵器/箭长度上限（0.85 格）
+    lineMaxW: 60,         // 离格细线/箭杆最大视觉宽度（0.06 格）
+    heroMax: 1000,        // 武将实体兵器（金枪）基础长度上限（1.00 格）
+    bigScale: 1.10,       // 仅武将/技能放大；小兵不随 big 放大（原 1.25 → 1.10）
+    hitClamp: true,       // 命中淡出期尖端不超过目标格中心
+    // 锤（47 §6 用户自设计，保留动作语义只收敛尺寸，WD-101）
+    // 2026-12-26 v3「出手必达」（77 号文档 3.2，用户评测清单「长武器都能触碰到敌军」）：13 将近战兵器出手时的本体上限，
+    // 本体不够长的部分由细杆补到敌人字前（细杆最宽 0.045 格）。已确认 6 位仍用各自的专项上限。
+    // 2026-12-27：枪系出手延伸到「射程 2 格 + 半格出手」= 2500 毫格（持大戟/长戟类 2700），不再无限伸向远处敌人
+    //   典韦锤系是近战 1 格 + 半格，本体上限 900；剑系 1 格 + 半格，上限 1500
+    v3Body: { jian: 1500, qiang: 2500, mao: 2700, chui: 900, dao: 1900 },
+    v3ShaftW: 45,         // 细杆最大视觉宽度（0.045 格）
+    hammerMax: 600,       // 锤总长上限（0.60 格）
+    hammerHeadMax: 320,   // 锤头高上限（0.32 格）
+    // 矛（47 §6 用户自设计，保留后弯蓄力+直线穿刺与距离伤害，只收敛尺寸）
+    thrustMin: 550,       // 刺出长度下限（0.55 格）
+    thrustMax: 900,       // 刺出长度上限（0.90 格）
+    thrustMaxW: 48        // 刺出笔总宽上限（0.048 格 ≤ 0.05 格）
+  },
+  // 六个兵种 → 出手模型（WD-100；锤/矛保留 47 §6 用户自设计）
+  //   morphSlash   刀：按原版一手帧复刻——同字图拆出「撇」，绕上端旋转拉长向上甩；横折钩锚定微倾；
+  //                先长蓄力 280ms → 50ms 瞬间弹回 → 回弹同帧扫出两条细金月牙+细黑斩线；无飞行物
+  //   bowWarp      弓：整字拉弯成 W/双弧弓 + 下拉细线 → 射小号细线墨箭 → 回正
+  //   muArrow      枪：木字旁整组化作黑毛笔箭 → 脱离后原格只剩「仓」→ 穿格命中 → 木旁从左侧长回
+  //   attachedLine 骑：整字不动，从右上「一」横画末端附着伸出极细墨线（小箭头+短羽）→ 命中收回
+  //   hammer       锤：金字旁（钅）竖钩长出铁锤 → 脑后摇锤蓄力 → 抛出 → 砸地冲击环+碎土
+  //   thrust       矛：字身整体后弯蓄力 → 撇笔直线穿刺（距离越远刺得越长）→ 命中长回
+  troopKind: {
+    dao: 'morphSlash',
+    gong: 'bowWarp',
+    qiang: 'muArrow',
+    chui: 'hammer',
+    mao: 'thrust',
+    qi: 'attachedLine',
+    // 2026-12-27 用户裁决：弩兵默认轻弩；装备弩车（nuKind:'heavy'）时由 battle/game 动态改用 nuHeavy。
+    nu: 'nuLight'
+  },
+  // 2026-12-23 v0.6.23 方案 A：逻辑层结算命中用的延时表（毫秒）。
+  // core/battle.js 只读这里决定「哪一逻辑帧扣血/眩晕/击退」，保证和 animation 命中同帧；
+  // 数值必须与 stroke-geom.timelineOf(kind) 的 hitAt/total 完全一致（test/anim.js 会逐项校验）。
+  hitMs: {
+    morphSlash:   { hitAt: 330, total: 460 },
+    bowWarp:      { hitAt: 400, total: 640 },
+    muArrow:      { hitAt: 320, total: 710 },
+    attachedLine: { hitAt: 600, total: 720 },
+    hammer:       { hitAt: 560, total: 720 },
+    thrust:       { hitAt: 610, total: 1020 },
+    // 2026-12-27 弩兵（80 号设计 HTML，严格对齐）：轻弩 580ms 命中/总 900；重弩首段 560ms 命中（之后每 50ms 一段）/总 1200
+    nuLight:      { hitAt: 580, total: 900 },
+    nuHeavy:      { hitAt: 560, total: 1200 },
+    seed:         { hitAt: 540, total: 740 },
+    guanjian:     { hitAt: 620, total: 900 }
+  },
+  // 每种出手方式的时间线（毫秒）；hitAt 是飞笔/月牙/落点抵达目标的时刻（见 stroke-geom.timelineOf）
+  timeline: {
+    // 刀：一手 83.836–84.252s（约 450ms）：蓄力甩撇 280ms → 50ms 弹回（同帧出月牙）→ 余波 130ms
+    morphSlash: { warp: 280, snap: 50, settle: 50, fade: 80 },
+    // 弓（定稿 640ms）：待机 50 → 拉弯成弓 160 → 撒放 40 → 叶形头墨箭飞 150 → 命中 80 → 回正 160
+    bowWarp: { idle: 50, pull: 160, release: 40, fly: 150, hit: 80, settle: 160 },
+    // 枪（定稿 710ms）：完整枪待机 80 → 后坐蓄势 120 → 仓前冲木旁化直矛戳 120 → 顶住 90 → 拔回 100 → 木旁长回 120 → 归位 80
+    muArrow: { idle: 80, coil: 120, thrust: 120, hold: 90, retract: 100, regrow: 120, settle: 80 },
+    // 骑（定稿 720ms）：待机 80 → 字格内马旁上抬/奇上马背 130 → 马旁落地 70 → 路径上马+骑兵+长矛冲锋 320 → 回位 80 → 收尾 40
+    attachedLine: { idle: 80, lift: 130, land: 70, charge: 320, settle: 80, fade: 40 },
+    // 锤：脑后摇锤蓄力（windup 340，含左右各一次摆动）→ 抛出（throw 220）→ 砸地冲击（impact 160）
+    hammer: { windup: 340, throw: 220, impact: 160 },
+    // 矛（定稿 1020ms）：待机 60 → 整字长蓄力后仰 380 → 蓄满微颤 60 → 整字猛前倾抛出 110 → 直线穿透命中 120 → 收势 120 → 撇笔长回 130 → 归位 40
+    thrust: { idle: 60, coil: 380, hold: 60, throw: 110, hit: 120, recover: 120, regrow: 130, settle: 40 },
+    // 2026-12-27 弩兵（80 号设计 HTML）：轻弩 待机 80 → 上弦 300 → 撒放+飞行 200 → 命中 90 → 归位；重弩 待机 80 → 绞盘上弦 360 → 撒放后坐 40 → 木桩穿刺 260 → 归位
+    nuLight: { total: 900, hitAt: 580, idle: 80, load: 300, fly: 200, hit: 90 },
+    nuHeavy: { total: 1200, hitAt: 560, idle: 80, load: 360, release: 40, fly: 260, stagger: 50, knock: 2000 },
+    // 武将神兵：贴卡右缘竖直长出 → 停顿 → 向左上倾 20~35° → 离卡飞 → 命中淡出
+    seed: { grow: 200, hold: 60, tilt: 80, fly: 200, hit: 200 },
+    // 2026-12-22 原版 12 将独立分镜（见 60 号 §5.4；格宽硬约束同 bounds，辨识靠动作语义不靠体量）
+    qiji:      { total: 900, hitAt: 140 },     // 赵云·七进七出：幻象来回突进 14 次（每段分镜 900ms，整段约 2 秒）
+    qiangchurulong: { total: 920, hitAt: 600 }, // 赵云专武·枪出如龙：形态变化→赵字/火龙→600ms 路径龙焰命中，灼烧由敌方状态延续
+    roar:      { total: 620, hitAt: 120 },     // 张飞/关平·大喝：字身前震 + 三道同心震圈
+    leapslash: { total: 680, hitAt: 300 },     // 关羽/张翼·跳斩：跃起重劈 + 扇形刀气
+    rocket:    { total: 520, hitAt: 340 },     // 黄忠·火箭烈：多波火箭自上方落下
+    holy:      { total: 760, hitAt: 320 },     // 刘备·圣剑：天降金剑 + 十字光裂
+    swordrain: { total: 480, hitAt: 280 },     // 黄祖·箭雨：密集细箭，无火无击退
+    // 2026-12-23 v0.6.21 新设计 16 将的 8 个专属技能分镜（只改画面，不碰规则数值）
+    slowAll:      { total: 1100, hitAt: 300 }, // 刘备·仁德：蓝色仁德波扩散全场 + 目标减速环
+    // 2026-12-24 关羽：小兵僵直波 → 「关」字出鞘穿兵 → 回马偃月斩（命中 620ms）→ 斩印
+    warlordKill:  { total: 1260, hitAt: 620 },
+    // 2026-12-24 张飞：卡面蓄力 → 金红三环 + 卡顶「吼」（命中 260ms）
+    feiRoar:      { total: 920,  hitAt: 260 },
+    // 2026-12-24 张飞 Lv5 雷蛇：落雷劈向路径入口 → 雷蛇沿路径横扫 → 斗前爆闪（每局一次）
+    thunderSnake: { total: 1740, hitAt: 520 },
+    whirlLine:    { total: 720,  hitAt: 280 }, // 旧版张飞旋风穿刺（保留分镜，配置已改用 feiRoar）
+    skySpears:    { total: 900,  hitAt: 420 }, // 马超·漫天长矛：成群金枪从空中右侧斜插敌军
+    skyScatter:   { total: 900,  hitAt: 360 }, // 黄忠·对天散射：对天抛射后抛物线箭群落点
+    // 2026-12-25 用户确认 74 号方案：黄忠专武「贯日箭」0-450ms 蓄力 → 450-620ms 巨箭贯穿 → 620-900ms 金线淡出
+    guanjian:     { total: 900,  hitAt: 620 },
+    executeCombo: { total: 980,  hitAt: 420 }, // 吕布·旧版连招（2026-12-26 起改用 wushuang，保留分镜给旧回放/测试）
+    // 2026-12-26 13 将 v3 主动技能（77 号文档 4.2 分镜：1 帧 = 50ms）。规则层的命中时刻写在 core/battle.js castSkill，
+    // 这里的 hitAt 必须和它一致（test/v3.js 校验）；total 是整段画面时长。
+    wushuang:     { total: 1400, hitAt: 320 }, // 吕布·无双连招：三道戟月（320/520/720ms）+ 760ms 斩杀
+    cavalry:      { total: 1500, hitAt: 270 }, // 张辽·铁骑冲锋：骑兵虚影逆着敌军来路冲锋，270ms 撞到第一个
+    hammerRain:   { total: 1500, hitAt: 420 }, // 典韦·天降铁锤：每柄锤 420ms 起每 70ms 一柄
+    baiyi:        { total: 1300, hitAt: 300 }, // 吕蒙·白衣渡江：白衣蒙字掠过三站（300/360/420ms）
+    changqu:      { total: 1500, hitAt: 460 }, // 李典·长驱直入：460ms 主目标，490/530ms 两道枪影
+    kurou:        { total: 1700, hitAt: 620 }, // 黄盖·苦肉火计：620ms 火沿路径烧起
+    yanren:       { total: 1300, hitAt: 260 }, // 张苞·燕人三连刺：260/420/580ms
+    qiaobian:     { total: 1400, hitAt: 360 }, // 张郃·巧变回马枪：360ms 去程、540ms 回程、620ms 再中主目标
+    pojun:        { total: 1300, hitAt: 420 }, // 关平·破军震地：420ms 主目标、440ms 周围
+    huxiao:       { total: 1300, hitAt: 380 }, // 关兴·虎啸锁喉：380ms 一记极快的直刺
+    gongxin:      { total: 1600, hitAt: 360 }, // 马谡·攻心：360ms 起敌人转身倒退 1 格（16 帧走完）
+    jianyu:       { total: 1400, hitAt: 380 }, // 黄祖·箭雨：380ms 起每 60ms 一支
+    lianzhu:      { total: 1500, hitAt: 300 }, // 马忠·连珠箭：300/400/500/600ms 四箭
+    // 2026-12-26 武器技能（规则层在普攻命中后 540ms 落下，和神兵位出手的飞行时间一致；多段的见各条）
+    tiaoshuai:    { total: 1400, hitAt: 540 }, // 方天画戟·挑摔：540ms 5 倍伤害，710ms 落地砸倒一片
+    langhao:      { total: 1500, hitAt: 200 }, // 狼牙棒·狼嚎 / 虎啸战刀·虎啸：200ms 声波扩开，友军格子闪金边
+    swordart:     { total: 1500, hitAt: 540 }, // 剑类·君子剑 / 小人剑
+    lihua:        { total: 1600, hitAt: 660 }, // 梨花枪：660ms 起每 55ms 一朵
+    dugu:         { total: 1400, hitAt: 200 }, // 独孤九剑：200ms 起每 60ms 一个
+    firevolley:   { total: 1500, hitAt: 540 }, // 诸葛连弩：10 支火箭每 45ms 一支
+    feiqiang:     { total: 1400, hitAt: 400 }, // 龙胆亮银枪：飞枪 400ms 起每 60ms 一支
+    eagle:        { total: 2000, hitAt: 560 }, // 射雕弓：老鹰 560ms 起每 230ms 撞到一个
+    firedragon:   { total: 1500, hitAt: 300 }, // 铁胎弓：火龙点燃路径
+    ricochet:     { total: 1400, hitAt: 720 }, // 霸王弓：弹射
+    meteor:       { total: 1300, hitAt: 540 }, // 七星刀·流星雨
+    hutou:        { total: 1400, hitAt: 540 }, // 虎头湛金枪：3 个枪阵
+    gouliao:      { total: 1400, hitAt: 540 }, // 钩镰枪：钩倒
+    heavy:        { total: 1200, hitAt: 540 }, // 绿装重击
+    pierceBack:   { total: 1300, hitAt: 620 }, // 长枪：刺穿身后敌人
+    bladeWave:    { total: 1300, hitAt: 540 }, // 三尖刀·刀气
+    goldHit:      { total: 600,  hitAt: 0   }  // 古锭刀：首击得馒头
+  },
+  // 2026-12-23 v0.6.21 新设计 16 将逐将普攻分镜（只影响表现层；规则与数值仍在 config/units.js / core）。
+  // shape = 专属兵器轮廓（stroke-draw.drawWeapon）；motion = 纯几何动作族（stroke-geom.evalHeroAttack）。
+  // 每位武将独立 kind = 'ha_' + id，时长/命中点各自独立，不再共用 seed 740ms 模板。
+  heroAtk: {
+    liubei:     { shape: 'xuanyuan',     motion: 'zySlash',     total: 560, hitAt: 300 }, // 同原版张翼一手帧：剑固定在卡片左侧，剑柄靠卡边（握在手上），剑身向左外方上举→斜劈 + 金色龙形剑气；字卡不跃起
+    // 2026-12-24 关羽：绕卡整圈旋转横扫 + 柔边墨烟环（无黑色波浪条纹），命中 300ms
+    guanyu:     { shape: 'qinglong',     motion: 'spinSweep',   total: 660, hitAt: 300 },
+    // 2026-12-24 张飞：「张」「飞」字一起跃起放大 1.28 → 落地压小 0.92 → 刺出回弹 1.10（落地震慑）；
+    // 「张」字握矛柄 → 丈八蛇矛变长直刺首个敌人（伸长 165-310、停顿到 500、收回 500-620、淡出 680）
+    zhangfei:   { shape: 'shemo',        motion: 'zhanbaThrust', total: 680, hitAt: 245 },
+    // 2026-12-24 马超二次设计：沿用最初版赵云普攻方案（绕卡旋转 + 巨型贯穿光束），并按纠错朝当前目标方向出手
+    // 2026-12-25 用户确认设计图落地：光束命中提前到 480ms（绕卡金环 0-30ms 起势、30-480ms 扫完），总时长仍 900ms
+    machao:     { shape: 'goldSpear',    motion: 'spinBeam',    total: 900, hitAt: 480 },
+    huangzhong: { shape: 'luoriBow',     motion: 'bow',         total: 640, hitAt: 470 }, // 同原版黄忠：拉弓射落日箭
+    zhaoyun:    { shape: 'silverSpear',  motion: 'rapidThrust', total: 660, hitAt: 525, stabs: [75, 225, 375, 525] }, // 同原版赵云：朝目标频繁 4 连刺，每刺直线贯穿；射程同枪兵
+    lvbu:       { shape: 'halberd',      motion: 'v3Reach',     total: 1100, hitAt: 150, stagger: 150 }, // 2026-12-26 v3「出手必达」：横扫左侧一列，最近的敌人 150ms 先中，之后每 150ms 一个（最近→最远）
+    dianwei:    { shape: 'chui',         motion: 'v3Reach',     total: 700, hitAt: 500 }, // 2026-12-26 v3「出手必达」：举过脑后 → 加速抡下，500ms（帧 10）命中
+    zhangliao:  { shape: 'hookSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：后坐 → 伸到目标，340ms（帧 7）命中
+    lvmeng:     { shape: 'jian',         motion: 'v3Reach',      total: 600, hitAt: 250 }, // 2026-12-26 v3「出手必达」：双剑交叉，250ms（帧 5）命中（外观按装备双股剑的 look）
+    lidian:     { shape: 'pearSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：直刺，340ms（帧 7）命中
+    huanggai:   { shape: 'jian',         motion: 'v3Reach',      total: 550, hitAt: 250 }, // 2026-12-26 v3「出手必达」：斜劈，250ms（帧 5）命中（外观按装备青釭剑的 look）
+    zhangbao:   { shape: 'ironSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：直刺，340ms（帧 7）命中
+    zhanghe:    { shape: 'pearSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：默认梨花枪，直刺 340ms 命中
+    guanping:   { shape: 'hookSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：默认钩镰枪，范围直刺 340ms 命中（主目标 + 周围半格）
+    guanxing:   { shape: 'ironSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：默认点钢枪，直刺 340ms 命中
+    masu:       { shape: 'kuojian',      motion: 'v3Reach',     total: 700, hitAt: 400 }, // 2026-12-26 v3「出手必达」：回卷直刺，400ms（帧 8）命中（外观按装备龙渊剑的 look）
+    huangzu:    { shape: 'bawangBow',    motion: 'bow',         total: 650, hitAt: 480 }, // 2026-12-26 v3：拉弓射箭，480ms（帧 10）命中
+    mazhong:    { shape: 'gong',          motion: 'bow',         total: 650, hitAt: 480 } // 2026-12-26 v3：马忠（默认诸葛连弩），射箭时序同黄祖
+    // 2026-12-28 审查 A1：张翼不在现版 19 将名单（原版 12 将参考保留在 docs 67/68/75），
+    // 之前遗留的演示分镜 zhangyi 已清掉；剑系 zySlash 分镜由刘备继续使用。
+  },
+  // 笔画/武器配色
+  colors: {
+    ink: '#241c15',
+    inkSoft: 'rgba(36,28,21,0.55)',
+    shaft: '#2b2858',       // 马超金枪：深蓝紫杆（WD-102；原 #26385c 偏蓝）
+    shaftHi: '#4a4680',
+    collarBlue: '#3c6ea8',  // 金蓝枪箍里的蓝箍
+    gold: '#f2c23e',
+    goldHi: '#ffd24a',
+    goldSoft: '#e0b04a',    // 月牙斩痕的淡金起色
+    goldDeep: '#8a621a',
+    wood: '#5a3e22',
+    iron: '#2f2a26',
+    ironHi: '#6a6258',
+    chain: '#3a322a',
+    silver: '#dfe6f2',
+    silverDeep: '#8f9bb3',
+    jade: '#3f8f6d',
+    crimson: '#c9302c',
+    slowBlue: '#4a7fb5',
+    azure: '#5d9fd6'
+  },
+  // 武将神兵位/锚点（WD-102）：卡片右缘中部，贴边竖直向上长出（一手 87.6–88.9s）
+  seed: { anchorX: 1.00, anchorY: 0.45, growFrom: 140, length: 960, tiltDeg: 28 }
+};
+
+// 2026-12-26 v3「出手必达」：每位武将默认兵器的类别（v3Reach 按类别取本体上限；运行时先用实际装备武器的类别），
+// 以及 13 将近战普攻的出手姿势（pose）——已确认 6 位的 motion 不变，这里只补 cls。
+(function () {
+  var cls = { liubei: 'jian', guanyu: 'dao', zhangfei: 'mao', machao: 'qiang', huangzhong: 'gong', zhaoyun: 'qiang', lvbu: 'mao', dianwei: 'chui',
+    zhangliao: 'qiang', lvmeng: 'jian', lidian: 'qiang', huanggai: 'jian', zhangbao: 'qiang', zhanghe: 'qiang', guanping: 'qiang',
+    guanxing: 'qiang', masu: 'jian', huangzu: 'gong', mazhong: 'gong' };
+  var pose = { lvbu: 'sweep', dianwei: 'smash', zhangliao: 'thrust', lvmeng: 'slash', lidian: 'thrust', huanggai: 'slash', zhangbao: 'thrust',
+    zhanghe: 'thrust', guanping: 'thrust', guanxing: 'thrust', masu: 'coil' };
+  var ha = module.exports.heroAtk, id;
+  for (id in cls) if (ha[id]) ha[id].cls = cls[id];
+  for (id in pose) if (ha[id]) ha[id].pose = pose[id];
+  // 吕蒙·双股剑：出手时第二把剑反向上撩，与第一把交叉成 X
+  if (ha.lvmeng) ha.lvmeng.dual = true;
+})();
+
+
+};
 __m["src/config/economy.js"] = function (module, exports, require) {
 'use strict';
 // 局内经济与节奏。界面上的"馒头"就是这个 gold。
-// 来自原版视频/报道：开局 10 个馒头、征兵 12 起每次加 2、阿斗 10 颗心（两排各 5 颗）、征兵栏 5 格；
-// 其余（击杀奖励、卖血补偿、农、练兵）是工作默认，登记在 docs/02-需求/20。
+// 2026-12-21 按原版一手证据重定口径（docs/01-产品/13 实测 A4/A5/A6 + frame-63/64 抽帧）：
+//   开局 20 个馒头、征兵 10 起每次加 2、阿斗 3 颗心、征兵栏 5 格、开局空营空盘；
+//   杀一只怪 +1 馒头、阿斗被打补 10 馒头。这几项原版有证据，不再是工作默认。
+// 其余（农、练兵、撤兵返还）仍是工作默认，登记在 docs/02-需求/20。
 module.exports = {
   tickMs: 50,             // 一个逻辑帧 50 毫秒
   inputDelayTicks: 2,     // 命令隔两帧生效（留出网络余量）
   maxLevel: 5,            // 小兵和名字字最高 5 级
-  startGold: 10,          // 开局馒头
-  summonBaseCost: 12,     // 第一次征兵 12
+  startGold: 20,          // 开局馒头（原版实测 A4）
+  summonBaseCost: 10,     // 第一次征兵 10（原版实测 A4/A5/A6）
   summonStepCost: 2,      // 之后每次贵 2
-  hearts: 10,             // 阿斗的命：视频里是两排红果，共 10 颗
-  maxHearts: 10,
-  hitGold: 2,             // 阿斗每被打一下补 2 个馒头（卖血经济）
+  hearts: 3,              // 阿斗的命：双方各 3 颗（原版实测 A4/A5）
+  maxHearts: 9,           // 道具最多加到 9 颗（原版实测 A5）
+  hitGold: 10,            // 阿斗每被打一下补 10 个馒头（原版转述 C2）
   handSize: 5,            // 征兵栏 5 格
-  benchStart: 4,          // 开局送 4 张卡
-  autoPlace: 3,           // 开局自动布 3 个单位
+  benchStart: 0,          // 开局征兵营空白待征兵（原版 frame-63：空营）
+  autoPlace: 0,           // 开局棋盘空盘（原版 frame-63：6 个白格但无兵）
   // 征兵抽卡权重：小兵 / 名字字 / 铲子
-  rollWeights: { troop: 62, char: 28, shovel: 10 },
-  // 抽名字字时，有多大比例直接抽"场上落单的字"的搭档（%）。不设这个值很难凑出武将。
-  partnerBiasPct: 70,
-  // 农民：点"农"花 20 个馒头放一个农民，每 15 秒产 1 个馒头
+  // 2026-12-28 用户裁决（WD-169）：名字字 20%、铲子 20%、小兵 60%；每张牌独立按概率抽，不保证每次征兵都有文字。
+  rollWeights: { troop: 60, char: 20, shovel: 20 },
+  // 2026-12-28 用户裁决：取消“成双成对”的搭档偏置（原 70%）。原版通常一个武将很难凑齐，拿七八个文字也不一定出将。
+  // 机制保留但设为 0；如以后想调回可改这里，0 = 完全随机。
+  partnerBiasPct: 0,
+  // 农民：原版属于被动技能体系。2026-12-21 用户裁决"暂不做农民"：
+  //   玩家可见入口（营帐的"农"按钮、AI 放农民、帮助文案）关闭，底层规则保留；
+  //   第二版做被动技能体系时把 farmerOpen 置 true 即可恢复。
+  farmerOpen: false,
   farmerCost: 20,
   farmerTicks: 300,
   // 练兵：每局 2 次，点一次把场上等级最低的一个兵升 1 级
@@ -233,31 +481,202 @@ module.exports = {
 __m["src/config/enemies.js"] = function (module, exports, require) {
 'use strict';
 // 敌人与波次。数值是工作默认（原版没有公开），用 tools/sim.js 调出来的。
+// 2026-12-27 按 docs/02-需求/81-波次难度与守关武将出场设计/00-波次难度与敌将出场设计总览.html 落地：
+//   - 普通敌兵四种：贼 / 卒 / 兵 / 其他（每图特色字，见 maps.js 的 otherChar）。
+//   - 兵种配比按 3 波一档逐档切换，1–20 波难度严格递增，20 波后无尽循环。
+//   - 12 张图各 3 名守关将（地图 bosses 顺序对应第 5 / 10 / 15 波，之后每 5 波循环），
+//     每名守关将带 14 个技能池里的 1 个，技能参数按地图档位 Ⅰ–Ⅳ 缩放。
 // 等级：敌人头上的小数字；hpPerLevel 每级生命；speed 每帧前进的毫格（1000 = 1 格）；
 // hearts 走到阿斗面前扣几颗心；reward 击杀得到的馒头。
+var ENEMY_TYPES = {
+  zei:   { key: 'zei',   name: '贼', char: '贼', hpPct: 100, speed: 26, hearts: 1, reward: 1, fromWave: 1 },
+  zu:    { key: 'zu',    name: '卒', char: '卒', hpPct: 75,  speed: 34, hearts: 1, reward: 1, fromWave: 3 },
+  bing:  { key: 'bing',  name: '兵', char: '兵', hpPct: 175, speed: 21, hearts: 1, reward: 1, fromWave: 6 },
+  // 其他：每图特色精英，字随地图换（maps.js 的 otherChar），规则先统一（不做额外特技）。
+  other: { key: 'other', name: '其他', char: '', hpPct: 240, speed: 20, hearts: 1, reward: 1, fromWave: 9 },
+  // 2026-12-28 82 号方案 + 用户补充：华雄「铁骑号令」召唤的西凉骑兵（实际先由定军山·夏侯渊持技能）。
+  // 不进 ENEMY_TYPE_ORDER / ENEMY_MIXES，只由技能生成；比所有普通兵都快（44 毫格/帧，卒是 34）。
+  qibing: { key: 'qibing', name: '西凉骑兵', char: '骑', hpPct: 70, speed: 44, hearts: 1, reward: 1, fromWave: 9999 }
+};
+var ENEMY_TYPE_ORDER = ['zei', 'zu', 'bing', 'other'];
+// 兵种配比表：w 与 ENEMY_TYPE_ORDER 一一对应，权重之和 100。
+// 第 20 波起沿用 18–20 波配比，血量继续每波 ×1.2。
+var ENEMY_MIXES = [
+  { from: 1,  to: 2,    w: [100, 0,  0,  0] },
+  { from: 3,  to: 5,    w: [70,  30, 0,  0] },
+  { from: 6,  to: 8,    w: [45,  30, 25, 0] },
+  { from: 9,  to: 11,   w: [30,  25, 25, 20] },
+  { from: 12, to: 14,   w: [25,  25, 30, 20] },
+  { from: 15, to: 17,   w: [20,  25, 30, 25] },
+  { from: 18, to: 9999, w: [15,  25, 30, 30] }
+];
+
+// 15 个敌方技能（Ⅰ 档初值）。通用成长（每升一档 Ⅰ→Ⅱ→Ⅲ→Ⅳ）：
+//   CD −1 秒（最低 6 秒）、持续 +1 秒、幅度 +3%；多目标技能在 Ⅲ/Ⅳ 档目标 +1（不超过 maxTargets）。
+// warn = 预警帧数（20 帧 = 1 秒；魅惑桃花预警 2 秒 = 40 帧）。
+// 2026-12-28 82 号方案 + 用户补充：
+//   - 张宝「招魂」复活的小兵变成“尸”字：速度更快、血量更厚（不再是 30% 血的原兵）。
+//   - 新增「铁骑号令」召唤西凉骑兵：1–5 只随波次递增（第 5 波 1 只、10 波 2 只、15 波 3 只、20 波 4 只、25 波起 5 只），
+//     骑兵等级/血量随当波成长，速度 44（全场最快）。
+// 2026-12-28 WD-174 守关将技能间隔重排（用户提出「平均 5 秒一次怎么样」）：
+//   原版一手计时证据只到第 1~6 波（没有守关将出场），原版间隔记为 [未核实]；82 号旧稿把 140–280 帧错按 60 帧/秒
+//   换算成「2.3–4.7 秒」，按本游戏 20 帧/秒实际是 7–14 秒，特此更正。新表按「一次循环 = 预警 warn + 冷却 cd」设计：
+//   15 个技能平均循环 = 1515 / 15 = 101 帧 ≈ 5.05 秒；轻技能约 4 秒（噬兵/招魂），
+//   常规约 5~5.5 秒，重型约 6~6.25 秒（魅惑/封印/铁骑）。地图档位每高 1 档再减 2 帧（0.1 秒），
+//   所以 Ⅰ~Ⅳ 档整体平均约 5.0 / 4.9 / 4.8 / 4.7 秒，整体约 4.9 秒 ≈ 用户要的「平均 5 秒一次」。
+// 2026-12-28 WD-175 降级变形：被命中的小兵变成「另一个兵种」并降 1 级。
+//   确定性对照（不用随机数、不抽 RNG）：刀⇄弓、枪⇄矛，锤→刀、骑→枪、弩→弓；保证变形后一定不是原兵种。
+var BOSS_MORPH = { dao: 'gong', gong: 'dao', qiang: 'mao', mao: 'qiang', chui: 'dao', qi: 'qiang', nu: 'gong' };
+// 2026-12-28 WD-175：技能真正命中时间对齐飞行轨迹——带弹道的技能用 lag（帧）表示飞行时间，
+//   飞行结束后才结算并触发命中效果；冷却从落地开始扣（executeBossCast 里 cd 减 lag），总循环仍≈5.05 秒。
+//   meihuo 参考九尾妖狐 E（粉色桃心慢速飞行）；xuanyun 改名「击晕」并参考剑魔第三段 Q 跳斩；
+//   yaji 改名「降级变形」（变兵种 + 降 1 级）；huoqong 按要求固定「攻速 -50% 持续 3 秒」（不随地图档位放大）。
+// 2026-12-28 WD-176：每个技能加 hint（守关将登场提示里的一句话效果说明，玩家没点名细节，按当前有效规则写成工作默认）；
+//   BOSS_CAST.hintMs=3000：提示出现后 3 秒自动关闭（只读展示，不改规则）。
+var BOSS_SKILLS = {
+  meihuo:    { name: '魅惑',     cd: 80,  warn: 40, lag: 16, targets: 1, maxTargets: 1, speed: 20, hpPct: 200, maxTargetLevel: 2,
+               hint: '桃心命中一名最弱小的我方小兵，把它变成敌人的兵（血更厚，从入口走出）' },
+  shibing:   { name: '噬兵回血', cd: 60,  warn: 20, lag: 13, targets: 1, maxTargets: 1, healPct: 8,
+               hint: '卷走并吞掉一名我方小兵，同时回复敌将自身生命' },
+  hunluan:   { name: '混乱',     cd: 70,  warn: 20, lag: 12, dur: 60,  targets: 1, maxTargets: 2,
+               hint: '紫色漩涡命中我方小兵，数秒内无法出手' },
+  xuanyun:   { name: '击晕',     cd: 75,  warn: 20, lag: 13, dur: 80,  targets: 1, maxTargets: 2,
+               hint: '巨剑跃起砸落，命中我方小兵并使其数秒内无法出手' },
+  fengyin:   { name: '封印',     cd: 105, warn: 20, lag: 15, targets: 1, maxTargets: 1, maxSealed: 1,
+               hint: '符纸永久封住一名我方小兵，使其无法出手（拖回兵营才解除）' },
+  suoge:     { name: '锁格',     cd: 80,  warn: 20, lag: 14, dur: 120, targets: 1, maxTargets: 3, capLow: 2,
+               hint: '铁链锁住棋盘上的空格数秒，期间不能在那些格子放兵或合成' },
+  fuhuo:     { name: '招魂',     cd: 60,  warn: 20, lag: 13, targets: 1, maxTargets: 1, hpPct: 150, speedPct: 150, char: '尸', perWave: 2,
+               hint: '把本波阵亡的亡魂复活成「尸」字，血量更厚、移动更快' },
+  huangtian: { name: '黄天',     cd: 80,  warn: 20, dur: 100, speedPct: 12, regenPct: 0.8,
+               hint: '数秒内敌方小兵移速加快，敌将每秒回复生命' },
+  jiangyu:   { name: '降雨',     cd: 85,  warn: 20, dur: 120, spdPct: 12,
+               hint: '降雨数秒，我方全体小兵攻速下降（字牌上会有水光雨滴）' },
+  yaji:      { name: '降级变形', cd: 75,  warn: 20, lag: 13, targets: 1, maxTargets: 1, levelCut: 1, morphMap: BOSS_MORPH,
+               hint: '红紫法阵把一名我方小兵变成另一个兵种，并降 1 级' },
+  duanliang: { name: '断粮',     cd: 85,  warn: 20, dur: 100,
+               hint: '断粮数秒，期间击杀敌人不会掉落馒头' },
+  jushou:    { name: '据守',     cd: 85,  warn: 20, dur: 160, shieldPct: 10,
+               hint: '敌将获得按最大生命计算的护盾，期间更耐打' },
+  qixi:      { name: '奇袭',     cd: 80,  warn: 20, lag: 13, count: 2, spawnPct: 50, type: 'zu',
+               hint: '在路径中点召出 2 个「卒」继续进攻' },
+  huoqong:   { name: '火攻',     cd: 70,  warn: 20, lag: 11, dur: 60,  atkSpdPct: 50, flatDur: true, flatMag: true, targets: 1, maxTargets: 2,
+               hint: '火球命中我方小兵，攻速降低 50%，持续 3 秒' },
+  tieji:     { name: '铁骑号令', cd: 95,  warn: 30, perWaveCount: 1, maxCount: 5, maxAlive: 8, spawnBack: 70, spawnGap: 40, type: 'qibing',
+               hint: '按波次召出 1～5 只西凉骑兵，从敌将身后冲出进攻' }
+};
+// 档位缩放（tierIndex = 地图档位 1..4 减 1）：新间隔下每档只减 2 帧（0.1 秒），最低 40 帧
+var BOSS_TIER = { cdCut: 2, cdMin: 40, durAdd: 20, magPct: 3, multiFrom: 2, multiAdd: 1 };
+var BOSS_CAST = { firstDelay: 30, flashTicks: 24, travelMs: 620, impactMs: 500, hintMs: 3000 };   // 出场后 1.5 秒首次施放；施放动作残留 1.2 秒；技能飞行轨迹约 0.62 秒、命中爆开约 0.5 秒（只影响画面）；守关将登场提示 3 秒自动关闭
+
+// 2026-12-28 82 号设计（用户批准）：守关将四档速度 + 走路步态。
+// 逻辑帧 20 帧/秒，1000 毫格 = 1 格；speed 36 = 0.72 格/秒，比最快小兵卒（34 → 0.68 格/秒）快。
+// 摇摆只做表现：核心 e.x/e.y 仍沿路线中线，e.ox/e.oy 只是绘制偏移；16 格整数表，核心不用三角函数。
+var BOSS_SPEED_TIERS = {
+  fast:  { key: 'fast',  name: '快',   speed: 36, gait: 'fast' },
+  mid:   { key: 'mid',   name: '中',   speed: 24, gait: 'mid' },
+  slow:  { key: 'slow',  name: '慢',   speed: 16, gait: 'slow' },
+  heavy: { key: 'heavy', name: '极慢', speed: 12, gait: 'heavy' }
+};
+var BOSS_GAIT = {
+  // 2026-12-28 按 20 帧/秒校准周期：periodTicks 取 16 的倍数，实际一个完整来回 = 16×floor(periodTicks/16) 帧
+  // 快 16 帧(0.8s) / 中 32 帧(1.6s) / 慢 48 帧(2.4s) / 极慢 64 帧(3.2s)，避免沿用 60 帧/秒假设导致摇摆过慢
+  fast:  { ampMilli: 110, tilt: 0.10, bob: 0.05, periodTicks: 16 },
+  mid:   { ampMilli: 150, tilt: 0.13, bob: 0.06, periodTicks: 32 },
+  slow:  { ampMilli: 190, tilt: 0.16, bob: 0.08, periodTicks: 48 },
+  heavy: { ampMilli: 240, tilt: 0.20, bob: 0.10, periodTicks: 64 }
+};
+var BOSS_GAIT_TABLE = [0, 16, 30, 42, 50, 54, 50, 42, 30, 16, 0, -16, -30, -42, -50, -54];
+var BOSS_GAIT_PEAK = 54;
+
+// 2026-12-28 WD-173 技能节奏与控场红线（用户确认版）：
+//   技能要“命中攒满 + 冷却到点 + 本波次数没用完”三道门；越往后敌方坚持越久，输出技能冷却逐段缩短（24s→18s→14s），
+//   硬控类始终 30 秒且每波最多 1 次；第 1~12 波每将每波最多 1 次技能（第10波黄忠最多 1 次），
+//   第 13~17 波最多 2 次，第 18 波起黄忠/输出将每波至少能放 2 次（冷却14秒＜一波约22秒）。
+//   控制类技能绝不滚雪球，配合控制免疫与击退递减保证敌人始终缓步推进。
+var HERO_PACE = {
+  midFrom: 13,
+  lateFrom: 18,
+  cdEarlyTicks: 480,     // 24 秒（1~12 波）
+  cdMidTicks: 360,       // 18 秒（13~17 波）
+  cdLateTicks: 280,      // 14 秒（18 波起）
+  ctrlCdTicks: 600,      // 30 秒（全场硬控/减速类）
+  outCapEarly: 1,        // 1~12 波每个武将每波最多 1 次输出技能
+  outCapMid: 2,
+  outCapLate: 2,         // 18 波起每波最多 2 次（至少 2 次的保底由 14 秒冷却 + 波次时长保证）
+  ctrlCap: 1,            // 硬控类每波最多 1 次
+  ctrlKinds: ['slowAll', 'warlordKill', 'feiRoar', 'skySpears']
+};
+
+// 2026-12-28 审查 F2：合并旧的两套敌人表——普通兵/骑兵只看 ENEMY_TYPES，守关将看 BOSS_CFG，
+// 血量每级系数写进 WAVES.hpPerLevel，不再保留无人使用的 ENEMIES.zei 旧壳。
+var BOSS_CFG = {
+  char: '将', hpMult: 10, speed: 16, hearts: 3,
+  // 2026-12-28 审查 C3：按原版转述，击杀守关将 +10 馒头（普通兵仍是 +1）。
+  reward: 10
+};
+
 module.exports = {
-  ENEMY_ORDER: ['zei', 'boss'],
-  ENEMIES: {
-    zei:  { char: '贼', hpPerLevel: 3, speed: 26, hearts: 1, reward: 1 },
-    boss: { char: '将', hpMult: 10, speed: 16, hearts: 3, reward: 6 }
-  },
+  BOSS_CFG: BOSS_CFG,
+  ENEMY_TYPES: ENEMY_TYPES,
+  ENEMY_TYPE_ORDER: ENEMY_TYPE_ORDER,
+  ENEMY_MIXES: ENEMY_MIXES,
+  BOSS_SKILLS: BOSS_SKILLS,
+  BOSS_MORPH: BOSS_MORPH,
+  BOSS_TIER: BOSS_TIER,
+  BOSS_CAST: BOSS_CAST,
+  BOSS_NAME_FROM_WAVE: 15,   // 2026-12-28：第 15 波起守关将直接显示上下排列的姓名；第 5/10 波前期将领不显示名字也不显示“将”
+  // 2026-12-28 WD-174：用户要求「孙尚香就不要立着了，横着走吧」——只把孙尚香改成横排姓名（不再竖排），其余守关将仍竖排
+  BOSS_HORIZONTAL_NAMES: ['孙尚香'],
+  BOSS_SPEED_TIERS: BOSS_SPEED_TIERS,
+  BOSS_GAIT: BOSS_GAIT,
+  BOSS_GAIT_TABLE: BOSS_GAIT_TABLE,
+  BOSS_GAIT_PEAK: BOSS_GAIT_PEAK,
+  HERO_PACE: HERO_PACE,
+  // 2026-12-28 用户要求逐帧拆解 `.example/20261228实机/实战.mp4`（WD-171）：
+  //   巨鹿实机第1~6波全部是「贼」，整波同字；波次开始约 t=14/45/68/90/116/142 秒（每波 22~31 秒，约 25 秒一轮）；
+  //   视频可见每波约 4~7 只（第1波4~5、第3/4波5~6、第5/6波6~7），不像旧配置那样第10波就堆到12只；
+  //   同波相邻约隔 1 格（速度 26 → 约1.5~1.9秒/只），最后一只出来后到下一波约 14~16 秒。
+  //   歼灭难度：实机第6波时玩家已有 5 名 Lv2~3 武将，仍不能瞬间清完 6 只贼，但可守住；hpStepPct 20%/波保持不变。
   WAVES: {
     firstDelayTicks: 100,   // 开局准备 5 秒，先看清棋盘
-    spawnGapBase: 42,       // 同一波两只敌人出生间隔
-    spawnGapStep: 2,
-    spawnGapMin: 10,
-    waveGapTicks: 360,      // 上一波出完后到下一波开始（18 秒，视频第 2/3 波间隔约 15-20 秒）
-    countBase: 3,
+    spawnGapBase: 32,       // 同波两只出生间隔基准：32 − 波数 帧（还会被下面的队列间距下限抬高）
+    spawnGapStep: 1,
+    spawnGapMin: 8,
+    // 2026-12-28 WD-178：用户反馈「一排兵相当紧凑，原版会留队列空间」。
+    // 同波相邻两只至少隔约 0.95 格：按本波兵种速度换算最少间隔帧 = ceil(950 / speed)。
+    // 例如贼26→37帧(1.85秒)、卒34→28帧(1.4秒)、兵21→46帧(2.3秒)、其他20→48帧(2.4秒)。
+    spawnSpacingMilli: 950,
+    bossSpawnSpacingMilli: 1300,   // 守关将登场前与上一只普通兵留约 1.3 格，别和大字叠在一起
+    waveGapTicks: 300,      // 上一波最后一只出完后到下一波开始：15 秒（配合数量约 22~25 秒一轮，对齐实机 22~31 秒）
+    countBase: 4,
     countStep: 1,
-    countCap: 18,
-    countJitter: 2,
-    levelBase: 2,
+    countStepWaves: 2,      // 每 2 波数量 +1：第1波4~5、第3波5~6、第5波6~7、第10波8~9、第15波11~12、封顶12
+    countCap: 12,
+    countJitter: 1,
+    levelBase: 2,           // 新存档的敌方波次最小等级（v0.6.26 起胜负会改存档 minLevel，范围 1..levelMax）
     levelStepWaves: 4,
     levelMax: 6,
     levelJitterPct: 35,
+    hpPerLevel: 3,          // 普通敌兵每级基础生命系数（原 ENEMIES.zei.hpPerLevel）
     hpStepPct: 20,          // 每波生命复利增长 20%
     bossEvery: 5,
-    knockGuardTicks: 100
+    knockGuardTicks: 160,   // 2026-12-28 WD-173：防连退 5→8 秒，敌人不能被推得走不动
+    // 硬控（眩晕/冻结）：控制结束后的免疫期 + 波次抗性，第 30 波完全免疫
+    ccImmTicks: 160,        // 1~20 波：控制结束后 8 秒免疫
+    ccImmMidTicks: 200,     // 21~25 波：10 秒
+    ccImmHighTicks: 240,    // 26~29 波：12 秒
+    bossCcPct: 50,          // Boss 控制时长再减半
+    bossImmuneWave: 21,     // 第 21 波起 Boss 免疫硬控
+    ccImmuneWave: 30,       // 第 30 波所有敌人免疫硬控
+    knockDiminish: [100, 50, 25],   // 同一敌人连续被击退：100%→50%→25%→0，12 秒不挨推后重置
+    knockResetTicks: 240,
+    // 推进保底：连续 8 秒没有向前推进就获得 6 秒“破军”（免疫控制/击退并加速 30%），保证始终缓步推进
+    stallAfterTicks: 160,
+    stallRushTicks: 120,
+    stallSpeedPct: 130,
+    finalWave: 30,          // 2026-12-28 WD-173：最多打到第 30 波，不再开第 31 波
+    finalJudgeDelayTicks: 500   // 第 30 波最后一只出完后最多再等 25 秒强制裁决
   }
 };
 
@@ -315,7 +734,7 @@ module.exports = {
     starDY: 198,
     starSize: 36,
     starGap: 80,
-    starCount: 5
+    starCount: 3          // 2026-12-19：新段位每级 3 颗星（满 3 星再赢晋级下一级）
   },
 
   // 棋盘块：3 列 × 3 行透视木牌（不是等距菱形），中心格铺深橄榄草席。
@@ -339,8 +758,10 @@ module.exports = {
     dou: { dx: -7, dy: -15 },
     // 「斗」头顶的金色华盖：原图 x266..348 / y326..352 px，流苏垂到 y≈362
     canopy: { dx: 4, dy: -114, w: 100, h: 36, tassel: 22 },
-    // 赭色「赵云」：原图 赵 x195..262、云 x285..350，y≈498..552 px；字心 (−38,116)，两字中心距 108
-    zhaoyun: { dx: -40, dy: 114, gap: 140, size: 84 },
+    // 赭色「赵云」：按原版首页参考图 1080×2400 实测（棋盘中心 x=540），
+    // 赵字心 x≈460 → −56 设计单位，云字心 x≈650 → +76 设计单位，字心 (−56,114)、中心距 132；
+    // 这样「赵」字右缘正好压在长枪杆上，枪握在赵云手里，不再悬在「赵」「云」两字之间。
+    zhaoyun: { dx: 10, dy: 114, gap: 132, size: 84 },
     // 长枪：原图枪尾 (277,583) → 枪尖 (318,452) px；红缨在枪头下方
     spear: { bx: -33, by: 187, tx: 17, ty: 25, blade: 40, bladeW: 24 },
     // 骑驴斗笠武将（右下，压在棋盘右前角外）：原图包围盒 x338..508 / y478..650 px，中心 (423,564)
@@ -360,13 +781,20 @@ module.exports = {
     boltDX: 108, boltW: 34, boltH: 50
   },
 
-  // 底部入口块：左下排行榜小屋（匾上即「排行榜」，屋下无文字）+ 右下武器背包（下方金色标签）。
-  // 原图：小屋中心 (84,935) px、约 92×102 px；背包中心 (535,938) px、约 106×100 px；
+  // 底部入口块（2026-12-20 重设计）：
+  //   左下「排行榜」+ 正中「天赋序列」+ 右下「武将配置」，三枚都是独立图形 logo，
+  //   尺寸统一 118、重心同高（yFooter + iconSize/2）、下方统一金色标签（同 y / 同字号）。
+  //   原图：小屋中心 (84,935) px、约 92×102 px；背包中心 (535,938) px、约 106×100 px；
   //       「武器背包」标签中心 (529,992) px。
+  //   2026-12-19 用户裁决排行榜与武将配置 logo 同尺寸、同重心；
+  //   2026-12-20 用户裁决天赋序列改独立树形 logo、排行榜重新设计，两者名字都放到 logo 下方。
+  // 画布左右两侧的技能 / 桃园竖签：2026-12-20 改为左右对称锚定（x=28 与 W-28-w），
+  //   避免桃园结义跟着背包走时，在长屏 scale=1.12 下与「开始游戏」按钮重叠 10 单位。
   footer: {
-    h: 160, iconDY: 0,
-    rankCx: 104, rankSize: 116, rankRatio: 1.12,
-    bagCxFromRight: 92, bagSize: 130, bagTextDY: 134, bagTextSize: 30
+    h: 160, iconDY: 0, iconSize: 118,
+    rankCx: 104, bagCxFromRight: 104,
+    labelDY: 134, labelSize: 30,
+    tagSide: 28, tagW: 80, tagH: 96
   },
 
   // 块间隙基准（参考屏 16:9 下的原始距离）
@@ -377,7 +805,8 @@ module.exports = {
   // 底部留白：参考屏底部到页脚块下沿的距离（原图背包标签下方还有约 97 单位墨石空地）
   margin: 76,
   // 底部说明文字（非原版内容：本地复刻声明，压在最底下墨色里，尽量不抢画面）
-  version: { dy: 150, size: 14 },
+  // 2026-12-20：底栏三枚标签统一下移后（labelDY=134），版本文案从 150 移到 176，避免与标签重叠
+  version: { dy: 176, size: 14 },
   // 整页缩放：参考屏 16:9 = 1.0；长屏（20:9、21:9）允许小幅放大到 1.12 填补纵向留白，
   // 再多的余量仍只分给块间隙（内容不被拉变形）；矮屏/方屏等比缩小。
   minScale: 0.12, maxScale: 1.12,
@@ -394,9 +823,11 @@ var enemies = require('./enemies.js');
 var maps = require('./maps.js');
 var eco = require('./economy.js');
 var meta = require('./meta.js');
+var skills = require('./skills.js');
 var homeLayout = require('./home-layout.js');
+var talents = require('./talents.js');
 
-var CONFIG_VERSION = '0.4.0';
+var CONFIG_VERSION = '0.6.58';
 
 // 每种攻击方式一个编号，从 0 开始不重复（电脑算格子覆盖率时用它做缓存下标）
 var coverId = 0;
@@ -414,158 +845,414 @@ module.exports = {
   enemies: enemies,
   eco: eco,
   meta: meta,
+  skills: skills,
+  talents: talents,
   homeLayout: homeLayout,
   MAP_ORDER: maps.MAP_ORDER,
-  MAPS: maps.MAPS
+  MAPS: maps.MAPS,
+  MAP_ROTATION: maps.MAP_ROTATION
 };
 
 };
 __m["src/config/maps.js"] = function (module, exports, require) {
 'use strict';
-// 地图表。按原版视频逐帧重画：玩法区 7 列 × 10 行，上下各 5 行；
-// 左右各有一条 1 格宽的敌人行军道，位于棋盘框外，贯穿整个棋盘高度（走完约 9 格）。
-// 格子符号：o = 空地（青色，可放，放下后变白）；. = 荒地（褐色，铲子挖开）；
-//           # = 石墙（不能放、不能挖）；S = 开局白格。
-// 每张图只写上半边（5 行 × 7 列），下半边由上半边旋转 180° 得到，保证两边完全对称。
-// 依据：巨鹿视频里分界是一条 Z 字形荒地（我方左侧缺两行、对方右侧缺两行）、
-//       云梦泽截图里分界是直的一条装饰草带；白色开局块固定 3 列 × 2 行。
-var COLS = 7, ROWS = 10;
+// 地图表（2026-12-27 v0.6.47 按 79 号地图收集与设计总览落地）。
+// 依据：docs/02-需求/79-地图收集与10张新地图设计/00-地图收集与选择总览.html
+//   - 原版 4 图里本作已确认落地的 2 张：巨鹿、云梦泽（逐格核对，不变）。
+//   - 原版 虎牢关 / 赤壁 是「侧边斗 + 中间横墙」结构，且路线没有逐格一手证据；
+//     当前核心与渲染只支持角落斗，这两张暂不落地（等路线证据与核心改造，不用推断版冒充原版）。
+//   - 10 张新设计：官渡、襄阳、合肥、定军山、汉水、夷陵、街亭、五丈原、逍遥津、剑阁（全部 8×10、角落斗、上下 180° 对称、路径逐格给出）。
+//   - 用户已否决的 长坂坡（原作没有）、博望坡、华容道 不收录；旧版按 WD-55 推断的赤壁 / 长坂坡一并移除，避免把推断版当成原版。
+// 棋盘 8 列 × 10 行，上面 5 行是对手的，下面 5 行是我方的。
+// 敌人的路在棋盘里面：一串 1 格宽的「路径格」从入口角折到角落的斗。
+// 原版里路径格和普通空地同为浅粉底（界面上看就是空白格），但规则上不能放兵、不能挖、不能挪上去。
+// 符号：'D' 斗（不能放）、'-' 路径格（不能放/不能挖）、'.' 荒地（铲子挖开）、
+//       'S' 开局白格（能放）、'o' 普通空地（能放）、'#' 石墙（不能放）。
+var COLS = 8, ROWS = 10;
+var MILLI = 1000;
+var CODE = { '#': 0, '.': 1, 'o': 2, 'S': 3, '-': 4, 'D': 5 };
 
-function parseHalf(half) {
-  var grid = [], out = [], r, c, ch;
-  for (r = 0; r < 5; r++) {
-    grid.push([]);
+function parseRows(rows) {
+  var out = [], r, c, ch;
+  for (r = 0; r < ROWS; r++) {
     for (c = 0; c < COLS; c++) {
-      ch = half[r].charAt(c);
-      grid[r].push(ch === '#' ? 0 : ch === '.' ? 1 : ch === 'S' ? 3 : 2);
+      ch = rows[r].charAt(c);
+      out.push(CODE[ch] !== undefined ? CODE[ch] : 1);
     }
-  }
-  for (r = 0; r < 5; r++) {
-    out.push([]);
-    for (c = 0; c < COLS; c++) out[r].push(grid[r][c]);
-  }
-  for (r = 4; r >= 0; r--) {
-    out.push([]);
-    for (c = COLS - 1; c >= 0; c--) out[out.length - 1].push(grid[r][c]);
   }
   return out;
 }
 
-var MAP_ORDER = ['julu', 'yunmeng', 'chibi', 'changban'];
+// 默认轮换顺序：先原版已落地 2 张，再按 79 号设计顺序排 10 张新图。
+// 每日按本地日历日序号取模轮换：相邻两天一定不同，0 点（本地日期变化）后自动换下一张。
+var MAP_ORDER = [
+  'julu', 'yunmeng',
+  'guandu', 'xiangyang', 'hefei', 'dingjunshan',
+  'hanshui', 'yiling', 'jieting', 'wuzhangyuan', 'xiaoyaojin', 'jiange'
+];
+
+// 2026-12-27 后台地图轮换配置（启停 + 顺序）：
+//   order   要参与每日轮换的地图顺序（只列启用的；重复项会被去重）
+//   enabled 单独控制某张图启停（false=停用，其余视为启用）
+// 原型没有服务端：这里是默认配置；后台下发的同结构 JSON 由 platform.getMapRotationConfig() 读取，
+// 在 meta.resolveMapRotation 里合并（后台传 order/enabled 时覆盖这里的默认值）。
+var MAP_ROTATION = {
+  order: MAP_ORDER.slice(),
+  enabled: {
+    julu: true, yunmeng: true,
+    guandu: true, xiangyang: true, hefei: true, dingjunshan: true,
+    hanshui: true, yiling: true, jieting: true, wuzhangyuan: true, xiaoyaojin: true, jiange: true
+  }
+};
+
 var MAPS = {
   julu: {
     id: 'julu', name: '巨鹿', cols: COLS, rows: ROWS,
     enemyChar: '贼', tone: 'green',
-    half: [
-      'ooooooo',
-      'oooSSSo',
-      'oooSSSo',
-      'ooooooo',
-      'ooo....'
+    grid: [
+      'D......-',
+      '-..SSS.-',
+      '-..SSS.-',
+      '-..-----',
+      '-..-----',
+      '-----..-',
+      '-----..-',
+      '-.SSS..-',
+      '-.SSS..-',
+      '-......D'
     ],
-    bosses: ['张角', '张宝', '张梁']
+    route: [[9, 0], [8, 0], [7, 0], [6, 0], [6, 1], [6, 2], [6, 3], [6, 4], [5, 4], [4, 4],
+            [4, 5], [4, 6], [4, 7], [5, 7], [6, 7], [7, 7], [8, 7]]
   },
   yunmeng: {
     id: 'yunmeng', name: '云梦泽', cols: COLS, rows: ROWS,
     enemyChar: '娥', tone: 'pink', straight: true,
-    half: [
-      'ooooooo',
-      'oooSSSo',
-      'oooSSSo',
-      'ooooooo',
-      'ooooooo'
+    grid: [
+      'D......-',
+      '-..SSS.-',
+      '-..SSS.-',
+      '-..-----',
+      '----....',
+      '....----',
+      '-----..-',
+      '-.SSS..-',
+      '-.SSS..-',
+      '-......D'
     ],
-    bosses: ['孙尚香', '甄宓', '貂蝉']
+    route: [[9, 0], [8, 0], [7, 0], [6, 0], [6, 1], [6, 2], [6, 3], [6, 4], [5, 4],
+            [5, 5], [5, 6], [5, 7], [6, 7], [7, 7], [8, 7]]
   },
-  chibi: {
-    id: 'chibi', name: '赤壁', cols: COLS, rows: ROWS,
-    enemyChar: '娥', tone: 'blue',
-    half: [
-      'o.o.o.o',
-      'oooSSSo',
-      'oooSSSo',
-      '..o.o..',
-      '.......'
+  // ===== 2026-12-27 新落地 10 张（79 号设计，格子/路径逐格照抄总览页 MAPS 数据）=====
+  guandu: {
+    id: 'guandu', name: '官渡', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'tan', straight: true,
+    grid: [
+      'D...SSS-',
+      '-...SSS-',
+      '---.----',
+      '..-.-...',
+      '..---...',
+      '...---..',
+      '...-.-..',
+      '----.---',
+      '-SSS...-',
+      '-SSS...D'
     ],
-    bosses: ['曹操', '夏侯惇', '张辽']
+    route: [
+            [9, 0], [8, 0], [7, 0], [7, 1], [7, 2], [7, 3], [6, 3], [5, 3],
+            [5, 4], [5, 5], [6, 5], [7, 5], [7, 6], [7, 7], [8, 7]]
   },
-  changban: {
-    id: 'changban', name: '长坂坡', cols: COLS, rows: ROWS,
-    enemyChar: '贼', tone: 'tan',
-    half: [
-      '#ooooo#',
-      'oooSSSo',
-      'oooSSSo',
-      'o.....o',
-      '.......'
+  xiangyang: {
+    id: 'xiangyang', name: '襄阳', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'blue', straight: true,
+    grid: [
+      'D......-',
+      '-SS..SS-',
+      '-----..-',
+      '.--S----',
+      '.--S--..',
+      '..--S--.',
+      '----S--.',
+      '-..-----',
+      '-SS..SS-',
+      '-......D'
     ],
-    bosses: ['曹纯', '张郃', '许褚']
+    route: [
+            [9, 0], [8, 0], [7, 0], [6, 0], [6, 1], [6, 2], [5, 2], [5, 3],
+            [6, 3], [7, 3], [7, 4], [7, 5], [6, 5], [5, 5], [5, 6], [6, 6],
+            [7, 6], [7, 7], [8, 7]]
+  },
+  hefei: {
+    id: 'hefei', name: '合肥', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'green', straight: true,
+    grid: [
+      'D.---..-',
+      '---S-S.-',
+      '.--.----',
+      '.--S.SS.',
+      '.S......',
+      '......S.',
+      '.SS.S--.',
+      '----.--.',
+      '-.S-S---',
+      '-..---.D'
+    ],
+    route: [
+            [9, 0], [8, 0], [7, 0], [7, 1], [7, 2], [7, 3], [8, 3], [9, 3],
+            [9, 4], [9, 5], [8, 5], [7, 5], [6, 5], [6, 6], [7, 6], [8, 6],
+            [8, 7]],
+  },
+  dingjunshan: {
+    id: 'dingjunshan', name: '定军山', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'pink', straight: true,
+    grid: [
+      'D......-',
+      '--SSS---',
+      '.-SSS-..',
+      '.-----..',
+      '..--....',
+      '....--..',
+      '..-----.',
+      '..-SSS-.',
+      '---SSS--',
+      '-......D'
+    ],
+    route: [
+            [9, 0], [8, 0], [8, 1], [8, 2], [7, 2], [6, 2], [6, 3], [6, 4],
+            [5, 4], [5, 5], [6, 5], [6, 6], [7, 6], [8, 6], [8, 7]],
+  },
+  hanshui: {
+    id: 'hanshui', name: '汉水', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'blue', straight: true,
+    grid: [
+      'D......-',
+      '-......-',
+      '-SSS...-',
+      '--------',
+      '....SSS.',
+      '.SSS....',
+      '--------',
+      '-...SSS-',
+      '-......-',
+      '-......D'
+    ],
+    route: [
+            [9, 0], [8, 0], [7, 0], [6, 0], [6, 1], [6, 2], [6, 3], [6, 4],
+            [6, 5], [6, 6], [6, 7], [7, 7], [8, 7]],
+  },
+  yiling: {
+    id: 'yiling', name: '夷陵', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'tan', straight: true,
+    grid: [
+      'D......-',
+      '--.---S-',
+      'S-.-.-S-',
+      'S-.-.-S-',
+      'S---.---',
+      '---.---S',
+      '-S-.-.-S',
+      '-S-.-.-S',
+      '-S---.--',
+      '-......D'
+    ],
+    route: [
+            [9, 0], [8, 0], [7, 0], [6, 0], [5, 0], [5, 1], [5, 2], [6, 2],
+            [7, 2], [8, 2], [8, 3], [8, 4], [7, 4], [6, 4], [5, 4], [5, 5],
+            [5, 6], [6, 6], [7, 6], [8, 6], [8, 7]],
+  },
+  jieting: {
+    id: 'jieting', name: '街亭', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'green', straight: true,
+    grid: [
+      'D......-',
+      '----S---',
+      '.SS-S-..',
+      '..S---..',
+      '..S--...',
+      '...--S..',
+      '..---S..',
+      '..-S-SS.',
+      '---S----',
+      '-......D'
+    ],
+    route: [
+            [9, 0], [8, 0], [8, 1], [8, 2], [7, 2], [6, 2], [6, 3], [5, 3],
+            [5, 4], [6, 4], [7, 4], [8, 4], [8, 5], [8, 6], [8, 7]],
+  },
+  wuzhangyuan: {
+    id: 'wuzhangyuan', name: '五丈原', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'pink', straight: true,
+    grid: [
+      'D......-',
+      '-SS....-',
+      '---....-',
+      '..-SSSS-',
+      '..------',
+      '------..',
+      '-SSSS-..',
+      '-....---',
+      '-....SS-',
+      '-......D'
+    ],
+    route: [
+            [9, 0], [8, 0], [7, 0], [6, 0], [5, 0], [5, 1], [5, 2], [5, 3],
+            [5, 4], [5, 5], [6, 5], [7, 5], [7, 6], [7, 7], [8, 7]],
+  },
+  xiaoyaojin: {
+    id: 'xiaoyaojin', name: '逍遥津', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'blue', straight: true,
+    grid: [
+      'D.SSS---',
+      '-.----..',
+      '-.-SSS..',
+      '-.-.....',
+      '---.....',
+      '.....---',
+      '.....-.-',
+      '..SSS-.-',
+      '..----.-',
+      '---SSS.D'
+    ],
+    route: [
+            [9, 0], [9, 1], [9, 2], [8, 2], [8, 3], [8, 4], [8, 5], [7, 5],
+            [6, 5], [5, 5], [5, 6], [5, 7], [6, 7], [7, 7], [8, 7]],
+  },
+  jiange: {
+    id: 'jiange', name: '剑阁', cols: COLS, rows: ROWS,
+    enemyChar: '贼', tone: 'tan', straight: true,
+    grid: [
+      'D.....S-',
+      '---S..S-',
+      '..--S---',
+      '...-S-S.',
+      '...---..',
+      '..---...',
+      '.S-S-...',
+      '---S--..',
+      '-S..S---',
+      '-S.....D'
+    ],
+    route: [
+            [9, 0], [8, 0], [7, 0], [7, 1], [7, 2], [6, 2], [5, 2], [5, 3],
+            [5, 4], [6, 4], [7, 4], [7, 5], [8, 5], [8, 6], [8, 7]],
   }
 };
 
-// 分界装饰线：一条折线（单位是格，x 0..7、y 0..10），渲染层沿它画"石脊锯齿线"。
-// 巨鹿是 Z 字台阶形：左段低（沿第 6 行，荒地带的底边）→ 第 4 列处竖直上折两行 → 右段高（沿第 4 行，荒地带的顶边）。
-// 依据：原版棋盘放大图 board85 与视频 85 秒帧 big0085 同向互证（33 文档事实 3；上一轮把左右高低画反了）。
-// 其余图按分界在正中处理（云梦泽原版是直草带，赤壁/长坂坡分界行整行是荒地）。
-var DIVIDERS = {
-  julu: [[0, 6], [3.7, 6], [3.7, 4], [7, 4]],
-  yunmeng: [[0, 5], [7, 5]],
-  chibi: [[0, 5], [7, 5]],
-  changban: [[0, 5], [7, 5]]
+// 2026-12-27 按 81 号设计总览落地的守关将 / 技能 / 地图难度 / 特色精英字：
+//   tier        地图难度档位 1..4（Ⅰ 入门 / Ⅱ 进阶 / Ⅲ 困难 / Ⅳ 修罗）
+//   hpPct       普通怪与守关将血量系数（%）：100 / 108 / 116 / 124
+//   enemiesChar 普通敌兵字基调固定为「贼」（卒/兵为后续波次新增兵种）
+//   otherChar   该图「其他」精英的字
+//   bosses      [第5波先锋, 第10波主将, 第15波魁首]；第20波起按同一顺序循环
+//   bossSkills  与 bosses 一一对应的敌方技能 id（见 config/enemies.js 的 BOSS_SKILLS）
+// 36 名守关将名字互不重复，也与我方 19 名现役武将 0 冲突（test/run.js 有断言）。
+var MAP_ENEMY_META = {
+  julu:        { tier: 1, hpPct: 100, otherChar: '巾', bosses: ['张梁', '张宝', '张角'],         bossSkills: ['hunluan', 'fuhuo', 'huangtian'], bossTiers: ['fast', 'slow', 'mid'] },
+  yunmeng:     { tier: 1, hpPct: 100, otherChar: '娥', bosses: ['孙尚香', '甄宓', '貂蝉'],       bossSkills: ['suoge', 'jiangyu', 'meihuo'], bossTiers: ['fast', 'slow', 'mid'] },
+  guandu:      { tier: 2, hpPct: 108, otherChar: '粮', bosses: ['颜良', '文丑', '袁绍'],         bossSkills: ['xuanyun', 'yaji', 'duanliang'], bossTiers: ['fast', 'mid', 'slow'] },
+  xiangyang:   { tier: 2, hpPct: 108, otherChar: '水', bosses: ['蔡瑁', '张允', '文聘'],         bossSkills: ['suoge', 'hunluan', 'jushou'], bossTiers: ['slow', 'mid', 'slow'] },
+  hefei:       { tier: 2, hpPct: 108, otherChar: '盾', bosses: ['朱光', '满宠', '薛悌'],         bossSkills: ['fuhuo', 'fengyin', 'jushou'], bossTiers: ['slow', 'mid', 'slow'] },
+  dingjunshan: { tier: 3, hpPct: 116, otherChar: '蛮', bosses: ['赵颙', '杜袭', '夏侯渊'],       bossSkills: ['xuanyun', 'suoge', 'tieji'], bossTiers: ['slow', 'mid', 'fast'] },
+  hanshui:     { tier: 3, hpPct: 116, otherChar: '舟', bosses: ['曹仁', '于禁', '曹操'],         bossSkills: ['jushou', 'duanliang', 'shibing'], bossTiers: ['slow', 'mid', 'mid'] },
+  yiling:      { tier: 3, hpPct: 116, otherChar: '火', bosses: ['朱然', '韩当', '陆逊'],         bossSkills: ['xuanyun', 'yaji', 'huoqong'], bossTiers: ['mid', 'fast', 'slow'] },
+  jieting:     { tier: 4, hpPct: 124, otherChar: '探', bosses: ['孙礼', '曹真', '郭淮'],         bossSkills: ['hunluan', 'jushou', 'duanliang'], bossTiers: ['mid', 'slow', 'slow'] },
+  wuzhangyuan: { tier: 4, hpPct: 124, otherChar: '阵', bosses: ['辛毗', '夏侯霸', '司马懿'],     bossSkills: ['jiangyu', 'qixi', 'fengyin'], bossTiers: ['slow', 'fast', 'slow'] },
+  xiaoyaojin:  { tier: 4, hpPct: 124, otherChar: '锐', bosses: ['张虎', '陈兰', '乐进'],         bossSkills: ['hunluan', 'suoge', 'xuanyun'], bossTiers: ['mid', 'slow', 'fast'] },
+  jiange:      { tier: 4, hpPct: 124, otherChar: '守', bosses: ['诸葛绪', '邓艾', '钟会'],       bossSkills: ['yaji', 'qixi', 'fengyin'], bossTiers: ['mid', 'fast', 'slow'] }
 };
 
-// 敌方行军道：左道从下往上（走到左上角的斗），右道从上往下（走到右下角的斗）。
-// 坐标单位是毫格（1000 = 1 格），x 在棋盘框外半格处；整条道长度 9000（9 格）。
-var LANE = [
-  [[-420, 9500], [-420, 500]],
-  [[7420, 500], [7420, 9500]]
-];
-var DOU = [[-420, 430], [7420, 9570]];
+// 两个「斗」的格心（毫格）：下标 0 是我方（右下角 r9c7），下标 1 是对手（左上角 r0c0）。
+var DOU = [[7 * MILLI + 500, 9 * MILLI + 500], [500, 500]];
+
+// 分界装饰线（单位：格；x 0..8、y 0..10）：
+// 巨鹿是原版的台阶形——左段沿第 6 行、第 4 列处竖直上折两行、右段沿第 4 行（33 文档事实 3 的 8 列版）；
+// 其余地图按正中横线处理（straight:true）。
+var DIVIDERS = {
+  julu: [[0, 6], [4, 6], [4, 4], [8, 4]]
+};
+
+function toPoints(route) {
+  var out = [], i;
+  for (i = 0; i < route.length; i++) out.push([route[i][1] * MILLI + 500, route[i][0] * MILLI + 500]);
+  return out;
+}
 
 (function () {
-  var i, id, m, r, c, idx, cells;
+  var i, id, m, r, c, idx, rows, em;
   for (i = 0; i < MAP_ORDER.length; i++) {
     id = MAP_ORDER[i];
     m = MAPS[id];
-    cells = parseHalf(m.half);
-    m.cells = [];
+    em = MAP_ENEMY_META[id];
+    if (em) {
+      m.tier = em.tier;
+      m.hpPct = em.hpPct;
+      m.otherChar = em.otherChar;
+      m.enemyChar = '贼';
+      m.bosses = em.bosses.slice();
+      m.bossSkills = em.bossSkills.slice();
+      m.bossTiers = em.bossTiers ? em.bossTiers.slice() : ['slow', 'slow', 'slow'];
+    }
+    rows = parseRows(m.grid);
+    m.cells = rows;
     m.zone = [[], []];
     m.start = [[], []];
     for (r = 0; r < ROWS; r++) {
       for (c = 0; c < COLS; c++) {
         idx = r * COLS + c;
-        m.cells.push(cells[r][c]);
         m.zone[r < 5 ? 1 : 0].push(1);
-        if (cells[r][c] === 3) m.start[r < 5 ? 1 : 0].push(idx);
+        if (rows[idx] === 3) m.start[r < 5 ? 1 : 0].push(idx);
       }
     }
-    m.paths = LANE;
+    // 我方路径：入口角 → 各路径格心 → 我方斗心；对手路径：整条 180° 旋转（x' = 8000-x, y' = 10000-y）。
+    var myPath = toPoints(m.route);
+    myPath.push([DOU[0][0], DOU[0][1]]);
+    var oppPath = [], p;
+    for (r = 0; r < myPath.length; r++) {
+      p = myPath[r];
+      oppPath.push([COLS * MILLI - p[0], ROWS * MILLI - p[1]]);
+    }
+    m.paths = [myPath, oppPath];
     m.dou = DOU;
-    m.divider = DIVIDERS[id] || [[0, 5], [7, 5]];
+    m.divider = DIVIDERS[id] || [[0, 5], [8, 5]];
   }
 })();
 
-module.exports = { MAP_ORDER: MAP_ORDER, MAPS: MAPS, COLS: COLS, ROWS: ROWS };
+module.exports = { MAP_ORDER: MAP_ORDER, MAPS: MAPS, MAP_ROTATION: MAP_ROTATION, COLS: COLS, ROWS: ROWS };
 
 };
 __m["src/config/meta.js"] = function (module, exports, require) {
 'use strict';
-// 局外系统数值。全部是工作默认（原版没有公开），登记在 docs/02-需求/20。
+// 局外系统数值。全部是工作默认（原版没有公开），登记在 docs/02-需求/20、36。
 // 本文件只放纯数据：不读时间、不调随机数、不碰平台接口。
+// 2026-12-19 用户裁决：
+//   新玩家 0 刀币；体力每天 0 点回满，上限 10 点，每局花 1 点；胜 10 刀币、负 0 刀币；
+//   每局结束可技能抽奖（20 刀币/次，分享或看广告也可抽），主动 2 栏、被动 5 栏。
 var META_ECON = {
-  initialCoins: 600,
-  initialStamina: 30,
-  maxStamina: 30,
-  staminaRecoverMs: 5 * 60 * 1000,   // 每 5 分钟恢复 1 点
-  matchStaminaCost: 5,
-  winCoins: 80,
-  lossCoins: 30,
-  waveCoins: 2,        // 每打过一个波次额外给 2 刀币
-  waveCoinCap: 30,
-  firstHeroCoins: 100  // 图鉴里第一次召唤到某武将的奖励
+  initialCoins: 0,
+  mapsDefaultId: 'julu',
+  initialStamina: 10,
+  maxStamina: 10,
+  matchStaminaCost: 1,
+  winCoins: 10,
+  lossCoins: 0,
+  waveCoins: 0,        // 已按新规则取消波次奖励（保留字段为 0，避免旧引用出错）
+  waveCoinCap: 0,
+  firstHeroCoins: 0,   // 已取消"首次召唤武将送刀币"
+  skillDrawCost: 20,   // 技能抽奖：花 20 刀币抽一次
+  skillDrawCap: 9,     // 未用抽奖最多攒 9 次
+  duelCoins: 10        // 好友约战胜者同样 10 刀币（由 winCoins 结算）
 };
 META_ECON.staminaCost = META_ECON.matchStaminaCost;
 META_ECON.staminaMax = META_ECON.maxStamina;
+
+// 匹配规则（2026-12-19）：校尉及以上进入真人匹配通道；5 秒没匹配到就落到同图同段位镜像。
+// 2026-12-28 审查 E2：短提示里不写 AI/镜像等来源标签，但帮助/公告必须明确说明“对手由系统生成电脑镜像”，
+// 不暗示真人；当前原型没有服务端匹配池，5 秒等待后一定落到本地镜像。
+var META_MATCH = {
+  realMinRankIndex: 5,   // 校尉在 RANKS 里的下标
+  waitMs: 5000,          // 真人匹配最长等待
+  revealMs: 1700         // 匹配到之后展示双方横幅的时间
+};
 
 var QUALITY_ORDER = ['white', 'green', 'blue', 'purple', 'gold'];
 var QUALITIES = {
@@ -576,58 +1263,58 @@ var QUALITIES = {
   gold:   { name: '金', color: '#f0b840', order: 4 }
 };
 
-// 武器掉落：先抽品质，再在该品质里等概率抽一把武器。任何武器都能掉，品质决定实例强度。
+// 武器掉落：v0.6.26 起整把武器不再每局直接送，改为击败敌方武将掉「武器碎片」；
+// 碎片满 SHARDS.perCraft 个自动合成 1 把武器，合成时的品质仍按 qualityWeights 抽。
 var DROP = {
-  baseRate: 1,           // 每局必掉一把（原版没有公开，先保证单机体验能看到成长）
+  baseRate: 1,           // 旧规则字段（每局必掉一把），v0.6.26 起结算不再使用
   winBonusRate: 0,       // 胜负只影响刀币和星级
   maxRate: 1,
   pityAfter: 3,
   qualityWeights: { white: 40, green: 28, blue: 18, purple: 10, gold: 4 }
 };
 
-// 军衔：只看累计星级（赢一局 +1 星，输了不掉）。名称按原版截图"军士伍""大帝"来。
+// 2026-12-23 用户新规则（WD-119 工作默认，待确认）：
+//   1. 武器碎片由击败的敌方武将（boss/“将”）掉落，对手掉落的我方捡不到；
+//   2. 不捡就消失（过期或对局结束）；同一种碎片满 10 个自动合成 1 把武器。
+var SHARDS = {
+  perCraft: 10,          // 满 10 个同种碎片自动合成 1 把武器
+  dropPerBoss: 1,        // 每击败 1 个敌方武将掉 1 个碎片
+  ttlTicks: 300,         // 掉落后 300 逻辑帧（15 秒，20 帧/秒）不捡就消失
+  pickupRadiusPx: 46     // 点击拾取判定半径（屏幕逻辑像素，只给画面层用）
+};
+
+// 段位（2026-12-19 用户裁决）：
+//   士兵 → 伍长 → 什长 → 百户 → 千户 → 校尉 → 都尉 → 指挥使 → 总兵 → 都统 → 将军 → 大将军
+//   每个段位 5 个级别，每个级别 3 颗星；每赢一场 +1 星，输了不扣星。
+//   例：伍长 5-3 星再赢一场 → 什长 1-1 星。
+var RANK_RULES = { levelsPerRank: 5, starsPerLevel: 3 };
 var RANKS = [
-  { name: '新兵',     minStars: 0 },
-  { name: '军士伍',   minStars: 5 },
-  { name: '军士肆',   minStars: 12 },
-  { name: '军士叁',   minStars: 22 },
-  { name: '军士贰',   minStars: 35 },
-  { name: '军士壹',   minStars: 50 },
-  { name: '都尉',     minStars: 70 },
-  { name: '校尉',     minStars: 95 },
-  { name: '中郎将',   minStars: 125 },
-  { name: '偏将军',   minStars: 160 },
-  { name: '将军',     minStars: 200 },
-  { name: '大将军',   minStars: 250 },
-  { name: '大帝',     minStars: 320 }
+  { name: '士兵' },
+  { name: '伍长' },
+  { name: '什长' },
+  { name: '百户' },
+  { name: '千户' },
+  { name: '校尉' },
+  { name: '都尉' },
+  { name: '指挥使' },
+  { name: '总兵' },
+  { name: '都统' },
+  { name: '将军' },
+  { name: '大将军' }
 ];
+var STARS_PER_RANK = RANK_RULES.levelsPerRank * RANK_RULES.starsPerLevel;   // 15
+var MAX_STARS = RANKS.length * STARS_PER_RANK - 1;                         // 179：大将军 5-3 星
 RANKS.forEach(function (r, i) {
   r.index = i;
-  // 每日俸禄：新兵 40，每升一段 +20，大帝 280
+  r.minStars = i * STARS_PER_RANK;
+  // 每日俸禄：士兵 40，每升一段 +20，大将军 260（保留原版排行榜里的俸禄功能）
   r.salary = 40 + i * 20;
 });
 
-// 排行榜（离线模拟）。原版是真实省榜/总榜，这里没有服务器，用固定数据的"模拟榜单"，
-// 界面会注明"本地模拟榜单"。省榜从这张表里按省份筛。
+// 排行榜：2026-12-28 审查 E1（落实 WD-30）：删除 16 条固定假玩家。
+// 原型没有服务端榜单，界面只展示本机玩家的真实战绩，并明确标注“本机真实战绩 · 未联网”。
+// 星级按新段位刻度（0–179）换算。
 var PROVINCES = ['北京', '上海', '广东', '四川', '江苏', '浙江', '山东', '河南', '湖北', '湖南', '河北', '福建', '江西', '云南', '重庆', '陕西'];
-var LEADERBOARD = [
-  { name: '一页风云散', province: '四川', stars: 8399 },
-  { name: '桃园小霸王', province: '上海', stars: 7429 },
-  { name: '子龙护卫',   province: '云南', stars: 7237 },
-  { name: '阿斗别怕',   province: '江西', stars: 7206 },
-  { name: '长坂坡剑神', province: '重庆', stars: 7123 },
-  { name: '常山赵子龙', province: '福建', stars: 7087 },
-  { name: '锦马超',     province: '陕西', stars: 6590 },
-  { name: '青龙偃月',   province: '河北', stars: 6412 },
-  { name: '丈八蛇矛',   province: '河南', stars: 6230 },
-  { name: '老当益壮',   province: '湖北', stars: 6018 },
-  { name: '新野守城人', province: '湖南', stars: 5872 },
-  { name: '单骑救主',   province: '山东', stars: 5640 },
-  { name: '白袍小将',   province: '江苏', stars: 5412 },
-  { name: '荆州牧',     province: '浙江', stars: 5203 },
-  { name: '汉室宗亲',   province: '广东', stars: 4988 },
-  { name: '八门金锁',   province: '北京', stars: 4712 }
-];
 
 var SETTINGS = {
   vibrate: true,
@@ -639,18 +1326,166 @@ var SETTINGS = {
 };
 var QUALITY_SETTINGS = ['auto', 'high', 'medium', 'low'];
 var AVATARS = ['zhaoyun', 'guanyu', 'zhangfei', 'huangzhong'];
+var AVATAR_NAMES = { zhaoyun: '赵云', guanyu: '关羽', zhangfei: '张飞', huangzhong: '黄忠' };
 
 module.exports = {
   META_ECON: META_ECON,
+  META_MATCH: META_MATCH,
   QUALITY_ORDER: QUALITY_ORDER,
   QUALITIES: QUALITIES,
   DROP: DROP,
+  SHARDS: SHARDS,
+  RANK_RULES: RANK_RULES,
+  STARS_PER_RANK: STARS_PER_RANK,
+  MAX_STARS: MAX_STARS,
   RANKS: RANKS,
   PROVINCES: PROVINCES,
-  LEADERBOARD: LEADERBOARD,
   SETTINGS: SETTINGS,
   QUALITY_SETTINGS: QUALITY_SETTINGS,
-  AVATARS: AVATARS
+  AVATARS: AVATARS,
+  AVATAR_NAMES: AVATAR_NAMES,
+  MAPS_DEFAULT_ID: META_ECON.mapsDefaultId
+};
+
+};
+__m["src/config/skills.js"] = function (module, exports, require) {
+'use strict';
+// 局外技能（每局结束后技能抽奖）：主动 2 栏、被动 5 栏。
+// 纯数据：不读时间、不调随机数、不碰平台接口。数值为工作默认，登记在 docs/02-需求/36。
+// 主动技能在战斗中由玩家点右上角技能钮释放（按 cd 帧冷却）；被动技能整局生效。
+var SLOTS = { active: 2, passive: 5 };
+var MAX_LEVEL = 3;
+var DRAW = {
+  count: 3,           // 每次抽 3 个候选，玩家任选 1 个
+  cost: 20,           // 花刀币抽一次
+  sharePerDay: 1,     // 每天分享抽奖次数上限
+  adPerDay: 3,        // 每天看广告抽奖次数上限
+  pendingCap: 9       // 最多攒几次未用的抽奖（每完成一局 +1）
+};
+
+// 主动技能：kind 决定 core/battle.js 里 castActive 的分支；base 是 1 级效果，step 是每升 1 级的增量；cd 单位帧（50ms）。
+var ACTIVE_ORDER = ['feijian', 'leiting', 'jiliang', 'yuanjun', 'bingfeng', 'gubing', 'tieshan', 'qudi'];
+var ACTIVE = {
+  feijian:  { name: '万剑归宗', kind: 'allDamage',   base: 30,   step: 15,   cd: 600, desc: '万剑齐落，对场上所有敌人造成 30 点伤害（每级 +15）' },
+  leiting:  { name: '雷霆一击', kind: 'frontDamage', base: 45,   step: 20,   cd: 500, count: 3, desc: '雷劈最靠前的 3 个敌人，每个 45 点伤害（每级 +20）' },
+  jiliang:  { name: '粮草先行', kind: 'gold',        base: 30,   step: 20,   cd: 700, desc: '立刻获得 30 个馒头（每级 +20）' },
+  yuanjun:  { name: '天降援军', kind: 'reinforce',   base: 2,    step: 1,    cd: 800, desc: '在己方空格召唤 2 个 1 级小兵（每级 +1）' },
+  bingfeng: { name: '冰封千里', kind: 'freeze',      base: 80,   step: 40,   cd: 800, desc: '冻结场上所有敌人 80 帧（每级 +40）' },
+  gubing:   { name: '擂鼓助威', kind: 'haste',       base: 25,   step: 10,   cd: 700, ticks: 200, desc: '全军攻速提升 25%，持续 10 秒（每级 +10%）' },
+  tieshan:  { name: '固守待援', kind: 'heal',        base: 2,    step: 1,    cd: 900, desc: '阿斗回复 2 颗心（每级 +1，最多 10 颗）' },
+  qudi:     { name: '一夫当关', kind: 'knock',       base: 1500, step: 500,  cd: 700, desc: '把场上所有敌人击退 1.5 格（每级 +0.5 格）' }
+};
+
+// 被动技能：stat 对应 core/battle.js 里 mods 的字段；per 是每级增量。
+var PASSIVE_ORDER = ['qiangbing', 'jiansu', 'jiedian', 'zhunbei', 'nongzhuang', 'shenxing', 'lianjin', 'kuangbao', 'jubao', 'shouxin', 'zhenfa', 'huichun'];
+var PASSIVE = {
+  qiangbing:   { name: '强兵',   stat: 'dmgPct',         per: 10, desc: '全军伤害 +10%（每级 +10%）' },
+  jiansu:      { name: '疾攻',   stat: 'cdPct',          per: 8,  desc: '全军攻速提升 8%（每级 +8%）' },
+  jiedian:     { name: '节俭',   stat: 'summonCut',      per: 2,  desc: '征兵费用 -2 馒头（每级 -2，最低 4）' },
+  zhunbei:     { name: '屯粮',   stat: 'startGold',      per: 10, desc: '开局多 10 个馒头（每级 +10）' },
+  // 2026-12-21 农民暂不做（见 economy.js farmerOpen），农庄依赖农民产出，先标 off 退出抽奖池。
+  nongzhuang:  { name: '农庄',   stat: 'farmerPct',      per: 25, off: true, desc: '农民产馒头加快 25%（每级 +25%）' },
+  shenxing:    { name: '神行',   stat: 'rangePct',       per: 10, desc: '全军射程 +10%（每级 +10%）' },
+  lianjin:     { name: '连击',   stat: 'skillEveryCut',  per: 1,  desc: '武将武器技能触发少 1 次攻击（每级 -1，最低 2 次）' },
+  kuangbao:    { name: '狂暴',   stat: 'heroDmgPct',     per: 12, desc: '武将伤害 +12%（每级 +12%）' },
+  jubao:       { name: '聚宝',   stat: 'killBonus',      per: 1,  desc: '击杀敌人多掉 1 个馒头（每级 +1）' },
+  shouxin:     { name: '守心',   stat: 'hitBonus',       per: 3,  desc: '阿斗被碰时多补 3 个馒头（每级 +3）' },
+  // 2026-12-21 v0.6.10：原版开局空营空盘，阵法改为"前 N 次征兵免费"（不破坏开局空营空盘）。
+  zhenfa:      { name: '阵法',   stat: 'freeSummons',    per: 1,  desc: '开局前 N 次征兵不花馒头（N=等级）' },
+  huichun:     { name: '回春',   stat: 'healPer5',       per: 1,  desc: '每 5 波阿斗回复 1 颗心（每级 +1）' }
+};
+
+var ALL_ORDER = [];
+(function () {
+  var i;
+  for (i = 0; i < ACTIVE_ORDER.length; i++) ALL_ORDER.push(ACTIVE_ORDER[i]);
+  for (i = 0; i < PASSIVE_ORDER.length; i++) ALL_ORDER.push(PASSIVE_ORDER[i]);
+})();
+
+function typeOf(id) {
+  if (ACTIVE[id]) return 'active';
+  if (PASSIVE[id]) return 'passive';
+  return '';
+}
+
+module.exports = {
+  SLOTS: SLOTS,
+  MAX_LEVEL: MAX_LEVEL,
+  DRAW: DRAW,
+  ACTIVE: ACTIVE,
+  PASSIVE: PASSIVE,
+  ACTIVE_ORDER: ACTIVE_ORDER,
+  PASSIVE_ORDER: PASSIVE_ORDER,
+  ALL_ORDER: ALL_ORDER,
+  typeOf: typeOf
+};
+
+};
+__m["src/config/talents.js"] = function (module, exports, require) {
+'use strict';
+// 天赋序列配置（2026-12-19 用户需求第 8 条）。
+// 六个分支：刀、剑、枪、弓、锤、矛。每个分支从上到下 6 个节点，不能跨级：
+//   1 小格 攻击 +2（5 级）
+//   2 大格 分支特效（1 级）
+//   3 小格 攻速 +5%（5 级）
+//   4 小格 攻速 +5%（5 级）
+//   5 大格 分支特效（1 级）
+//   6 小格 攻速 +5%（5 级）
+// 每升一个大段位 +1 技能点（见 meta.talentState）。
+// 原需求中「弓-」大格效果为空，这里取工作默认「10% 概率连射（本次伤害翻倍）」，已在 20 文档登记待确认。
+// 2026-12-20 用户需求第 9 条：天赋树暂不开放，首页只保留按钮，第二版完成后再开放。
+// 2026-12-20 更晚的裁决：按原版《赵云与阿斗》玩法模式执行——原版没有天赋树体系，
+//   首页只有「排行榜 / 武器背包」两个入口（见 .example/首页-参考赵云与阿斗.jpg）。
+//   因此本轮「取消天赋树体系」：首页不再绘制天赋入口、不进天赋页、不弹暂未开放提示、
+//   帮助文案不再提天赋；开局依旧不带天赋。底层配置/存档/战斗代码保留不删，
+//   万一以后要恢复，把下面 OPEN 改成 true 即可让入口与逻辑一起回来（界面绘制同步放开）。
+var OPEN = false;
+var TAB_ORDER = ['dao', 'jian', 'qiang', 'gong', 'chui', 'mao'];
+
+function small(stat, per, name, desc) {
+  return { kind: 'small', stat: stat, per: per, max: 5, name: name, desc: desc };
+}
+function big(effect, name, desc) {
+  return { kind: 'big', stat: 'effect', effect: effect, per: 1, max: 1, name: name, desc: desc };
+}
+function nodes(effect, bigName, bigDesc) {
+  var atk = small('atk', 2, '攻击 +2', '本系兵种与武将攻击力 +2（每级）');
+  var spd = function () { return small('spd', 5, '攻速 +5%', '本系兵种与武将出手间隔缩短 5%（每级）'); };
+  return [atk, big(effect, bigName, bigDesc), spd(), spd(), big(effect, bigName, bigDesc), spd()];
+}
+
+var TABS = {
+  dao: {
+    id: 'dao', name: '刀', char: '刀', weaponCls: 'dao',
+    nodes: nodes('slow', '刀意·迟滞', '攻击时造成 1 秒 10% 减速')
+  },
+  jian: {
+    id: 'jian', name: '剑', char: '剑', weaponCls: 'jian',
+    nodes: nodes('slow', '剑意·凝滞', '攻击时造成 1 秒 10% 减速')
+  },
+  qiang: {
+    id: 'qiang', name: '枪', char: '枪', weaponCls: 'qiang',
+    nodes: nodes('pierce', '枪意·贯阵', '穿透伤害 +10%')
+  },
+  gong: {
+    id: 'gong', name: '弓', char: '弓', weaponCls: 'gong',
+    nodes: nodes('doubleShot', '弓意·连珠', '10% 概率连射（本次伤害翻倍）')
+  },
+  chui: {
+    id: 'chui', name: '锤', char: '锤', weaponCls: 'chui',
+    nodes: nodes('stun', '锤意·震魂', '50% 概率眩晕目标')
+  },
+  mao: {
+    id: 'mao', name: '矛', char: '矛', weaponCls: 'mao',
+    nodes: nodes('trip', '矛意·横卷', '10% 概率使目标周围一片敌人跌倒')
+  }
+};
+
+module.exports = {
+  OPEN: OPEN,
+  TAB_ORDER: TAB_ORDER,
+  TABS: TABS,
+  NODE_COUNT: 6
 };
 
 };
@@ -658,100 +1493,382 @@ __m["src/config/units.js"] = function (module, exports, require) {
 'use strict';
 // 兵种、武将、武器。所有数值集中在这里；改了这里所有对局都会变。
 // 依据：原版体验视频逐帧 + 玩家截图 + 公开报道。
-//   - 7 列 × 10 行、上下各一半、刀弓枪骑四种兵、"斗"（阿斗）在角落、馒头征兵
+//   - 8 列 × 10 行、上下各一半、刀弓枪锤矛骑六种兵、"斗"（阿斗）在角落、馒头征兵
 //   - 武将不是直接抽到，而是抽"赵""云"这样的名字字，按顺序摆在一起才合成
-//   - 每位武将有专属武器，武器描述就是技能（龙胆亮银枪、丈八蛇矛、方天画戟来自视频原文）
+//   - 武将可以换装武器；武器描述就是技能（2026-12-26 实机视频：原版武将不绑定唯一武器）
 // 视频里看不清的数值（攻击力、攻速、技能触发次数等）是工作默认，已在文档登记。
+//
+// 2026-12-26 用户拍板（77 号文档第 12 节）：未设计 13 将按 v3 落地——
+//   ① 武器表对齐原版武器库 41 件（原文见 .workbuddy/shots/v1226-frames/原版武器库抄录）；视频没点开的标 src:'wd'（工作默认）；
+//   ② 升级经验 10×N；③ 武将按档位用每级攻击间隔表（只给这 13 位用）；④ 锤系武将攻击力 ×2；
+//   ⑤ 最高 3 级的武将没有专属武器，默认拿兵种武器，可在同类里换装；⑥ 马忠正式进名单。
+// 五虎 + 刘备 6 位保持已确认方案不动（第 7 条裁决）：他们的攻击间隔仍走小兵倍率表，武器被动/技能也不动。
 
 // 每秒 20 个逻辑帧（1 帧 = 50 毫秒）
-var TROOP_ORDER = ['dao', 'gong', 'qiang', 'qi'];
+// 2026-12-21 用户第 2 条：恢复"骑"兵种（原版 frame-63/64 征兵栏实测有"骑"字牌）。
+// 六兵种并存：骑 + 刀 + 弓 + 枪 + 锤 + 矛；锤/矛不删，仍保留上一版裁决。
+// 2026-12-27 用户裁决新增第 7 个基础兵种「弩」（WORK-DEFAULT：只出现在玩家侧，电脑暂不征兵，见 WD-N13）。
+var TROOP_ORDER = ['dao', 'gong', 'qiang', 'chui', 'mao', 'qi', 'nu'];
 
 // 兵种：attack 决定打几个 target
-//   single 打一个；line 打同一直线一串（枪）；area 打目标周围一片（骑）
+//   single 打一个；line 打同一直线一串（枪/矛）
 // dmg 单次伤害，cd 攻击间隔（帧），range 射程（毫格，1000 = 1 格）
+// 2026-12-28 审查 C2（重点参考原版）：
+//   原版 13 号：刀「单体、攻击最高」；骑「1.5 格范围且攻击较弱」。
+//   调整：刀单次伤害提到最高（6）；骑改成范围攻击（area，溅射 1 格）且单次伤害降到 2（低于刀/锤/枪）。
+//   骑兵射程仍按 2026-12-26 裁决 1.5 格（1500 毫格，WD-133）；锤/矛/弩保留原有定位。
 var TROOPS = {
-  dao:   { char: '刀', name: '刀兵', attack: 'single', dmg: 3, cd: 14, range: 1000 },
+  dao:   { char: '刀', name: '刀兵', attack: 'single', dmg: 6, cd: 14, range: 1000 },
   gong:  { char: '弓', name: '弓兵', attack: 'single', dmg: 2, cd: 12, range: 3000 },
   qiang: { char: '枪', name: '枪兵', attack: 'line',   dmg: 2, cd: 16, range: 2000, lane: 500 },
-  qi:    { char: '骑', name: '骑兵', attack: 'area',   dmg: 3, cd: 20, range: 1500, splash: 700 }
+  chui:  { char: '锤', name: '锤兵', attack: 'single', dmg: 5, cd: 20, range: 1000 },
+  mao:   { char: '矛', name: '矛兵', attack: 'line',   dmg: 2, cd: 18, range: 2000, lane: 500 },
+  qi:    { char: '骑', name: '骑兵', attack: 'area',   dmg: 2, cd: 15, range: 1500, splash: 1000 },
+  // 2026-12-27 用户裁决：弩兵。优先打同行/同列四条正向直线（不限格数，core/battle.js 的 nu 分支专门判定）；
+  // 2026-12-28 用户实测反馈“没看到弩攻击”：原规则要求格心严格对齐，巨鹿开局 6 个白格只有 col4 两格能打到人，
+  //   其余位置永远空站。改为“直线优先 + 近程补射”：没有直线目标时，对 3 格（3000 毫格）内最靠前的敌人平射 1 箭。
+  // 形态完全由装备决定（用户原话「轻弩和重弩的区别就在于他们的装备区别」）：
+  //   不带武器 / 带 nuKind:'light'（诸葛连弩）＝轻弩：基础伤害 4、间隔 18 帧、只打直线上最靠前的 1 名；
+  //   带 nuKind:'heavy'（弩车）＝重弩：基础伤害 3、间隔 24 帧、由近到远最多 3 名、每人击退 2000 毫格（2 格）。
+  nu:    { char: '弩', name: '弩兵', attack: 'nu', dmg: 4, cd: 18, range: 3000,
+           heavy: { dmg: 3, cd: 24, pierce: 3, knock: 2000 } }
 };
 
-// 兵器类别决定武将怎么出手，也决定画什么动作：
-//   dao 挥砍  qiang 突刺  mao 长矛横扫  gong 射箭  jian 剑刺
+// 兵器类别决定武将怎么出手，也决定画什么动作，同时对应天赋序列六分支：
+//   dao 刀  jian 剑  qiang 枪  gong 弓  chui 锤  mao 矛（戟归 mao 系，见 WD-112）
+//
+// 武器字段：
+//   atk 攻击力（原版武器库数值；小兵装上后加在兵种底攻上，武将乘等级倍率）
+//   owner 专属武将；bonus 只对专属武将生效的加成（原版写"专属：X"，加成数字为工作默认）
+//   skill 武器技能。两种触发：带 every = 每 N 次普攻；带 chance / firstHit / onKill = 按条件触发
+//   passive 不出手的持续效果（射程、攻速、击杀加成等）
+//   src 'wd' = 原版视频里没点开 / 没写数字，整条按工作默认落地（用户 2026-12-26 第 3 条裁决）
 var WEAPONS = {
-  longdan:   { name: '龙胆亮银枪', cls: 'qiang', atk: 10, desc: '每次攻击有10%概率召唤飞枪，对所有敌人无差别打击', skill: { every: 8, kind: 'spears', count: 8 } },
-  zhangba:   { name: '丈八蛇矛',   cls: 'mao',   atk: 9,  desc: '释放灵蛇拦路攻击敌人；英雄每升一级多一条灵蛇', skill: { every: 6, kind: 'burst', mult: 3 } },
-  hutou:     { name: '虎头湛金枪', cls: 'qiang', atk: 10, desc: '每次攻击有概率甩出枪阵，同时刺穿一排敌人', skill: { every: 5, kind: 'spears', count: 5 } },
-  qinglong:  { name: '青龙偃月刀', cls: 'dao',   atk: 10, desc: '每几次攻击挥出一记横扫，对一整条线上的敌人造成3倍伤害', skill: { every: 5, kind: 'burst', mult: 3 } },
-  fangtian:  { name: '方天画戟',   cls: 'mao',   atk: 10, desc: '每次攻击有概率将敌人挑起扔在地上，造成5倍伤害，并砸倒一片敌人', skill: { every: 7, kind: 'burst', mult: 5 } },
-  luori:     { name: '落日弓',     cls: 'gong',  atk: 9,  desc: '蓄力射出一支贯日箭，穿透一整列敌人', skill: { every: 6, kind: 'spears', count: 4 } },
-  yitian:    { name: '倚天剑',     cls: 'jian',  atk: 11, desc: '剑锋所至有概率震晕目标', skill: { every: 6, kind: 'stunOne', ticks: 40 } },
-  xuanyuan:  { name: '轩辕剑',     cls: 'jian',  atk: 10, desc: '剑气爆发，震晕周围所有敌人', skill: { every: 7, kind: 'stun', radius: 1600, ticks: 40 } },
-  zhuge:     { name: '诸葛连弩',   cls: 'gong',  atk: 8,  desc: '一次同时射击两个目标', skill: { every: 4, kind: 'spears', count: 2 } },
-  bawang:    { name: '霸王弓',     cls: 'gong',  atk: 11, desc: '拉满弓弦，射出一记双倍伤害的重箭', skill: { every: 5, kind: 'burst', mult: 2 } },
-  guding:    { name: '古锭刀',     cls: 'dao',   atk: 8,  desc: '刀锋带火，命中后让敌人持续灼烧', skill: { every: 6, kind: 'burn', ticks: 60 } },
-  huxiao:    { name: '虎啸战刀',   cls: 'dao',   atk: 9,  desc: '一刀劈下，砸倒目标周围一片敌人', skill: { every: 6, kind: 'stun', radius: 1200, ticks: 30 } },
-  qixing:    { name: '七星刀',     cls: 'dao',   atk: 9,  desc: '连斩两次，第二刀伤害翻倍', skill: { every: 4, kind: 'burst', mult: 2 } },
-  santian:   { name: '三尖刀',     cls: 'dao',   atk: 9,  desc: '三尖齐出，同时刺穿三个敌人', skill: { every: 5, kind: 'spears', count: 3 } },
-  changdao:  { name: '长刀',       cls: 'dao',   atk: 7,  desc: '普通的长柄刀，攻击稳定', skill: { every: 6, kind: 'burst', mult: 2 } },
-  diangang:  { name: '点钢枪',     cls: 'qiang', atk: 9,  desc: '枪尖点钢，刺穿一条线上的敌人', skill: { every: 5, kind: 'spears', count: 3 } },
-  lihua:     { name: '梨花枪',     cls: 'qiang', atk: 8,  desc: '枪花一抖，连刺三个敌人', skill: { every: 5, kind: 'spears', count: 3 } },
-  gouliang:  { name: '钩镰枪',     cls: 'qiang', atk: 8,  desc: '钩住敌人往回拖，打退一段距离', skill: { every: 6, kind: 'knock', cells: 1200 } },
-  daji:      { name: '大戟',       cls: 'mao',   atk: 9,  desc: '大戟横扫，同时打倒一排敌人', skill: { every: 6, kind: 'burst', mult: 2 } },
-  shendiao:  { name: '射雕弓',     cls: 'gong',  atk: 8,  desc: '射程极远的强弓', skill: { every: 5, kind: 'burst', mult: 2 } },
-  tietai:    { name: '铁胎弓',     cls: 'gong',  atk: 8,  desc: '铁胎硬弓，箭势沉重', skill: { every: 6, kind: 'burst', mult: 2 } },
-  shenbi:    { name: '神臂弓',     cls: 'gong',  atk: 9,  desc: '神臂开弓，一支箭穿透一排敌人', skill: { every: 6, kind: 'spears', count: 3 } },
-  luoyue:    { name: '落月弓',     cls: 'gong',  atk: 8,  desc: '月落箭出，射程很远', skill: { every: 5, kind: 'burst', mult: 2 } },
-  jiao:      { name: '角弓',       cls: 'gong',  atk: 7,  desc: '轻巧的角弓，出手快', skill: { every: 6, kind: 'burst', mult: 2 } },
-  changgong: { name: '长弓',       cls: 'gong',  atk: 7,  desc: '射程长的普通长弓', skill: { every: 6, kind: 'burst', mult: 2 } },
-  moye:      { name: '莫邪',       cls: 'jian',  atk: 9,  desc: '雌剑出鞘，连刺两个敌人', skill: { every: 5, kind: 'spears', count: 2 } },
-  ganjiang:  { name: '干将',       cls: 'jian',  atk: 9,  desc: '雄剑出鞘，重击目标', skill: { every: 5, kind: 'burst', mult: 3 } },
-  dugu:      { name: '独孤九剑',   cls: 'jian',  atk: 10, desc: '剑意连绵，同时击中多个敌人', skill: { every: 5, kind: 'spears', count: 4 } },
-  longyuan:  { name: '龙渊剑',     cls: 'jian',  atk: 10, desc: '剑气如龙，震晕周围敌人', skill: { every: 6, kind: 'stun', radius: 1400, ticks: 30 } },
-  shuanggu:  { name: '双股剑',     cls: 'jian',  atk: 8,  desc: '双剑齐出，攻击两个目标', skill: { every: 5, kind: 'spears', count: 2 } },
-  qinggang:  { name: '青釭剑',     cls: 'jian',  atk: 9,  desc: '削铁如泥，暴击目标', skill: { every: 5, kind: 'burst', mult: 2 } },
-  qili:      { name: '七里剑',     cls: 'jian',  atk: 8,  desc: '剑光七里，穿透一排敌人', skill: { every: 6, kind: 'spears', count: 3 } },
-  langya:    { name: '狼牙棒',     cls: 'dao',   atk: 8,  desc: '重棒砸地，震晕一片敌人', skill: { every: 7, kind: 'stun', radius: 1200, ticks: 30 } },
-  tiejili:   { name: '铁蒺藜骨朵', cls: 'dao',   atk: 8,  desc: '骨朵横扫，砸倒一排敌人', skill: { every: 6, kind: 'burst', mult: 2 } }
+  // ===== 已确认 6 位（五虎 + 刘备）的武器：本人用的数值、被动、技能都不动 =====
+  // 只把"别的单位拿这把武器"时的武器技能改成原版原文；6 位本人由 HERO_SKILLS 覆盖，且 wproc:false 不触发武器技能。
+  longdan:   { name: '龙胆亮银枪', cls: 'qiang', atk: 10, look: 'silverSpear', tone: '#dfe6ee', owner: 'zhaoyun',
+               short: '每次攻击 10% 概率召唤飞枪，每个敌人受 60% 攻击力伤害；赵云专属：每击杀 6 名敌人触发「枪出如龙」',
+               desc: '每次攻击有10%概率召唤飞枪，对所有敌人无差别打击（其他武将装备时：每个敌人各受 60% 攻击力伤害）；专属：赵云——沿用已确认的「枪出如龙」（每击杀 6 名敌人触发，工作默认WD-126）',
+               skill: { kind: 'feiqiang', chance: 10, pct: 60 },
+               passive: { kind: 'qiangchurulong', kills: 6, mult: 2, burnPct: 5, burnSec: 5, burnTickTicks: 20 } },
+  // 2026-12-24 用户裁决：张飞专武——直击要害伤害 +50%；张飞满 5 级后阿斗危急召唤雷蛇清场（每局一次）
+  zhangba:   { name: '丈八蛇矛',   cls: 'mao',   atk: 9,  look: 'shemo', tone: '#7a9a6a', owner: 'zhangfei',
+               short: '攻击伤害 +50%；张飞专属：满 5 级后，阿斗危急时召唤雷蛇毁灭全场敌人（每局 1 次）',
+               desc: '初始释放一条灵蛇拦路攻击敌人，英雄每升一级，会释放一条新的灵蛇（原版原文，本作未采用）；专属：张飞——攻击直击要害，造成伤害提升50%；张飞满5级后，阿斗危急时召唤雷蛇毁灭路径上所有敌人（每局仅限一次）',
+               skill: { every: 6, kind: 'burst', mult: 3 },
+               passive: { kind: 'zhangba', dmgPct: 50, lv5Thunder: true, dangerHearts: 1 } },
+  // 2026-12-22 一手图鉴（原版体验视频 32.5s）实测攻击力 6，不是旧工作默认 10
+  hutou:     { name: '虎头湛金枪', cls: 'qiang', atk: 6,  look: 'goldSpear', tone: '#f2c23e', owner: 'machao',
+               short: '首击 20% 概率戳出 3 个枪阵：共 300% 攻击力并眩晕 0.5 秒；马超专属：每 8 次命中召唤枪阵阻拦敌人 5 秒',
+               desc: '首次攻击某个单位时，20%几率从地下戳出3个枪阵（其他武将装备时：共 300% 攻击力伤害并眩晕 0.5 秒）；专属：马超——沿用已确认的「拒敌枪阵」',
+               skill: { kind: 'hutou', firstHit: true, chance: 20, pct: 300, ticks: 10 },
+               passive: { kind: 'judi', every: 8, count: 3, ticks: 100, ahead: 1000 } },
+  // 2026-12-24 用户裁决：关羽专武——击杀进入「单骑」攻速攻击 +15%（可叠时长）；技能令小兵僵直、「关」字取将
+  qinglong:  { name: '青龙偃月刀', cls: 'dao',   atk: 10, look: 'qinglong', tone: '#4f8a5b', owner: 'guanyu',
+               short: '击杀敌人进入「单骑」：攻击与攻速 +15%，持续 5 秒，每多杀 1 名 +5 秒（最长 15 秒）',
+               desc: '武将每斩杀一个敌人，会释放数团刀气无差别攻击所有敌人（原版原文，本作未采用）；专属：关羽——每击杀1名敌人进入「单骑」：攻击与攻速提升15%，持续5秒（每多杀1名+5秒）；技能令敌方小兵僵直，「关」字取将',
+               skill: { every: 6, kind: 'burst', mult: 3 },
+               passive: { kind: 'danqi', pct: 15, ticks: 100, maxTicks: 300 } },
+  // 2026-12-22 一手图鉴（原版体验视频 37.5s）实测攻击力 6，不是旧工作默认 9
+  // 2026-12-25 用户确认 74 号方案落地：被动「落日」距离越远伤害越高（普攻与贯日箭同吃）；
+  // 专武「贯日箭」每 6 次有命中普攻独立充能，横或竖宽 1 格、射程 3000、200%攻击力×攻速 + 落日加成。
+  luori:     { name: '落日弓',     cls: 'gong',  atk: 6,  look: 'luoriBow', tone: '#f2a03a', owner: 'huangzhong',
+               short: '目标越远伤害越高：每远 1 格 +5%，最高 +50%；黄忠专属：每 6 次命中充能 1 支贯日箭',
+               desc: '攻击距离翻倍，且攻击距离越远，伤害越高（原版原文）；专属：黄忠——按 74 号已确认方案：每远 1 格伤害 +5%、封顶 50%；每 6 次命中充能一支贯日箭',
+               skill: { every: 6, kind: 'spears', count: 4 },
+               passive: { kind: 'luori', step: 1000, perStep: 5, cap: 50 },
+               weaponSkill: { every: 6, kind: 'guanjian', pct: 200, range: 3000, width: 1000 } },
+  // 轩辕剑：原版视频里没点开（金 3/5）；刘备沿用已确认的「仁德」，其他武将装备时沿用旧配置
+  xuanyuan:  { name: '轩辕剑',     cls: 'jian',  atk: 10, look: 'xuanyuan', tone: '#f2cf6a', owner: 'liubei', src: 'wd',
+               short: '每 7 次攻击震晕周围 1.6 格内敌人 2 秒',
+               desc: '剑气爆发，震晕周围所有敌人（工作默认：原版未点开；每攻击 7 次触发，震晕自身周围 1.6 格敌人 2 秒）；专属：刘备——沿用已确认的「仁德」',
+               skill: { every: 7, kind: 'stun', radius: 1600, ticks: 40 } },
+
+  // ===== 13 将的 6 件专属武器（原版原文 + 专属加成；加成数字为工作默认）=====
+  fangtian:  { name: '方天画戟',   cls: 'mao',   atk: 10, look: 'halberd', tone: '#f2c23e', owner: 'lvbu',
+               short: '攻击时 25% 概率将敌人挑起砸地：造成 5 倍伤害，落点 1 格内敌人砸倒 0.5 秒；吕布专属：几率 35%，被挑起的敌人也砸倒',
+               desc: '每次攻击有概率将敌人挑起扔在地上，造成5倍伤害，并砸倒一片敌人（原版原文：触发 25%、落点周围 1 格眩晕 0.5 秒为工作默认）；专属：吕布——触发几率 35%，被挑起的敌人必定砸倒',
+               skill: { kind: 'tiaoshuai', chance: 25, mult: 4, radius: 1000, ticks: 10 },
+               bonus: { chance: 35, selfTrip: true } },
+  // 2026-12-27 用户裁决：典韦的武器是锤（圆形锤头），不是狼牙棒——显示名改「铁锤」；
+  // 原版武器库列表里这件叫「狼牙棒」（见 77 号文档 2.3 节），名称差异在 desc 里注明，便于追溯。
+  langya:    { name: '铁锤',       cls: 'chui',  atk: 4,  look: 'chui', tone: '#8a6a3a', owner: 'dianwei',
+               short: '攻击时 10% 概率狼嚎：周围 1.5 格友军攻速 +20%，持续 10 秒；典韦专属：几率 20%，攻速与攻击力各 +20%，自己也享受',
+               desc: '每次攻击有10%概率狼嚎，提升周围单位20%攻速，持续10秒（原版原文：范围 1.5 格为工作默认）；专属：典韦——狼嚎几率 20%，加成改为攻速与攻击力各 +20%，典韦自己也享受（原版武器库列表里这件名为「狼牙棒」，按用户裁决显示为「铁锤」、画成圆形锤头）',
+               skill: { kind: 'langhao', chance: 10, radius: 1500, spd: 20, atk: 0, ticks: 200 },
+               bonus: { chance: 20, atk: 20, self: true } },
+  gouliang:  { name: '钩镰枪',     cls: 'qiang', atk: 4,  look: 'hookSpear', tone: '#c7a35a', owner: 'zhangliao',
+               short: '首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）；张辽专属：几率 40%，并往回拖 0.5 格',
+               desc: '首次攻击某个单位时，20%几率使之跌倒（原版原文：跌倒 = 眩晕 1 秒、将/Boss 0.5 秒为工作默认）；专属：张辽——几率 40%，跌倒同时被钩镰往回拖 0.5 格',
+               skill: { kind: 'gouliao', firstHit: true, chance: 20, ticks: 20, bossTicks: 10 },
+               bonus: { chance: 40, pull: 500 } },
+  shuanggu:  { name: '双股剑',     cls: 'jian',  atk: 6,  look: 'jian', tone: '#e8d8b0', owner: 'lvmeng',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）；吕蒙专属：君子剑与小人剑必定同时触发',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；两式数字为工作默认：君子剑＝目标及周围 1 格各 100% 攻击力，小人剑＝目标 200% 攻击力并减速 30% 持续 2 秒）；专属：吕蒙——双剑合璧，君子剑与小人剑必定同时触发',
+               skill: { every: 10, kind: 'swordart' },
+               bonus: { both: true } },
+  lihua:     { name: '梨花枪',     cls: 'qiang', atk: 6,  look: 'pearSpear', tone: '#e8e6df', owner: 'lidian',
+               short: '击杀敌人后飞出 8 朵梨花：随机打 8 个敌人，每朵 50% 攻击力；李典专属：追踪最靠前 8 名，每朵 80% 攻击力',
+               desc: '每击杀一个敌人，飞出8朵旋转的梨花随机打击8个敌人（原版原文；每朵 50% 攻击力为工作默认，不足 8 个时多余梨花消散）；专属：李典——梨花改为追踪最靠前的 8 名敌人，每朵 80% 攻击力伤害',
+               skill: { kind: 'lihua', onKill: true, count: 8, pct: 50 },
+               bonus: { pct: 80, front: true } },
+  qinggang:  { name: '青釭剑',     cls: 'jian',  atk: 7,  look: 'jian', tone: '#a9d6e6', owner: 'huanggai',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）；黄盖专属：必定触发小人剑，伤害 400%',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）；专属：黄盖——必定触发小人剑，伤害翻倍（400% 攻击力）',
+               skill: { every: 10, kind: 'swordart' },
+               bonus: { mode: 'xiaoren', pct: 400 } },
+
+  // ===== 枪 / 戟 / 锤 =====
+  daji:      { name: '大戟',       cls: 'mao',   atk: 4,  look: 'halberd', tone: '#c96a3a',
+               short: '攻击距离 +1 格',
+               desc: '攻击距离+1（原版原文：戟 2 格 → 3 格）', passive: { kind: 'rangeBonus', range: 1000 } },
+  tiejili:   { name: '铁蒺藜骨朵', cls: 'chui',  atk: 5,  look: 'chui', tone: '#6a6a70',
+               short: '10% 概率眩晕目标 0.8 秒（将/Boss 0.4 秒）',
+               desc: '有10%概率造成晕眩（原版原文：晕眩 0.8 秒、将/Boss 0.4 秒为工作默认）',
+               skill: { kind: 'stunOne', chance: 10, ticks: 16, bossTicks: 8 } },
+  diangang:  { name: '点钢枪',     cls: 'qiang', atk: 5,  look: 'ironSpear', tone: '#9aa7ad',
+               short: '击杀敌人后攻速 +50%，持续 2 秒（不叠加）',
+               desc: '每击杀一个敌人，攻速+50%，持续2秒（原版原文；重复触发取较长，不叠加）', passive: { kind: 'diansteel', spd: 50, ticks: 40 } },
+  changqiang:{ name: '长枪',       cls: 'qiang', atk: 3,  look: 'ironSpear', tone: '#9aa7ad', src: 'wd',
+               short: '每 6 次普攻：额外刺穿身后 1 名敌人，造成 80% 攻击力伤害',
+               desc: '工作默认（原版未点开）：每 6 次普攻，额外刺穿沿路径跟在目标身后的 1 名敌人，造成 80% 攻击力伤害',
+               skill: { every: 6, kind: 'pierceBack', pct: 80 } },
+  tieqiang:  { name: '铁枪',       cls: 'qiang', atk: 3,  look: 'ironSpear', tone: '#6a6a70', src: 'wd',
+               short: '每 7 次普攻：追加 150% 攻击力重击',
+               desc: '工作默认（原版未点开）：每 7 次普攻，这一枪追加 150% 攻击力重击',
+               skill: { every: 7, kind: 'heavy', pct: 150 } },
+
+  // ===== 剑（9 把原版剑共用一条：每攻击十次触发君子剑或小人剑）=====
+  yitian:    { name: '倚天剑',     cls: 'jian',  atk: 9,  look: 'jian', tone: '#e2b85a',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  moye:      { name: '莫邪',       cls: 'jian',  atk: 9,  look: 'jian', tone: '#dfe6ee',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  ganjiang:  { name: '干将',       cls: 'jian',  atk: 9,  look: 'kuojian', tone: '#b07a3a',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  longyuan:  { name: '龙渊剑',     cls: 'jian',  atk: 6,  look: 'kuojian', tone: '#9fd6b4',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  qixingJ:   { name: '七星剑',     cls: 'jian',  atk: 8,  look: 'jian', tone: '#d8c7e8',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  juque:     { name: '巨阙剑',     cls: 'jian',  atk: 4,  look: 'kuojian', tone: '#8a8a90',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  longquan:  { name: '龙泉剑',     cls: 'jian',  atk: 5,  look: 'jian', tone: '#9fc7d6',
+               short: '每 10 次攻击：君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30% 2 秒）',
+               desc: '每攻击十次触发君子剑或小人剑效果（原版原文；数字为工作默认，见双股剑）', skill: { every: 10, kind: 'swordart' } },
+  changjian: { name: '长剑',       cls: 'jian',  atk: 3,  look: 'jian', tone: '#c9b08a', src: 'wd',
+               short: '每 8 次普攻触发小人剑：目标受 200% 攻击力并减速 30% 持续 2 秒',
+               desc: '工作默认（原版未点开）：每 8 次普攻触发一次小人剑——目标 200% 攻击力并减速 30% 持续 2 秒',
+               skill: { every: 8, kind: 'swordart', mode: 'xiaoren' } },
+  tiejian:   { name: '铁剑',       cls: 'jian',  atk: 3,  look: 'jian', tone: '#6a6a70', src: 'wd',
+               short: '每 8 次普攻触发君子剑：目标及周围 1 格各受 100% 攻击力',
+               desc: '工作默认（原版未点开）：每 8 次普攻触发一次君子剑——目标及周围 1 格各 100% 攻击力',
+               skill: { every: 8, kind: 'swordart', mode: 'junzi' } },
+  dugu:      { name: '独孤九剑',   cls: 'jian',  atk: 9,  look: 'jian', tone: '#8fb3c7',
+               short: '击杀敌人后召唤飞剑横穿战场：每个敌人 100% 攻击力；累计 9 剑后冷却 10 秒',
+               desc: '每次击杀召唤一柄飞剑战场穿行，九剑后冷却10秒（原版原文；每个碰到的敌人 100% 攻击力为工作默认）',
+               skill: { kind: 'dugu', onKill: true, pct: 100, maxFly: 9, cdTicks: 200 } },
+
+  // ===== 弓 =====
+  bawang:    { name: '霸王弓',     cls: 'gong',  atk: 6,  look: 'bawangBow', tone: '#b8493a',
+               short: '每次攻击 50% 概率弹射：对 1.5 格内最靠前的另一名敌人造成 70% 攻击力',
+               desc: '每击中一个单位，有50%概率弹射一次（原版原文：弹向 1.5 格内另一名敌人、70% 攻击力为工作默认；候选多人时优先最靠前的敌人，WD-144）',
+               skill: { kind: 'ricochet', chance: 50, pct: 70, radius: 1500 } },
+  // 2026-12-22 v0.6.19：原版黄祖是黄忠下位（面板 Lv1 6.00/1.25）；2026-12-26 原版武器库原文"每射击10次，会射出10支火箭"
+  // 2026-12-27 用户裁决：诸葛连弩保留弓类（马忠默认与武器技能不动），加「弩·轻」标签；
+  // 弩兵装上它＝轻弩形态；弓兵反而不能再装它（弓兵不得装备带弩标签的武器）。
+  zhuge:     { name: '诸葛连弩',   cls: 'gong',  atk: 6,  look: 'gong', tone: '#c9a24a', nuKind: 'light',
+               short: '每 10 次射击连射 10 支火箭：每支 60% 攻击力并灼烧 2 秒',
+               desc: '每射击10次，会射出10支火箭（原版原文；分给射程内最靠前的敌人、每名最多 3 支、每支 60% 攻击力并灼烧 2 秒为工作默认）',
+               skill: { every: 10, kind: 'firevolley', count: 10, perTarget: 3, pct: 60, burnTicks: 40 } },
+  shendiao:  { name: '射雕弓',     cls: 'gong',  atk: 4,  look: 'gong', tone: '#8a6a3a',
+               short: '每次攻击 10% 概率放出老鹰：沿敌人来路飞 3 格，碰到的敌人各受 100% 攻击力',
+               desc: '10%概率打出一只缓慢飞行的老鹰，对沿途敌人造成伤害（原版原文：沿路径飞 3 格、每个敌人 100% 攻击力为工作默认）',
+               skill: { kind: 'eagle', chance: 10, pct: 100, range: 3000 } },
+  tietai:    { name: '铁胎弓',     cls: 'gong',  atk: 5,  look: 'gong', tone: '#6a6a70',
+               short: '每次攻击 10% 概率放出火龙：点燃前方 2 格路径 3 秒，每秒 30% 攻击力灼烧',
+               desc: '10%概率打出一道火龙，点燃路径；专属：黄忠的技能效果翻倍（原版原文；点燃前方 2 格、持续 3 秒、每秒 30% 攻击力灼烧为工作默认；黄忠本人沿用已确认方案，不改）',
+               skill: { kind: 'firedragon', chance: 10, cells: 2, ticks: 60, dpsPct: 30 } },
+  shenbi:    { name: '神臂弓',     cls: 'gong',  atk: 5,  look: 'gong', tone: '#b07a3a',
+               short: '连续攻击同一目标：每次攻速 +15%，最多 6 层，换目标清零',
+               desc: '攻击同一个单位时，每攻击一次，攻速+15%（原版原文；最多叠 6 层、换目标清零为工作默认）', passive: { kind: 'focus', spd: 15, maxStacks: 6 } },
+  luoyue:    { name: '落月弓',     cls: 'gong',  atk: 4,  look: 'gong', tone: '#b9c7e0',
+               short: '射中后月光笼罩：5 秒后受最大生命 30% 的伤害；目标 2 格内攻速 +10%，1 格内 +20%',
+               desc: '月光笼罩的敌人5秒后被月牙处决，越近射速越快（原版原文；处决 = 受到最大生命 30% 的伤害、2 格内攻速 +10%、1 格内 +20% 为工作默认）',
+               skill: { kind: 'moonmark' }, passive: { kind: 'moon', delay: 100, pctMaxHp: 30, haste: true } },
+  jiao:      { name: '角弓',       cls: 'gong',  atk: 3,  look: 'gong', tone: '#c9b08a',
+               short: '连续攻击同一目标：每次攻速 +5%，最多 8 层，换目标清零',
+               desc: '攻击同一个单位时，每攻击一次，攻速+5%（原版原文；最多叠 8 层、换目标清零为工作默认）', passive: { kind: 'focus', spd: 5, maxStacks: 8 } },
+  changgong: { name: '长弓',       cls: 'gong',  atk: 2,  look: 'gong', tone: '#a8845c', src: 'wd',
+               short: '攻击距离 +0.5 格',
+               desc: '工作默认（原版未点开）：攻击距离 +0.5 格（3 格 → 3.5 格），无主动效果', passive: { kind: 'rangeBonus', range: 500 } },
+  // 2026-12-27 用户裁决新增装备「弩车」（弩·重，仅弩兵可装）：装上后弩兵转重弩形态，无额外主动技能（WD-N12）。
+  nuche:     { name: '弩车',       cls: 'nu',    atk: 5,  look: 'nuche', tone: '#8a6a3a', nuKind: 'heavy',
+               short: '弩兵专用：转为重弩，木桩直线穿刺最多 3 人，每人击退 2 格',
+               desc: '弩兵专用重弩装备（工作默认）：装备后转为重弩——射出前端削尖的木桩，沿同行/同列直线穿刺最多 3 名敌人，每名各受一次伤害并被击退 2 格；无额外主动技能' },
+
+  // ===== 刀 =====
+  guding:    { name: '古锭刀',     cls: 'dao',   atk: 6,  look: 'dao', tone: '#d9662e',
+               short: '首次攻击某敌人得 1 个馒头',
+               desc: '首次攻击某单位可获得1金币（原版原文；本作金币 = 馒头）', skill: { kind: 'goldHit', firstHit: true } },
+  huxiao:    { name: '虎啸战刀',   cls: 'dao',   atk: 7,  look: 'dao', tone: '#e0a63a',
+               short: '每次攻击 10% 概率虎啸：周围 1.5 格友军攻速 +30%，持续 10 秒',
+               desc: '每次攻击有10%概率虎啸，提升周围单位30%攻速，持续10秒（原版原文；范围 1.5 格为工作默认）',
+               skill: { kind: 'langhao', chance: 10, radius: 1500, spd: 30, atk: 0, ticks: 200 } },
+  qixing:    { name: '七星刀',     cls: 'dao',   atk: 8,  look: 'qixingDao', tone: '#d8c7e8',
+               short: '每次攻击 10% 概率流星雨：目标周围 1.5 格内敌人各受 100% 攻击力',
+               desc: '每次攻击有10%几率触发流星雨（原版原文：目标周围 1.5 格内敌人各受 100% 攻击力为工作默认）',
+               skill: { kind: 'meteor', chance: 10, pct: 100, radius: 1500 } },
+  santian:   { name: '三尖刀',     cls: 'dao',   atk: 4,  look: 'dao', tone: '#9aa7ad',
+               short: '每 10 次攻击释放刀气：同一直线 2 格内敌人各受 100% 攻击力',
+               desc: '每攻击10次释放刀气（原版原文：同一直线 2 格内敌人各受 100% 攻击力为工作默认）',
+               skill: { every: 10, kind: 'bladeWave', pct: 100, range: 2000 } },
+  changdao:  { name: '长刀',       cls: 'dao',   atk: 3,  look: 'changdao', tone: '#c9b08a', src: 'wd',
+               short: '每 6 次普攻：追加 150% 攻击力重击',
+               desc: '工作默认（原版未点开）：每 6 次普攻，这一刀追加 150% 攻击力重击',
+               skill: { every: 6, kind: 'heavy', pct: 150 } },
+  tiedao:    { name: '铁刀',       cls: 'dao',   atk: 3,  look: 'dao', tone: '#6a6a70', src: 'wd',
+               short: '每 7 次普攻：追加 200% 攻击力重击',
+               desc: '工作默认（原版未点开）：每 7 次普攻，这一刀追加 200% 攻击力重击',
+               skill: { every: 7, kind: 'heavy', pct: 200 } }
 };
 
-// 武器掉落池：q 是品质档（1~5），atk 在基础值上加 (q-1)
+// 武器掉落池：按 WEAPONS 的书写顺序（新增武器自动进池）
 var WEAPON_ORDER = [];
 (function () {
   var k;
   for (k in WEAPONS) WEAPON_ORDER.push(k);
 })();
 
-// 16 名武将。chars 是名字字，按顺序摆在一起才合成；quality 金/紫决定最高等级。
-// weapon 是专属武器；range/attack 从武器类别推出来，这里只写不同的地方。
-// 来源：原版截图"我的武将"一栏（赵云/张飞/马超/关羽/黄忠/关平/关兴/张苞/张翼/黄盖/刘备/黄祖/孙尚香/甄宓/貂蝉/马忠）。
-var HERO_ORDER = ['zhaoyun', 'zhangfei', 'machao', 'guanyu', 'huangzhong', 'guanping', 'guanxing', 'zhangbao',
-                  'zhangyi', 'huanggai', 'liubei', 'huangzu', 'sunshangxiang', 'zhenmi', 'diaochan', 'mazhong'];
-var HEROES = {
-  zhaoyun:       { name: '赵云', chars: ['赵', '云'], quality: 'gold',   weapon: 'longdan' },
-  zhangfei:      { name: '张飞', chars: ['张', '飞'], quality: 'gold',   weapon: 'zhangba' },
-  machao:        { name: '马超', chars: ['马', '超'], quality: 'gold',   weapon: 'hutou' },
-  guanyu:        { name: '关羽', chars: ['关', '羽'], quality: 'gold',   weapon: 'qinglong' },
-  huangzhong:    { name: '黄忠', chars: ['黄', '忠'], quality: 'gold',   weapon: 'luori' },
-  guanping:      { name: '关平', chars: ['关', '平'], quality: 'purple', weapon: 'fangtian' },
-  guanxing:      { name: '关兴', chars: ['关', '兴'], quality: 'purple', weapon: 'fangtian' },
-  zhangbao:      { name: '张苞', chars: ['张', '苞'], quality: 'purple', weapon: 'longdan' },
-  zhangyi:       { name: '张翼', chars: ['张', '翼'], quality: 'purple', weapon: 'xuanyuan' },
-  huanggai:      { name: '黄盖', chars: ['黄', '盖'], quality: 'purple', weapon: 'xuanyuan' },
-  liubei:        { name: '刘备', chars: ['刘', '备'], quality: 'purple', weapon: 'xuanyuan' },
-  huangzu:       { name: '黄祖', chars: ['黄', '祖'], quality: 'purple', weapon: 'luori' },
-  // 隐藏武将：公告原文"玩家大帝段后通过击杀对应boss解锁"
-  sunshangxiang: { name: '孙尚香', chars: ['孙', '尚', '香'], quality: 'gold',   weapon: 'luori', hidden: true },
-  zhenmi:        { name: '甄宓', chars: ['甄', '宓'], quality: 'gold',   weapon: 'gong',  hidden: true },
-  diaochan:      { name: '貂蝉', chars: ['貂', '蝉'], quality: 'gold',   weapon: 'jian',  hidden: true },
-  mazhong:       { name: '马忠', chars: ['马', '忠'], quality: 'purple', weapon: 'gong',  hidden: true }
-};
-// 没写专属武器的隐藏武将用类别名代替具体武器，这里补一把同类别的基础武器。
-HEROES.zhenmi.weapon = 'changgong';
-HEROES.diaochan.weapon = 'shuanggu';
-HEROES.mazhong.weapon = 'jiao';
+// 已作废的自拟武器 id → 现在的替代品。旧存档里如果有这些武器的实例，读档时换成替代品，不丢玩家的东西。
+// 巧变枪/破军枪/虎啸枪/七里剑在原版武器库里不存在（2026-12-26 实机视频核对）。
+var LEGACY_WEAPONS = { zhanghe_q: 'lihua', guanping_q: 'gouliang', guanxing_q: 'diangang', qili: 'longyuan' };
 
-// 012345 名字字表（去重）。抽字时按这张表等概率抽；隐藏武将没解锁时把他的字剔掉。
+// 19 名武将（2026-12-26 用户裁决：马忠正式进名单）。chars 按顺序摆在一起才合成。
+// 等级上限：金 5 级 / 青 4 级 / 紫 3 级。
+// weapon = 默认武器：4–5 级将的专属武器；3 级将没有专属（原版口径），默认拿一件同类兵种武器，可在同类里换装。
+// range/attack 从武器类别推出，可在此覆盖。
+// 用户设计口径：
+//   5 级：刘备(剑)、关羽(刀)、张飞(矛)、马超(枪)、黄忠(弓)、赵云(枪)、吕布(戟)、典韦(锤)
+//   4 级：张辽(枪)、吕蒙(剑)、李典(枪)、黄盖(剑)
+//   3 级：张苞(枪)、张郃(枪)、关平(枪)、关兴(枪)、马谡(剑)、黄祖(弓)、马忠(弓)
+var HERO_ORDER = ['liubei', 'guanyu', 'zhangfei', 'machao', 'huangzhong', 'zhaoyun', 'lvbu', 'dianwei',
+                  'zhangliao', 'lvmeng', 'lidian', 'huanggai',
+                  'zhangbao', 'zhanghe', 'guanping', 'guanxing', 'masu', 'huangzu', 'mazhong'];
+var HEROES = {
+  // 5 级武将
+  liubei:     { name: '刘备', chars: ['刘', '备'], quality: 'gold',   weapon: 'xuanyuan', attack: 'area', splash: 1000 },
+  guanyu:     { name: '关羽', chars: ['关', '羽'], quality: 'gold',   weapon: 'qinglong', attack: 'area', splash: 1000 },
+  zhangfei:   { name: '张飞', chars: ['张', '飞'], quality: 'gold',   weapon: 'zhangba', attack: 'single' },
+  machao:     { name: '马超', chars: ['马', '超'], quality: 'gold',   weapon: 'hutou' },
+  huangzhong: { name: '黄忠', chars: ['黄', '忠'], quality: 'gold',   weapon: 'luori' },
+  zhaoyun:    { name: '赵云', chars: ['赵', '云'], quality: 'gold',   weapon: 'longdan' },
+  lvbu:       { name: '吕布', chars: ['吕', '布'], quality: 'gold',   weapon: 'fangtian' },
+  dianwei:    { name: '典韦', chars: ['典', '韦'], quality: 'gold',   weapon: 'langya', attack: 'single' },
+  // 4 级武将
+  // 2026-12-27 用户第 3 条：张辽普攻改枪系直刺——单一直线穿透，受 2 格射程 + 半格限制（不再周围的敌人一并受击、也不无限伸长）
+  zhangliao:  { name: '张辽', chars: ['张', '辽'], quality: 'purple', weapon: 'gouliang', attack: 'line', lane: 500 },
+  lvmeng:     { name: '吕蒙', chars: ['吕', '蒙'], quality: 'purple', weapon: 'shuanggu', attack: 'single' },
+  lidian:     { name: '李典', chars: ['李', '典'], quality: 'purple', weapon: 'lihua', attack: 'single' },
+  huanggai:   { name: '黄盖', chars: ['黄', '盖'], quality: 'purple', weapon: 'qinggang', attack: 'single' },
+  // 3 级武将（无专属武器；默认拿同类兵种武器，可换装）
+  zhangbao:   { name: '张苞', chars: ['张', '苞'], quality: 'blue',   weapon: 'diangang', attack: 'single' },
+  // 2026-12-27 用户第 4 条：张郃与张辽一样，普攻改枪系直刺（单一直线穿透、受 2 格射程 + 半格限制）
+  zhanghe:    { name: '张郃', chars: ['张', '郃'], quality: 'blue',   weapon: 'lihua', attack: 'line', lane: 500 },
+  guanping:   { name: '关平', chars: ['关', '平'], quality: 'blue',   weapon: 'gouliang', attack: 'area', splash: 1000 },
+  guanxing:   { name: '关兴', chars: ['关', '兴'], quality: 'blue',   weapon: 'diangang', attack: 'single' },
+  masu:       { name: '马谡', chars: ['马', '谡'], quality: 'blue',   weapon: 'longyuan', attack: 'single' },
+  huangzu:    { name: '黄祖', chars: ['黄', '祖'], quality: 'blue',   weapon: 'bawang' },
+  mazhong:    { name: '马忠', chars: ['马', '忠'], quality: 'blue',   weapon: 'zhuge' }
+};
+
+// 2026-12-26 v3：13 位新设计武将（HERO_ORDER 里除五虎 + 刘备之外的全部）。
+var V3_HEROES = ['lvbu', 'dianwei', 'zhangliao', 'lvmeng', 'lidian', 'huanggai',
+                 'zhangbao', 'zhanghe', 'guanping', 'guanxing', 'masu', 'huangzu', 'mazhong'];
+
+// 武将主动技能表（按武将 ID，不按武器类别）。人人都有一个主动技能：每 N 次"命中的普攻"触发一次，
+// 进度就是武将卡上的液面。规则层纯整数、确定性：用 hits 计数触发，不引入时间/随机；ticks 为逻辑帧（20 帧/秒）。
+// 数值都是"%攻击力"，随等级和普攻同比例涨（用户 2026-12-26 第 4 条裁决）；只有典韦按用户指定用"攻击力×攻速"口径。
+// wproc:false = 这位武将拿专属武器时不触发武器自己的技能（已确认 6 位保持原样）。
+// 依据：五虎 + 刘备为已确认方案；其余 13 位为 77 号 v3 设计（原版未写数字，全部是工作默认，用户已拍板）。
+var HERO_SKILLS = {
+  // ===== 已确认 6 位（不动）=====
+  liubei:     { every: 6, kind: 'slowAll',      pct: 80, ticks: 100, wproc: false },          // 仁德：所有敌方移速 -80%，持续 5 秒
+  guanyu:     { every: 6, kind: 'warlordKill', ticks: 40, executePct: 50, heavyMult: 3, radius: 1600, wproc: false },
+  zhangfei:   { every: 5, kind: 'feiRoar',      radius: 1800, ticks: 40, mult: 1.5, wproc: false },
+  machao:     { every: 5, kind: 'skySpears',    pct: 350, pctOther: 100, topN: 3, ticks: 40, wproc: false,
+                countBase: 2, countDiv: 100, countMin: 6, countMax: 22 },
+  // 2026-12-27 用户裁决：黄忠的「短暂击退」放在主动技能「对天散射」上，不是专武「贯日箭」；
+  // 专属武器技能一般不带辅助功能性（眩晕 / 减速 / 击飞 / 击退）。knock = 300 毫格（0.3 格，工作默认 WD-143）。
+  huangzhong: { every: 6, kind: 'skyScatter',   pct: 300, knock: 300, wproc: false },
+  zhaoyun:    { every: 8, kind: 'qiji',         pct: 150, hits: 14, ticks: 40, wproc: false },
+  // ===== 13 将（77 号 v3）=====
+  // 吕布·无双连招：每 5 次。三段（320/520/720ms）各 150% 攻击力打全场敌人；760ms 斩杀血量低于 50% 的敌人
+  lvbu:       { every: 5, kind: 'wushuang',     pct: 150, execPct: 50 },
+  // 典韦·天降铁锤：每 6 次。以射程内最前敌人为中心 1.8 格，每个敌人一柄锤（420+70*i ms），500%攻击力×攻速；
+  // 2026-12-27 优化（WD-143）：锤子砸中后僵直 0.5 秒（10 帧），给金将补上功能性（专武狼嚎仍然只加攻速/攻击，不带控制）
+  dianwei:    { every: 6, kind: 'hammerRain',   pct: 500, radius: 1800, ticks: 10 },
+  // 张辽·铁骑冲锋：每 5 次。沿主目标所在直线冲锋，每个敌人 500% 攻力（270+70*i ms）；眩晕 1 秒（20 帧）；击退 1.2 格
+  zhangliao:  { every: 5, kind: 'cavalry',      pct: 500, ticks: 20, knock: 1200 },
+  // 吕蒙·白衣渡江：每 5 次。主目标与沿路径跟在它身后的敌人，共 3 名（300/360/420ms），各 480% 攻击力；
+  // 2026-12-27 优化（WD-143）：命中者减速 25%，持续 1.5 秒（30 帧）——补功能性与稳定性
+  lvmeng:     { every: 5, kind: 'baiyi',        pct: 480, count: 3, slow: 25, slowTicks: 30 },
+  // 李典·长驱直入：每 5 次。主目标 220%（460ms）+ 沿路径身后 2 格内两名 130%（490/530ms）；中枪者 3 秒内受伤 +20%
+  lidian:     { every: 5, kind: 'changqu',      pct: 220, pct2: 130, count2: 2, behind: 2000, vuln: 20, vulnTicks: 60 },
+  // 黄盖·苦肉火计：每 6 次。最前敌人及沿路径身后 2 格内的敌人各 370% 攻击力（620ms），之后每秒灼烧 30% 攻击力，共 3 秒
+  huanggai:   { every: 6, kind: 'kurou',        pct: 370, behind: 2000, burnPct: 30, burnTicks: 60 },
+  // 张苞·燕人三连刺：每 5 次。主目标连刺三下（260/420/580ms），每下 100% 攻击力（平衡基准）
+  zhangbao:   { every: 5, kind: 'yanren',       pct: 100, hits: 3 },
+  // 张郃·巧变回马枪：每 5 次。去程 140%（360ms）；回程 540ms 扫到直线上其他敌人 80%；620ms 再命中主目标 80%
+  zhanghe:    { every: 5, kind: 'qiaobian',     pct: 140, pct2: 80 },
+  // 关平·破军震地：每 6 次。主目标 110%（420ms）+ 它周围 1.5 格内敌人各 110%（440ms）；震退 0.5 格（WD-143 由 0.3 加强）
+  guanping:   { every: 6, kind: 'pojun',        pct: 110, radius: 1500, knock: 500 },
+  // 关兴·虎啸锁喉：每 5 次。主目标 200% 攻击力（380ms）+ 眩晕 0.6 秒（12 帧）
+  guanxing:   { every: 5, kind: 'huxiao',       pct: 200, ticks: 12 },
+  // 马谡·攻心：每 5 次。主目标沿路径倒退 1.2 格（360ms 起 20 帧走完），仍不造成伤害；
+  // 2026-12-27 优化（WD-143）：被攻心者 3 秒内受伤 +20%（复用李典的易伤状态），强化功能定位
+  masu:       { every: 5, kind: 'gongxin',      cells: 1200, ticks: 20, vuln: 20, vulnTicks: 60 },
+  // 黄祖·箭雨：每 5 次。射程内最前 4 名敌人（380/440/500/560ms）各 120% 攻击力
+  huangzu:    { every: 5, kind: 'jianyu',       pct: 120, count: 4 },
+  // 马忠·连珠箭：每 5 次。主目标连射四箭（300/400/500/600ms）各 90% 攻击力；最后一箭后减速 20% 持续 1 秒
+  mazhong:    { every: 5, kind: 'lianzhu',      pct: 90, hits: 4, slow: 20, slowTicks: 20 }
+};
+
+// 主动技能的名字（图鉴/卡面提示用）。E08：对局画面里不显示这些规则文字。
+var HERO_SKILL_NAMES = {
+  liubei: '仁德', guanyu: '单骑', zhangfei: '怒吼', machao: '漫天长矛', huangzhong: '对天散射', zhaoyun: '七进七出',
+  lvbu: '无双连招', dianwei: '天降铁锤', zhangliao: '铁骑冲锋', lvmeng: '白衣渡江', lidian: '长驱直入', huanggai: '苦肉火计',
+  zhangbao: '燕人三连刺', zhanghe: '巧变回马枪', guanping: '破军震地', guanxing: '虎啸锁喉', masu: '攻心', huangzu: '箭雨', mazhong: '连珠箭'
+};
+
+// 主动技能的一句话规则说明（只用在局外"武将详情"面板；E08：对局画面里不显示规则文字）。
+var HERO_SKILL_DESC = {
+  liubei: '所有敌人移速 -80%，持续 5 秒',
+  guanyu: '敌方小兵僵直 2 秒；有敌将时「关」字取将，残血的敌将直接斩首',
+  zhangfei: '1.8 格内敌人受 150% 伤害，存活者眩晕 2 秒',
+  machao: '金枪从天而降：最前 3 名受 350% 攻击力×攻速，其余 100%，全体眩晕 2 秒',
+  huangzhong: '对天散射：每个敌人受 3 秒总伤害（攻击力×攻速），并被短暂击退 0.3 格',
+  zhaoyun: '2 秒内 14 段突进，每段 150% 攻击力×攻速',
+  lvbu: '三段各 150% 攻击力打全场；三段后血量低于 50% 的敌人直接击杀',
+  dianwei: '1.8 格内每个敌人落下一柄铁锤，各 500% 攻击力×攻速，并僵直 0.5 秒',
+  zhangliao: '沿直线冲锋：每个敌人受 500% 攻击力，眩晕 1 秒并击退 1.2 格',
+  lvmeng: '主目标与沿路径跟在它身后 2 格内的敌人，共 3 名，各受 480% 攻击力并减速 25%，持续 1.5 秒',
+  lidian: '主目标 220%，身后两名各 130%；中枪者 3 秒内受伤 +20%',
+  huanggai: '主目标与身后 2 格内敌人各受 370% 攻击力，之后每秒灼烧 30% 攻击力，共 3 秒',
+  zhangbao: '主目标连刺三下，每下 100% 攻击力',
+  zhanghe: '去程 140% 攻击力；回程扫到同一直线上的敌人各 80%；再中主目标 80%',
+  guanping: '主目标与周围 1.5 格内敌人各受 110% 攻击力，并震退 0.5 格',
+  guanxing: '主目标受 200% 攻击力并眩晕 0.6 秒',
+  masu: '主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害',
+  huangzu: '射程内最前 4 名敌人各受 120% 攻击力',
+  mazhong: '主目标连射四箭，每箭 90% 攻击力；之后减速 20% 持续 1 秒'
+};
+
+// 012345 名字字表（去重）。抽字时按这张表等概率抽。2026-12-28 审查 B1 起 19 名武将全部默认解锁，不再剔字。
 var CHARS = [];
 (function () {
   var seen = {}, i, k, cs, c;
@@ -774,10 +1891,39 @@ var NAMES = {};
   }
 })();
 
+// 13 位新设计武将的每级攻击间隔（帧；1 帧 = 50ms）。用户 2026-12-26 第 4 条裁决：
+//   3 级将单独一档，满级 10 帧（弓 11 帧）；4–5 级将满级 5 帧（弓 6 帧）；锤将 20 帧起。
+//   小兵曲线（levelMul）不动；五虎 + 刘备仍走 levelMul × 15/18（已确认方案）。
+var HERO_CD = {
+  chui:  [20, 15, 11, 8, 6],     // 锤（5 级锤将）
+  long45: [15, 12, 9, 7, 5],     // 4–5 级将：枪 / 剑 / 戟 / 刀 / 矛
+  bow45: [18, 14, 10, 8, 6],     // 4–5 级将：弓
+  long3: [15, 12, 10],           // 3 级将：枪 / 剑 / 戟 / 刀 / 矛
+  bow3:  [18, 14, 11]            // 3 级将：弓
+};
+// 武将 id → 间隔表（按默认武器的类别和等级上限选表；换装只在同类里换，所以表不变）
+var HERO_CD_TABLE = {};
+(function () {
+  var i, id, cls, maxLv;
+  for (i = 0; i < V3_HEROES.length; i++) {
+    id = V3_HEROES[i];
+    cls = WEAPONS[HEROES[id].weapon].cls;
+    maxLv = { gold: 5, purple: 4, blue: 3 }[HEROES[id].quality];
+    HERO_CD_TABLE[id] = cls === 'chui' ? HERO_CD.chui
+      : cls === 'gong' ? (maxLv === 3 ? HERO_CD.bow3 : HERO_CD.bow45)
+      : (maxLv === 3 ? HERO_CD.long3 : HERO_CD.long45);
+  }
+})();
+
 function heroBase(id) {
   var h = HEROES[id], w = WEAPONS[h.weapon];
-  var range = w.cls === 'gong' ? 3000 : w.cls === 'jian' ? 1200 : w.cls === 'dao' ? 1000 : 2000;
-  return { attack: w.cls === 'gong' ? 'single' : w.cls === 'dao' ? 'single' : 'line', range: range, cd: w.cls === 'gong' ? 18 : 15 };
+  // 2026-12-23：剑/刀/锤统一近战 1 格（1000），枪/矛 2 格（2000），弓 3 格（3000）
+  var range = w.cls === 'gong' ? 3000 : (w.cls === 'jian' || w.cls === 'dao' || w.cls === 'chui') ? 1000 : 2000;
+  var atk = (w.cls === 'gong' || w.cls === 'jian' || w.cls === 'dao' || w.cls === 'chui') ? 'single' : 'line';
+  // 2026-12-22 v0.6.19：允许个别武将覆盖默认攻击方式/射程/攻速（张飞与关平关兴 ring 范围、黄祖 2400 射程短板）
+  // 2026-12-26：13 位新设计武将的间隔来自按档位的表（第 1 级），其余武将仍是 15 / 弓 18
+  var cd = HERO_CD_TABLE[id] ? HERO_CD_TABLE[id][0] : (w.cls === 'gong' ? 18 : 15);
+  return { attack: h.attack || atk, range: h.range || range, cd: h.cd || cd };
 }
 // 给每个武将补上攻击方式/射程/攻速，地图、AI、战斗都从这里读。
 (function () {
@@ -791,23 +1937,179 @@ function heroBase(id) {
   }
 })();
 
-// 每升一级的攻击/攻速倍率（千分比）
-var LEVEL_MUL = [1000, 1400, 1900, 2400, 3000];
+// 某武将某等级的攻击间隔（帧）。只有 13 位新设计武将查表；返回 0 表示不走表（仍用 def.cd ÷ levelMul）。
+function heroCdOf(id, level) {
+  var t = HERO_CD_TABLE[id];
+  if (!t) return 0;
+  if (level < 1) level = 1;
+  if (level > t.length) level = t.length;
+  return t[level - 1];
+}
+
+// 这把武器在"这个单位"手里的武器技能：专属武将拿自己的武器时，把 bonus 合进去（原版"专属：X"那一行）。
+// 不是专属武将、或是小兵，返回原样。返回 null 表示这把武器没有技能。
+function weaponSkillFor(w, unit) {
+  var s = w && w.skill, out, k;
+  if (!s) return null;
+  if (!unit || unit.kind !== 'hero' || !w.owner || unit.hero !== w.owner || !w.bonus) return s;
+  out = {};
+  for (k in s) out[k] = s[k];
+  for (k in w.bonus) out[k] = w.bonus[k];
+  return out;
+}
+
+// 每升一级的攻击/攻速倍率（千分比）——小兵用；五虎 + 刘备的攻速也用它（已确认方案）
+// 2026-12-28 审查 C1：按原版每级累乘 1.5 / 1.4 / 1.3 / 1.2 →
+//   Lv1 1.000、Lv2 1.500、Lv3 2.100、Lv4 2.730、Lv5 3.276（旧值是 1.0/1.4/1.9/2.4/3.0，满级差约 9%）。
+var LEVEL_MUL = [1000, 1500, 2100, 2730, 3276];
+// 武将每升一级的攻击倍率（千分比）——所有武将通用
 var HERO_MUL = [1000, 1300, 1650, 2000, 2400];
+
+// 2026-12-21 WD-98：矛「距离越远伤害越高」（用户设计）。
+// 曼哈顿距离（毫格）每满 1 格 +50% 伤害，最多计 4 格（+200%），贴脸不加。
+// 用千分比与整数运算，core 不碰平方根/随机数，任何设备结果一致。
+var MAO_RANGE_DMG = { perCell: 500, maxCells: 4, cellMilli: 1000 };
+// 命中目标相对射手的伤害倍率（千分比）；仅矛兵直线穿刺调用。
+function maoRangeMul(attackerX, attackerY, targetX, targetY) {
+  var d = Math.abs(targetX - attackerX) + Math.abs(targetY - attackerY);
+  var cells = Math.floor(d / MAO_RANGE_DMG.cellMilli);
+  if (cells < 1) cells = 1;
+  if (cells > MAO_RANGE_DMG.maxCells) cells = MAO_RANGE_DMG.maxCells;
+  return 1000 + (cells - 1) * MAO_RANGE_DMG.perCell;
+}
+
+// 基础兵种可装备的武器类别（2026-12-19 工作默认）：近战步卒可持刀/剑，枪兵可持枪/矛，弓兵持弓，锤兵持锤，矛兵持矛。
+// 这样六类武器都至少有基础兵种可装（独孤九剑属剑，可拖给刀兵），不再出现「无合适目标」的死武器。
+var TROOP_WEAPON_CLASSES = {
+  dao: { dao: true, jian: true },
+  gong: { gong: true },
+  qiang: { qiang: true, mao: true },
+  chui: { chui: true },
+  mao: { mao: true },
+  // 骑兵靠冲锋，不开放武器装备（六类武器里没有骑类，强配会破坏平衡）
+  qi: {},
+  // 2026-12-27 用户裁决：弩兵只收带 nuKind 标签的武器（诸葛连弩＝轻弩、弩车＝重弩），
+  // 普通过弓类武器（霸王弓/射雕弓等）不能装给弩兵。第三参 weaponId / 第二参传武器定义对象时做细判。
+  nu: { nu: true }
+};
+// 2026-12-27：弓兵不得装备带弩标签的武器（诸葛连弩归弩兵使用）；弩兵只认带 nuKind 标签的武器。
+// 兼容旧调用：只传类别字符串时按旧表判断（旧测试/外部工具用 troopAcceptsWeapon('gong','gong') 仍为 true）。
+function troopAcceptsWeapon(type, cls, weaponId) {
+  var w = weaponId ? WEAPONS[weaponId] : (cls && typeof cls === 'object' ? cls : null);
+  if (w) {
+    if (type === 'nu') return !!w.nuKind;
+    if (w.nuKind) return false;
+    return !!(TROOP_WEAPON_CLASSES[type] && TROOP_WEAPON_CLASSES[type][w.cls]);
+  }
+  if (type === 'nu') return cls === 'nu';
+  return !!(TROOP_WEAPON_CLASSES[type] && TROOP_WEAPON_CLASSES[type][cls]);
+}
+function weaponClassList(type) {
+  var out = [], k, m = TROOP_WEAPON_CLASSES[type] || {};
+  for (k in m) if (m[k]) out.push(k);
+  return out;
+}
+
+// 武将能不能换装某把武器（局外"武将配置"用）。2026-12-26 工作默认：
+//   3 级将没有专属武器 → 同类（枪/剑/弓）里的任何武器都能换；
+//   有专属武器的武将（含已确认 6 位）维持旧规则，只能用自己那一件，免得改动已确认方案。
+function heroAcceptsWeapon(heroId, weaponId) {
+  var h = HEROES[heroId], w = WEAPONS[weaponId], own = h && WEAPONS[h.weapon];
+  if (!h || !w || !own) return false;
+  if (w === own) return true;
+  // 2026-12-28 审查 B2：3 级紫将（quality==='blue'）没有专属武器；即使默认武器是别人的专属
+  // （张郃默认梨花枪 owner=李典、关平默认钩镰枪 owner=张辽），也允许换同类的任何武器，
+  // 否则这两位的可换装数只有 1，和注释/文档“3 级将可换同类”矛盾。
+  if (h.quality === 'blue') return w.cls === own.cls;
+  return !own.owner && w.cls === own.cls;
+}
+
+// 2026-12-27 用户反馈：张郃默认拿梨花枪（李典专属武器），武将详情里却出现“李典专属”，
+// 要求详情按实机视频风格做到整洁、有序、紧凑明了。这里为 19 位武将各写一份“只用这把武器时
+// 这名武将实际生效的武器效果”短描述（不含别人的专属加成，也不含原版原文/工作默认等注释）。
+// 注意：已确认 6 位（刘备/关羽/张飞/马超/赵云/黄忠）拿专属武器时武器技能不触发（wproc:false），
+// 只生效专属被动；所以他们的描述只写真正生效的那部分（例如马超只写每 8 次命中召枪阵）。
+var HERO_WEAPON_DESC = {
+  liubei: '无额外武器效果（由主动技能「仁德」代替）',
+  guanyu: '每击杀 1 名敌人进入「单骑」：攻击与攻速 +15%，持续 5 秒；每多杀 1 名 +5 秒，最长 15 秒',
+  zhangfei: '攻击伤害 +50%；满 5 级后阿斗危急时召唤雷蛇清场，每局 1 次',
+  machao: '每 8 次命中召唤枪阵阻拦敌人 5 秒',
+  huangzhong: '目标越远伤害越高：每远 1 格 +5%，最高 +50%；每 6 次命中充能 1 支贯日箭（200% 攻击力，宽 1 格、射程 3 格）',
+  zhaoyun: '每击杀 6 名敌人触发「枪出如龙」：路径上敌人受 200% 攻击力，并每秒灼烧 5% 最大生命，持续 5 秒',
+  lvbu: '攻击时 35% 概率挑摔敌人：共 5 倍伤害，落点 1 格内敌人与目标砸倒 0.5 秒',
+  dianwei: '攻击时 20% 概率狼嚎：周围 1.5 格友军（含自己）攻速与攻击力各 +20%，持续 10 秒',
+  zhangliao: '首次攻击某敌人时 40% 概率钩倒并往回拖 0.5 格；眩晕 1 秒（将/Boss 0.5 秒）',
+  lvmeng: '每 10 次攻击同时触发君子剑与小人剑：周围 1 格内各 100% 攻击力，主目标再受 200% 并减速 30%，持续 2 秒',
+  lidian: '每击杀 1 名敌人飞出 8 朵梨花，追踪最靠前的 8 名敌人，每朵 80% 攻击力',
+  huanggai: '每 10 次攻击必定触发小人剑：主目标受 400% 攻击力并减速 30%，持续 2 秒',
+  zhangbao: '每击杀 1 名敌人攻速 +50%，持续 2 秒（不叠加）',
+  zhanghe: '每击杀 1 名敌人飞出 8 朵梨花，随机打击 8 个敌人，每朵 50% 攻击力',
+  guanping: '首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）',
+  guanxing: '每击杀 1 名敌人攻速 +50%，持续 2 秒（不叠加）',
+  masu: '每 10 次攻击随机触发君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30%，持续 2 秒）',
+  huangzu: '每次攻击 50% 概率弹射：对 1.5 格内最靠前的另一名敌人造成 70% 攻击力',
+  mazhong: '每 10 次射击连射 10 支火箭：优先分给最靠前的敌人（每名最多 3 支），每支 60% 攻击力并灼烧 2 秒'
+};
+
+// 当前武器在某位武将/小兵手里的效果文字（武将详情、战斗说明卡共用）：
+//   · 武将拿着自己的默认武器 → 取 HERO_WEAPON_DESC 的精简短句；
+//   · 其他情况（3 级将拿默认武器如张郃拿梨花枪、关平拿钩镰枪，或换装到别人的专属武器、小兵装武器）
+//     → 取武器自带的 short，并去掉“；XX专属：…”这一段，避免出现不属于该单位的专属加成。
+function weaponEffectText(w, heroId) {
+  var s, own, ownerName, mark, p;
+  if (!w) return '';
+  own = heroId && HEROES[heroId] ? WEAPONS[HEROES[heroId].weapon] : null;
+  if (own && w === own && HERO_WEAPON_DESC[heroId]) return HERO_WEAPON_DESC[heroId];
+  s = w.short || w.desc || '';
+  if (w.owner && w.owner !== heroId) {
+    ownerName = HEROES[w.owner] ? HEROES[w.owner].name : '';
+    if (ownerName) {
+      mark = '；' + ownerName + '专属：';
+      p = s.indexOf(mark);
+      if (p >= 0) s = s.slice(0, p);
+    }
+  }
+  return s;
+}
 
 module.exports = {
   TROOP_ORDER: TROOP_ORDER,
+  TROOP_WEAPON_CLASSES: TROOP_WEAPON_CLASSES,
+  troopAcceptsWeapon: troopAcceptsWeapon,
+  weaponClassList: weaponClassList,
   TROOPS: TROOPS,
   WEAPONS: WEAPONS,
   WEAPON_ORDER: WEAPON_ORDER,
+  LEGACY_WEAPONS: LEGACY_WEAPONS,
   HERO_ORDER: HERO_ORDER,
   HEROES: HEROES,
+  HERO_SKILLS: HERO_SKILLS,
+  HERO_SKILL_NAMES: HERO_SKILL_NAMES,
+  HERO_SKILL_DESC: HERO_SKILL_DESC,
+  HERO_WEAPON_DESC: HERO_WEAPON_DESC,
+  weaponEffectText: weaponEffectText,
+  V3_HEROES: V3_HEROES,
   CHARS: CHARS,
   NAMES: NAMES,
   levelMul: LEVEL_MUL,
   heroMul: HERO_MUL,
-  heroMaxLevel: { gold: 5, purple: 3 },
-  heroExpStep: 8,
+  heroCd: HERO_CD_TABLE,
+  heroCdOf: heroCdOf,
+  weaponSkillFor: weaponSkillFor,
+  heroAcceptsWeapon: heroAcceptsWeapon,
+  maoRangeDmg: MAO_RANGE_DMG,
+  maoRangeMul: maoRangeMul,
+  heroMaxLevel: { gold: 5, purple: 4, blue: 3 },
+  // 2026-12-23 武将品阶展示色（与武器/掉落品质色分开）：
+  //   5 星金将（gold）= 金；4 星（purple 档位）= 青/菁色；3 星（blue 档位）= 紫色（原版 3 星是紫色）。
+  // 键名沿用 gold/purple/blue 以兼容存档与升级上限，只改展示色。
+  HERO_TIER_COLORS: {
+    gold:   { name: '金', main: '#d9a63c', dark: '#b8862a', ink: '#6e3a0c', glow: '#f2c23e', ring: 'rgba(255,214,74,0.95)', spark: 'rgba(255,236,150,0.95)' },
+    purple: { name: '青', main: '#2f9a94', dark: '#1f7f7a', ink: '#0e4f4b', glow: '#55cfc5', ring: 'rgba(85,207,197,0.95)', spark: 'rgba(190,245,238,0.95)' },
+    blue:   { name: '紫', main: '#8a5ac2', dark: '#7b4bb0', ink: '#3d2468', glow: '#ad84e0', ring: 'rgba(173,132,224,0.95)', spark: 'rgba(230,210,255,0.95)' }
+  },
+  // 2026-12-26 用户裁决第 1 条：升级经验按原版口径 10×N 击杀（3 级 30 杀 / 4 级 60 杀 / 5 级 100 杀）；旧值 8 是引擎历史工作默认
+  heroExpStep: 10,
   burnEvery: 10,
   burnDmg: 1
 };
@@ -818,16 +2120,20 @@ __m["src/core/battle.js"] = function (module, exports, require) {
 // 对局：驱动双方按固定节拍推进，处理命令，判断胜负。
 // 不出现任何与设备、时间、随机（非种子）有关的调用，所以同一局可以在任何设备上原样重演。
 // boards[0] 是我方（棋盘下半，真人默认控制），boards[1] 是对手（棋盘上半，电脑控制）。
-// 两边的敌人各走各的路线：我方这边的敌人沿左边缘往上，对手的敌人沿右边缘往下。
+// 两边的敌人各走各的路线（棋盘内 8×10 的路径格）：
+// 我方这边（下）的敌人从 r9c0 入口沿路径格走到右下角的斗 r9c7；对手的敌人走它的 180° 旋转（r0c7 入口 → 左上角斗 r0c0）。
 var Rng = require('./rng.js').Rng;
 var ck = require('./checksum.js');
 var Board = require('./board.js').Board;
 var cardCode = require('./board.js').cardCode;
 var unitCells = require('./board.js').unitCells;
 var AI = require('../ai/opponent.js').AI;
+var animCfg = require('../config/anim.js');
 
 var MILLI = 1000;
 var REACH = 500;   // 射程判断加半格，敌人在相邻格远端时也算够得着
+// 2026-12-23 v0.6.22：兵器类别基础射程；武将换装不同类别武器时，射程跟着装备走（缺省退回武将原射程）
+var CLS_RANGE = { dao: 1000, jian: 1000, chui: 1000, qiang: 2000, mao: 2000, gong: 3000 };
 
 // 单位的"出手位置"：普通单位就是格子中心；武将宽牌取所有占用格的中心。
 // 这样两格宽的武将打两边的敌人都不会偏。
@@ -867,9 +2173,125 @@ function buildSamples(map) {
   return out;
 }
 
-// 单位在某个等级的攻击力、攻击间隔和射程。武将的攻击力来自武器，品质每高 1 档加 1。
-function unitStats(cfg, u) {
-  var def, dmgMul, cdMul, atk, range, weapon, qc;
+// 单位定义（武将或基础兵种）。天赋/技能触发都要按它取攻击方式与名字。
+function unitDef(cfg, u) {
+  return u.kind === 'hero' ? cfg.units.HEROES[u.hero] : cfg.units.TROOPS[u.type];
+}
+function unitWeapon(cfg, u) {
+  if (u.kind === 'hero') {
+    var hd = cfg.units.HEROES[u.hero];
+    return cfg.units.WEAPONS[u.weapon || hd.weapon] || cfg.units.WEAPONS[hd.weapon] || null;
+  }
+  if (u.kind === 'troop' && u.weapon) return cfg.units.WEAPONS[u.weapon] || null;
+  return null;
+}
+// 天赋序列分支：有武器按武器类别，没武器的兵种按兵种本身（刀/弓/枪/锤/矛）。
+// 2026-12-27 弩兵（WD-N11）：弩系暂时并入「弓」分支（含无武器默认轻弩、诸葛连弩弓类、弩车 cls:'nu'）。
+function unitTalentTab(cfg, u) {
+  if (u.kind === 'troop' && u.type === 'nu') return 'gong';
+  var w = unitWeapon(cfg, u);
+  if (w && w.cls) return w.cls === 'nu' ? 'gong' : w.cls;
+  if (u.kind === 'troop') return u.type;
+  return 'dao';
+}
+// 2026-12-23 v0.6.23 方案 A：命中时序全部来自 config/anim.js，规则层和画面层共用同一份毫秒数，
+// 保证「扣血/眩晕/击退」和「武器落到目标身上」发生在同一逻辑帧。
+function msToTicks(cfg, ms) {
+  return Math.max(1, Math.round(ms / cfg.eco.tickMs));
+}
+// 2026-12-27 弩兵形态由装备决定（用户裁决）：重弩（弩车 nuKind:'heavy'）用 nuHeavy 时间线，其余为轻弩 nuLight。
+function nuModeOf(cfg, u) {
+  if (!u || u.kind !== 'troop' || u.type !== 'nu') return '';
+  var w = u.weapon && cfg && cfg.units && cfg.units.WEAPONS ? cfg.units.WEAPONS[u.weapon] : null;
+  return w && w.nuKind === 'heavy' ? 'heavy' : 'light';
+}
+function troopStrokeKind(cfg, u) {
+  if (u.kind === 'troop' && u.type === 'nu') return nuModeOf(cfg, u) === 'heavy' ? 'nuHeavy' : 'nuLight';
+  return (u.type && animCfg.troopKind[u.type]) || '';
+}
+function unitAttackTiming(cfg, u) {
+  if (u.kind === 'hero') {
+    var ha = animCfg.heroAtk && animCfg.heroAtk[u.hero];
+    return ha ? { hitAt: ha.hitAt, total: ha.total, stabs: ha.stabs || null, stagger: ha.stagger || 0 } : null;
+  }
+  var k = troopStrokeKind(cfg, u);
+  var hm = k && animCfg.hitMs ? animCfg.hitMs[k] : null;
+  if (!hm) return null;
+  // 重弩：由近到远最多 3 名，每段错开 50ms（560/610/660ms），沿用 fire() 的 sweepOrder 错开命中
+  if (k === 'nuHeavy') return { hitAt: hm.hitAt, total: hm.total, stagger: (animCfg.timeline.nuHeavy && animCfg.timeline.nuHeavy.stagger) || 50, nuHeavy: true };
+  return { hitAt: hm.hitAt, total: hm.total };
+}
+function strokeKindOf(u) {
+  if (u.kind === 'hero') return 'seed';
+  return (u.type && animCfg.troopKind[u.type]) || 'seed';
+}
+function strokeHitMs(kind) {
+  var hm = animCfg.hitMs && animCfg.hitMs[kind];
+  if (hm) return hm.hitAt;
+  var T = animCfg.timeline && animCfg.timeline[kind];
+  return T && T.hitAt !== undefined ? T.hitAt : 300;
+}
+// 画面分镜 kind：张飞的 roarLine 在表现层叫 whirlLine（见 game.js heroSkillFx）
+function skillFxKind(kind) {
+  // 2026-12-24：旧版 roarLine 已改为 feiRoar（卡面怒吼）；保留旧映射兜底
+  if (kind === 'roarLine') return 'whirlLine';
+  return kind;
+}
+function skillHitMs(kind) {
+  var k = skillFxKind(kind), T = animCfg.timeline && animCfg.timeline[k];
+  if (T && T.hitAt !== undefined) return T.hitAt;
+  return strokeHitMs(k);
+}
+// 命中事件：告诉表现层「这一帧真正打到了谁、目标此刻在哪」，画面特效/飘字/血条都按它走。
+function impactEvent(meta, b, fx, src, idx, e, seg, big) {
+  var ev = {
+    t: 'impact', b: b, fx: fx, src: src, idx: idx, eid: e.id, x: e.x, y: e.y,
+    c: meta.c, hero: meta.hero, heroId: meta.heroId, weapon: meta.weapon,
+    unitKind: meta.unitKind, unitType: meta.unitType, sk: meta.sk || ''
+  };
+  if (seg !== undefined && seg !== null && seg >= 0) ev.seg = seg;
+  if (big) ev.big = true;
+  return ev;
+}
+// 把存档里的天赋等级表（{'dao:0':5,...}）换算成每分支 {atk, spd, effects:[...]}。
+function calcTalents(raw, cfg) {
+  var T = cfg.talents, out = {}, ti, tab, nodes, ni, lv, o, n, key;
+  if (!T || !raw) return out;
+  for (ti = 0; ti < T.TAB_ORDER.length; ti++) {
+    tab = T.TAB_ORDER[ti]; nodes = T.TABS[tab].nodes;
+    o = { atk: 0, spd: 0, effects: [] };
+    for (ni = 0; ni < nodes.length; ni++) {
+      key = tab + ':' + ni;
+      lv = Math.floor(Number(raw[key]) || 0);
+      if (lv < 0) lv = 0;
+      if (lv > nodes[ni].max) lv = nodes[ni].max;
+      if (!lv) continue;
+      n = nodes[ni];
+      if (n.kind === 'small') {
+        if (n.stat === 'atk') o.atk += n.per * lv;
+        else if (n.stat === 'spd') o.spd += n.per * lv;
+      } else if (n.effect) {
+        o.effects.push(n.effect);
+      }
+    }
+    out[tab] = o;
+  }
+  return out;
+}
+
+// 单位在某个等级的攻击力、攻击间隔和射程。武将的攻击力来自武器，品质每高 1 档加 1；
+// 基础兵种（2026-12-19）装了武器后也加武器攻击力/品质并带武器技能。天赋序列按分支加攻击与攻速。
+// 2026-12-26 v3（13 将）新增：
+//   · 新设计武将的攻击间隔查按档位的表（units.heroCdOf），不再乘小兵倍率；锤系武器攻击力 ×2（用户第 2/4 条裁决）；
+//   · 武器被动：rangeBonus 射程 / focus 连击攻速 / moon 越近越快 / buff 狼嚎·虎啸·点钢 的攻速攻击加成；
+//   · skill = 主动技能（按"命中的普攻"充能，就是武将卡上的液面）；
+//     proc  = 武器技能里不占液面的那部分（概率 / 首击 / 击杀 / 独立计数触发）。
+// origin / target 可选：落月弓"越近射速越快"要知道出手点和这一次打的是谁，所以选完目标可以再算一次。
+function unitStats(cfg, u, mods, talents, origin, target) {
+  var def, dmgMul, cdMul, atk, range, weapon, qc = 0, baseCd, tabCd, defCd = 0;
+  var dmgPct = mods ? mods.dmgPct : 0, heroDmgPct = mods ? mods.heroDmgPct : 0;
+  var cdPct = mods ? mods.cdPct : 0, rangePct = mods ? mods.rangePct : 0;
+  var skillCut = mods ? mods.skillEveryCut : 0;
   if (u.kind === 'hero') {
     def = cfg.units.HEROES[u.hero];
     dmgMul = cfg.units.heroMul[u.level - 1];
@@ -877,22 +2299,175 @@ function unitStats(cfg, u) {
     atk = weapon.atk;
     qc = cfg.units.qualityOrder.indexOf(u.weaponQuality || 'white');
     if (qc > 0) atk += qc;
-    range = def.range;
+    // 2026-12-26 用户第 2 条裁决：锤系"打得慢但疼"——锤将攻击力 = 武器攻击力 ×2（品质加成不翻倍）；小兵不动
+    if (weapon.cls === 'chui' && cfg.units.heroCdOf && cfg.units.heroCdOf(u.hero, u.level) > 0) atk = weapon.atk * 2 + (qc > 0 ? qc : 0);
+    range = CLS_RANGE[weapon.cls] || def.range;
   } else {
     def = cfg.units.TROOPS[u.type];
     dmgMul = cfg.units.levelMul[u.level - 1];
-    atk = def.dmg;
+    weapon = u.weapon ? cfg.units.WEAPONS[u.weapon] : null;
+    // 2026-12-27 弩兵：装备弩车（nuKind:'heavy'）时切到重弩档（底伤 3、间隔 24 帧）；否则轻弩档（4 / 18 帧）
+    var nuHeavyDef = (u.type === 'nu' && weapon && weapon.nuKind === 'heavy' && def.heavy) ? def.heavy : null;
+    defCd = nuHeavyDef ? nuHeavyDef.cd : def.cd;
+    atk = (nuHeavyDef ? nuHeavyDef.dmg : def.dmg) + (weapon ? weapon.atk : 0);
+    if (weapon) {
+      qc = cfg.units.qualityOrder.indexOf(u.weaponQuality || 'white');
+      if (qc > 0) atk += qc;
+    }
     range = def.range;
   }
-  cdMul = cfg.units.levelMul[u.level - 1];
+  // 2026-12-24 专武被动：
+  //   丈八蛇矛 dmgPct +50%（张飞所有伤害含技能都吃，伤害数字按含加成显示）；
+  //   青龙偃月刀「单骑」：击杀后 danqiTicks>0 期间攻击与攻速 +15%（攻速沿用现有冷却缩短口径）。
+  var passive = weapon && weapon.passive ? weapon.passive : null;
+  if (passive && passive.dmgPct) dmgPct += passive.dmgPct;
+  if (passive && passive.kind === 'danqi' && u.danqiTicks > 0) {
+    dmgPct += passive.pct || 0;
+    cdPct += passive.pct || 0;
+  }
+  // 2026-12-26 武器被动（原版武器库原文，落地规则见 77 号文档表 2.3）
+  if (passive) {
+    // 大戟"攻击距离+1"、长弓"+0.5 格"
+    if (passive.kind === 'rangeBonus') range += passive.range || 0;
+    // 神臂弓 / 角弓：连续打同一个单位，每次攻速 +spd%（最多 maxStacks 层），换目标清零（见 afterAttack）
+    if (passive.kind === 'focus' && u.focusN > 1) cdPct += (passive.spd || 0) * Math.min(u.focusN - 1, passive.maxStacks || 1);
+    // 落月弓：目标越近射速越快（2 格内 +10%、1 格内 +20%，工作默认）；origin = 出手点中心，target = 这次的主目标
+    if (passive.kind === 'moon' && passive.haste && target && origin) {
+      var mdx = target.x - origin.x, mdy = target.y - origin.y, md2 = mdx * mdx + mdy * mdy;
+      if (md2 <= 1000 * 1000) cdPct += 20; else if (md2 <= 2000 * 2000) cdPct += 10;
+    }
+  }
+  // 狼嚎 / 虎啸 / 点钢枪的攻速（与攻击）加成：持续期内生效，重复触发取较长、不叠加
+  if (u.buffTicks > 0) { cdPct += u.buffSpd || 0; dmgPct += u.buffAtk || 0; }
+  // 攻击间隔：13 位新设计武将查按档位的表；小兵和五虎 + 刘备仍是 def.cd ÷ 等级倍率（已确认方案不动）
+  tabCd = u.kind === 'hero' && cfg.units.heroCdOf ? cfg.units.heroCdOf(u.hero, u.level) : 0;
+  baseCd = tabCd || defCd || def.cd;
+  cdMul = tabCd ? 1000 : cfg.units.levelMul[u.level - 1];
+  var tab = talents ? (talents[unitTalentTab(cfg, u)] || null) : null;
+  var talAtk = tab ? tab.atk : 0, talSpd = tab ? tab.spd : 0;
+  var dmg = Math.max(1, Math.floor(atk * dmgMul / 1000 * (100 + dmgPct + (u.kind === 'hero' ? heroDmgPct : 0)) / 100) + talAtk);
+  var effCdPct = cdPct + talSpd;
+  var cd = Math.max(1, Math.floor(baseCd * 1000 / cdMul * Math.max(20, 100 - effCdPct) / 100));
+  var rng = Math.max(1, Math.floor(range * (100 + rangePct) / 100));
+  // 2026-12-22：武将技能按 ID 独立配置（HERO_SKILLS），显式 null 表示该将默认无技能；
+  // 2026-12-23 v0.6.22：装备非专属武器时，每把武器自己的 skill 生效（每把武器外观/攻击力/技能都不同）。
+  // 即：专属武器（或未记录换装）→ 用武将专属技能；换装别的武器 → 用那把武器的技能。
+  // 2026-12-26 v3：主动技能（液面）与武器技能分开算——
+  //   有主动技能的武将拿专属武器：sk = 主动技能；proc = 武器技能（已确认 6 位 wproc:false，维持"主动覆盖武器技能"的旧行为）。
+  //   没有主动技能可用的单位：武器的"每 N 次"技能就是主动技能（小兵、换装的非专属武器，和以前一样）；
+  //   其余武器技能（概率 / 首击 / 击杀 / 独立计数）走 proc，不占液面。
+  var hs = cfg.units.HERO_SKILLS || {};
+  var sigW = u.kind === 'hero' && (!u.weapon || u.weapon === def.weapon);
+  var heroSk = (sigW && Object.prototype.hasOwnProperty.call(hs, u.hero)) ? hs[u.hero] : null;
+  var wsk = ((u.kind === 'hero' || u.kind === 'troop') && weapon && cfg.units.weaponSkillFor) ? cfg.units.weaponSkillFor(weapon, u) : null;
+  var isCount = wsk && wsk.every && !wsk.chance && !wsk.firstHit && !wsk.onKill;
+  var sk = heroSk || (isCount ? wsk : null), proc = null;
+  if (heroSk) proc = heroSk.wproc === false ? null : wsk;
+  else proc = wsk !== sk ? wsk : null;
+  if (sk && skillCut > 0) {
+    // 以前是逐字段抄一份，新增技能字段容易漏；改成整份浅拷贝再改 every，规则层不修改配置对象
+    var skCut = {}, skKey;
+    for (skKey in sk) skCut[skKey] = sk[skKey];
+    skCut.every = Math.max(1, (sk.every || 2) - skillCut);
+    sk = skCut;
+  }
   return {
-    dmg: Math.max(1, Math.floor(atk * dmgMul / 1000)),
-    cd: Math.max(1, Math.floor(def.cd * 1000 / cdMul)),
-    range: range,
+    dmg: dmg,
+    cd: cd,
+    range: rng,
     weapon: weapon || null,
-    weaponId: u.kind === 'hero' ? (u.weapon || def.weapon) : '',
+    weaponId: u.kind === 'hero' ? (u.weapon || def.weapon) : (u.weapon || ''),
     quality: u.weaponQuality || 'white',
-    skill: u.kind === 'hero' && weapon ? weapon.skill : null
+    skill: sk,
+    proc: proc,
+    talents: tab
+  };
+}
+
+
+// 「攻击力*攻速」类技能伤害：st.dmg 为单次伤害（攻击力），攻速按 20 逻辑帧/秒折算为 次/秒。
+// pct 为百分比（350 = 350%）；返回纯整数，不依赖浮点环境差异以外的任何状态。
+function skillSpeedDmg(st, pct) {
+  return Math.max(1, Math.floor(st.dmg * pct * 2000 / (10000 * st.cd)));
+}
+
+// 2026-12-27 界面与经验（用户四条）：经验按原版以 0.1 为最小单位——存整数，击杀 +10（=1.0）、助攻 +1（=0.1）
+var EXP_KILL = 10, EXP_ASSIST = 1;
+// 百分比伤害取整（与 castSkill 里的 pctDmg 同一公式）
+function pctOf(dmg, p) { return Math.max(1, Math.floor(dmg * (p || 100) / 100)); }
+// 界面用：主动技能一句话说明 + 当前伤害数值（dmg = 当前攻击力 st.dmg；cd = 当前攻击间隔帧数 st.cd）。
+// 公式与 castSkill 逐项一致（纯函数，只读配置与当前数值）；界面显示"现在打多少"，不再只写百分比。
+function skillDescFor(cfg, hid, dmg, cd) {
+  var sk = cfg.units.HERO_SKILLS ? cfg.units.HERO_SKILLS[hid] : null;
+  if (!sk) return '';
+  var st = { dmg: Math.max(1, dmg || 1), cd: Math.max(1, cd || 1) };
+  function pc(p) { return pctOf(st.dmg, p); }
+  function sd(p) { return skillSpeedDmg(st, p); }
+  function sec(ticks) { return Math.round((ticks || 0) * 50) / 1000; }
+  function grid(radius) { return (radius || 0) / 1000; }
+  var k = sk.kind;
+  if (k === 'slowAll') return '全场敌人移速 -' + (sk.pct || 80) + '%，持续 ' + sec(sk.ticks || 100) + ' 秒';
+  if (k === 'warlordKill') {
+    var wk = pc((sk.heavyMult || 3) * 100);
+    return '敌方小兵僵直 ' + sec(sk.ticks || 40) + ' 秒；有敌将时「关」字取将：血量低于 ' + (sk.executePct || 50) + '% 的敌将直接斩首，否则造成 ' + wk + ' 伤害；场上无将时 ' + grid(sk.radius || 1600) + ' 格内敌人各受 ' + wk + ' 伤害';
+  }
+  if (k === 'feiRoar') return grid(sk.radius || 1800) + ' 格内敌人各受 ' + pc(Math.round((sk.mult || 1.5) * 100)) + ' 伤害，存活者眩晕 ' + sec(sk.ticks || 40) + ' 秒';
+  if (k === 'skySpears') return '金枪从天而降：最前 ' + (sk.topN || 3) + ' 名各受 ' + sd(sk.pct || 350) + ' 伤害，其余敌人各受 ' + sd(sk.pctOther || 100) + ' 伤害；全体眩晕 ' + sec(sk.ticks || 40) + ' 秒';
+  if (k === 'skyScatter') return '对全场敌人降下箭雨：每个敌人共受 ' + sd(sk.pct || 300) + ' 伤害' + (sk.knock ? '，并被短暂击退 ' + grid(sk.knock) + ' 格' : '');
+  if (k === 'qiji') return '2 秒内 ' + (sk.hits || 14) + ' 段突进，每段 ' + sd(sk.pct || 150) + ' 伤害';
+  if (k === 'wushuang') return '三段各对全场敌人造成 ' + pc(sk.pct || 150) + ' 伤害；三段后血量低于 ' + (sk.execPct || 50) + '% 的敌人直接击杀';
+  if (k === 'hammerRain') return grid(sk.radius || 1800) + ' 格内每个敌人落下一柄铁锤，各造成 ' + sd(sk.pct || 500) + ' 伤害' + (sk.ticks ? '，并僵直 ' + sec(sk.ticks) + ' 秒' : '');
+  if (k === 'cavalry') return '沿直线冲锋：每个敌人受 ' + pc(sk.pct || 500) + ' 伤害，眩晕 ' + sec(sk.ticks || 20) + ' 秒并击退 ' + grid(sk.knock || 1200) + ' 格';
+  if (k === 'baiyi') return '主目标及身后 2 格内共 ' + (sk.count || 3) + ' 名敌人各受 ' + pc(sk.pct || 480) + ' 伤害' + (sk.slow ? '并减速 ' + sk.slow + '%，持续 ' + sec(sk.slowTicks || 30) + ' 秒' : '');
+  if (k === 'changqu') return '主目标受 ' + pc(sk.pct || 220) + ' 伤害，身后两名各受 ' + pc(sk.pct2 || 130) + ' 伤害；中枪者 3 秒内受伤 +' + (sk.vuln || 20) + '%';
+  if (k === 'kurou') return '主目标与身后 2 格内敌人各受 ' + pc(sk.pct || 370) + ' 伤害，之后每秒灼烧 ' + pc(sk.burnPct || 30) + ' 伤害，持续 ' + sec(sk.burnTicks || 60) + ' 秒';
+  if (k === 'yanren') return '主目标连刺 ' + (sk.hits || 3) + ' 下，每下 ' + pc(sk.pct || 100) + ' 伤害';
+  if (k === 'qiaobian') return '去程造成 ' + pc(sk.pct || 140) + ' 伤害；回程扫到同一直线敌人各 ' + pc(sk.pct2 || 80) + ' 伤害，再命中主目标 ' + pc(sk.pct2 || 80) + ' 伤害';
+  if (k === 'pojun') return '主目标与周围 ' + grid(sk.radius || 1500) + ' 格内敌人各受 ' + pc(sk.pct || 110) + ' 伤害，并震退 ' + grid(sk.knock || 500) + ' 格';
+  if (k === 'huxiao') return '主目标受 ' + pc(sk.pct || 200) + ' 伤害并眩晕 ' + sec(sk.ticks || 12) + ' 秒';
+  if (k === 'gongxin') return '主目标沿路径倒退 ' + grid(sk.cells || 1200) + ' 格' + (sk.vuln ? '，并使其 ' + sec(sk.vulnTicks || 60) + ' 秒内受伤 +' + sk.vuln + '%' : '') + '；不造成伤害';
+  if (k === 'jianyu') return '射程内最前 ' + (sk.count || 4) + ' 名敌人各受 ' + pc(sk.pct || 120) + ' 伤害';
+  if (k === 'lianzhu') return '主目标连射 ' + (sk.hits || 4) + ' 箭，每箭 ' + pc(sk.pct || 90) + ' 伤害；之后减速 ' + (sk.slow || 20) + '% 持续 ' + sec(sk.slowTicks || 20) + ' 秒';
+  return (cfg.units.HERO_SKILL_DESC && cfg.units.HERO_SKILL_DESC[hid]) || '';
+}
+
+// 2026-12-26 v3：这些技能必须有主目标才成立（见 castSkill 开头）
+var NEEDS_MAIN = { stunOne: 1, baiyi: 1, changqu: 1, kurou: 1, yanren: 1, qiaobian: 1, pojun: 1,
+  huxiao: 1, gongxin: 1, lianzhu: 1, heavy: 1, swordart: 1, meteor: 1, hutou: 1, gouliao: 1, goldHit: 1, tiaoshuai: 1 };
+
+// 2026-12-25 黄忠专武被动「落日」：目标离黄忠越远伤害越高。
+// 口径：1 格内（<= step）0%，每远 1 格 +perStep，封顶 cap；纯整数，core 禁用平方根，
+// 故用「欧氏距离平方 >= 阈值平方」判定档位，结果与 sqrt 距离完全等价（74 号方案默认 A）。
+function luoriBonusPct(x1, y1, x2, y2, p) {
+  var step = (p && p.step) || 1000, per = (p && p.perStep) || 5, cap = (p && p.cap) || 50;
+  var dx = x2 - x1, dy = y2 - y1, d2 = dx * dx + dy * dy;
+  var bonus = 0, k, thr;
+  for (k = 2; k <= 11; k++) {
+    thr = k * step;
+    if (d2 >= thr * thr) bonus = Math.min(cap, (k - 1) * per);
+  }
+  return bonus;
+}
+
+// 2026-12-24 马超专武「拒敌枪阵」：按路径距离取坐标与行进方向（地图路径全是横竖直线段，
+// 方向只用 ±1 表示，不用三角函数/平方根，保持核心确定性）。
+function pathPointAtDist(pts, total, d) {
+  var i, len, a, b;
+  if (d < 0) d = 0;
+  if (d > total) d = total;
+  for (i = 0; i + 1 < pts.length; i++) {
+    len = segLen(pts, i);
+    // 用 <=：刚好落在路径转角（如 r5c1）时，方向取“来路”那一段，
+    // 这样枪阵三杆枪会指向迎面走来的敌人，而不是拐弯后的下一段。
+    if (d <= len || i + 2 === pts.length) break;
+    d -= len;
+  }
+  a = pts[i]; b = pts[i + 1];
+  return {
+    x: a[0] + Math.floor((b[0] - a[0]) * d / len),
+    y: a[1] + Math.floor((b[1] - a[1]) * d / len),
+    dx: b[0] === a[0] ? 0 : (b[0] > a[0] ? 1 : -1),
+    dy: b[1] === a[1] ? 0 : (b[1] > a[1] ? 1 : -1)
   };
 }
 
@@ -908,6 +2483,27 @@ function normalizeLoadout(raw) {
   return out;
 }
 
+// 局外技能装配归一化：只保留配置里认识的技能，去重，等级 1..MAX_LEVEL，槽位数固定。
+function normalizeSkillSide(raw, S, type) {
+  var out = [], slots = S.SLOTS[type], table = type === 'active' ? S.ACTIVE : S.PASSIVE, i, it, used = {}, lv;
+  for (i = 0; i < slots; i++) {
+    it = raw && raw.length ? raw[i] : null;
+    if (it && typeof it === 'object' && table[it.id] && !used[it.id]) {
+      lv = Math.floor(Number(it.level) || 1);
+      if (lv < 1) lv = 1;
+      if (lv > S.MAX_LEVEL) lv = S.MAX_LEVEL;
+      used[it.id] = true;
+      out.push({ id: it.id, level: lv });
+    } else out.push(null);
+  }
+  return out;
+}
+function normalizeSkillLoad(raw, cfg) {
+  var S = cfg.skills;
+  if (!S) return { active: [], passive: [] };
+  return { active: normalizeSkillSide(raw && raw.active, S, 'active'), passive: normalizeSkillSide(raw && raw.passive, S, 'passive') };
+}
+
 function Battle(cfg, opts) {
   opts = opts || {};
   this.cfg = cfg;
@@ -918,11 +2514,26 @@ function Battle(cfg, opts) {
   this.result = null;
   this.events = [];
   this.pending = [];
+  this.impacts = [];   // v0.6.23 方案 A：延迟命中队列（按逻辑帧结算，见 addImpact/runImpacts）
+  this.fxSeq = 0;      // 每次出手/技能的唯一编号，表现层用它把命中和对应动画对上
   this.log = [];
   this.onCommandResult = null;
   this.controllers = opts.controllers || [null, null];
   this.loadout = [normalizeLoadout(opts.loadouts && opts.loadouts[0]), normalizeLoadout(opts.loadouts && opts.loadouts[1])];
+  this.skills = [normalizeSkillLoad(opts.skills && opts.skills[0], cfg), normalizeSkillLoad(opts.skills && opts.skills[1], cfg)];
+  // 2026-12-28 审查 F1：天赋树关闭（cfg.talents.OPEN=false）时不跑 calcTalents，直接给空对象，避免死代码进入对局链路。
+  this.talents = (cfg.talents && cfg.talents.OPEN) ?
+    [calcTalents(opts.talents && opts.talents[0], cfg), calcTalents(opts.talents && opts.talents[1], cfg)] : [{}, {}];
   this.replayMeta = opts.replayMeta || null;
+  // v0.6.26：局外存档的敌方波次最小等级（胜 +1 / 负 -1）；省略时沿用 WAVES.levelBase，老对局结果不变。
+  var W0 = cfg.enemies.WAVES;
+  var ml0 = Math.floor(Number(opts.minLevel));
+  if (!isFinite(ml0)) ml0 = W0.levelBase;
+  if (ml0 < 1) ml0 = 1;
+  if (ml0 > W0.levelMax) ml0 = W0.levelMax;
+  this.minLevel = ml0;
+  this.drops = [];      // 敌将掉落的武器碎片：{ id, b(归属棋盘), d, x, y, madeTick, expireTick, picked }
+  this.dropSeq = 0;
   this.cover = {};
   this.samples = buildSamples(this.map);
   if (!this.map.pathLen) this.map.pathLen = [pathLen(this.map.paths[0]), pathLen(this.map.paths[1])];
@@ -938,9 +2549,18 @@ function Battle(cfg, opts) {
     board.rng = new Rng(mix(this.seed, lane, 1));
     board.aiRng = new Rng(mix(this.seed, lane, 3));
     for (i = 0; i < this.loadout[b].unlocked.length; i++) board.unlocked[this.loadout[b].unlocked[i]] = true;
+    board.talents = this.talents[b];
     initialWeapons = this.loadout[b].weapons;
     for (heroId in initialWeapons) {
       weaponDef = cfg.units.WEAPONS[initialWeapons[heroId].d];
+      if (heroId.indexOf('troop:') === 0) {
+        // 基础兵种武器：只接受该兵种能用的类别（见 config/units.js troopAcceptsWeapon）
+        k = heroId.slice(6);
+        if (weaponDef && cfg.units.TROOPS[k] && cfg.units.troopAcceptsWeapon(k, weaponDef.cls, initialWeapons[heroId].d)) {
+          board.troopWeapons[k] = { d: initialWeapons[heroId].d, q: initialWeapons[heroId].q };
+        }
+        continue;
+      }
       // 每名武将只能用自己的专属武器；不认识的武器不带进对局，防止旧存档改变规则。
       if (weaponDef && cfg.units.HEROES[heroId] && cfg.units.HEROES[heroId].weapon === initialWeapons[heroId].d) {
         board.heroWeapons[heroId] = { d: initialWeapons[heroId].d, q: initialWeapons[heroId].q };
@@ -949,6 +2569,8 @@ function Battle(cfg, opts) {
     this.boards.push(board);
     this.ais.push(this.controllers[b] ? new AI(this.controllers[b], cfg) : null);
   }
+  // 局外技能要在发牌之前装上（"屯粮"给开局馒头、"阵法"让前 N 次征兵免费）
+  for (b = 0; b < 2; b++) this.boards[b].initSkills(cfg, this.skills[b]);
   // 开局发牌和自动布阵。两边都用各自的随机流，结果确定。
   for (b = 0; b < 2; b++) this.boards[b].dealStart(this);
   this.events.length = 0;
@@ -962,16 +2584,38 @@ Battle.prototype.addCommand = function (b, cmd, at) {
   return true;
 };
 
+// 延迟命中/N 帧后结算。只用 tick 计数和数组顺序，不碰真实时间，整局可原样重演。
+Battle.prototype.addImpact = function (b, ticks, fn) {
+  this.impacts.push({ at: this.tick + Math.max(1, ticks), b: b, fn: fn });
+};
+// 每个棋盘的敌人移动到本帧终点后，统一执行到期命中（先排先出）。
+Battle.prototype.runImpacts = function (B) {
+  if (!B) return;
+  var i, p, due = [], keep = [];
+  for (i = 0; i < this.impacts.length; i++) {
+    p = this.impacts[i];
+    if (p.b === B.idx && p.at <= this.tick) due.push(p);
+    else keep.push(p);
+  }
+  this.impacts = keep;
+  for (i = 0; i < due.length; i++) due[i].fn();
+};
+
 Battle.prototype.exec = function (bi, cmd) {
   var B = this.boards[bi], r = 'none';
   if (!B || B.dead || !cmd) return;
   if (cmd.t === 'summon') r = B.doSummon(this);
   else if (cmd.t === 'place') r = B.doPlace(this, cmd.h, cmd.c);
+  else if (cmd.t === 'benchMove') r = B.doBenchMove(this, cmd.from, cmd.to);
   else if (cmd.t === 'move') r = B.doMove(this, cmd.f, cmd.c);
   else if (cmd.t === 'back') r = B.doBack(this, cmd.f, cmd.h);
   else if (cmd.t === 'sell') r = B.doSell(this, cmd.c);
-  else if (cmd.t === 'train') r = B.doTrain(this);
+  else   if (cmd.t === 'train') r = B.doTrain(this);
   else if (cmd.t === 'farmer') r = B.doFarmer(this, cmd.c);
+  else if (cmd.t === 'active') r = B.castActive(this, cmd.slot);
+  // 2026-12-21 v0.6.10 审计修复：广告铲子数量固定 2 把，忽略命令里任何 n 字段（防伪造数量）。
+  else if (cmd.t === 'adShovel') r = (B.grantAdShovels(this, 2) > 0) ? 'ok' : 'none';
+  else if (cmd.t === 'pickup') r = this.doPickup(bi, cmd.id);
   if (this.onCommandResult) this.onCommandResult(bi, cmd, r === 'ok', r);
 };
 
@@ -989,12 +2633,25 @@ Battle.prototype.would = function (b, cmd, out) {
   copy = B.clone();
   REC.last = null;
   if (cmd.t === 'place') r = copy.doPlace(REC, cmd.h, cmd.c);
+  else if (cmd.t === 'benchMove') r = copy.doBenchMove(REC, cmd.from, cmd.to);
   else if (cmd.t === 'move') r = copy.doMove(REC, cmd.f, cmd.c);
   else if (cmd.t === 'back') r = copy.doBack(REC, cmd.f, cmd.h);
   else if (cmd.t === 'sell') r = copy.cellUnit[cmd.c] ? 'ok' : 'none';
   else if (cmd.t === 'train') r = B.trainLeft > 0 ? 'ok' : 'charge';
   else if (cmd.t === 'farmer') r = B.gold < this.cfg.eco.farmerCost ? 'gold' : (copy.buildable(cmd.c) && !copy.cellUnit[cmd.c] ? 'ok' : 'cell');
-  else if (cmd.t === 'summon') r = B.gold >= B.summonCost() ? 'ok' : 'gold';
+  else if (cmd.t === 'summon') {
+    var empty = 0, bi2;
+    for (bi2 = 0; bi2 < B.bench.length; bi2++) if (!B.bench[bi2]) empty++;
+    r = empty === 0 ? 'full' : (B.gold >= B.summonCost() ? 'ok' : 'gold');
+  }
+  else if (cmd.t === 'active') r = (B.activeSkills && B.activeSkills[cmd.slot]) ? (B.activeSkills[cmd.slot].cd > 0 ? 'cd' : 'ok') : 'none';
+  else if (cmd.t === 'adShovel') {
+    // 数量固定 2 把（由 exec 决定，忽略 cmd.n）；只要还有征兵栏空位或己方荒地就能看。
+    var anyCard = false, anyWaste = B.wasteCells().length > 0, bi3;
+    for (bi3 = 0; bi3 < B.bench.length; bi3++) if (!B.bench[bi3]) anyCard = true;
+    r = (anyCard || anyWaste) ? 'ok' : 'none';
+  }
+  else if (cmd.t === 'pickup') r = this.pickupState(b, cmd.id);
   if (out) { out.why = r; out.ev = REC.last; }
   return r;
 };
@@ -1018,13 +2675,63 @@ Battle.prototype.step = function () {
   }
   this.pending = keep;
   for (i = 0; i < this.boards.length; i++) this.updateSide(this.boards[i]);
+  this.updateDrops();
   this.checkEnd();
+  this.checkFinalJudge();
+};
+
+// 掉落的武器碎片：没被拾取、到了过期帧就消失（不进入任何人的背包）。只按 tick 判断，确定性可复现。
+Battle.prototype.updateDrops = function () {
+  var keep = [], i, dr;
+  for (i = 0; i < this.drops.length; i++) {
+    dr = this.drops[i];
+    if (dr.picked) continue;
+    if (this.tick >= dr.expireTick) {
+      this.emit({ t: 'dropExpire', b: dr.b, id: dr.id, d: dr.d, x: dr.x, y: dr.y });
+      continue;
+    }
+    keep.push(dr);
+  }
+  this.drops = keep;
+};
+
+// 查一个掉落碎片现在能不能被 b 方拾取：'ok' / 'opp'（对手掉落的捡不了）/ 'gone'（已消失或被捡走）。
+Battle.prototype.pickupState = function (b, dropId) {
+  var i, dr;
+  if (b !== 0) return 'opp';
+  for (i = 0; i < this.drops.length; i++) {
+    dr = this.drops[i];
+    if (dr.id !== dropId) continue;
+    if (dr.picked || this.tick >= dr.expireTick) return 'gone';
+    return dr.b === 0 ? 'ok' : 'opp';
+  }
+  return 'gone';
+};
+
+Battle.prototype.doPickup = function (b, dropId) {
+  var state = this.pickupState(b, dropId), i, dr;
+  if (state !== 'ok') return state;
+  for (i = 0; i < this.drops.length; i++) {
+    dr = this.drops[i];
+    if (dr.id !== dropId) continue;
+    dr.picked = true;
+    this.emit({ t: 'pickup', b: 0, id: dr.id, d: dr.d, x: dr.x, y: dr.y });
+    return 'ok';
+  }
+  return 'gone';
 };
 
 Battle.prototype.updateSide = function (B) {
   var i, e, c, u, burnEvery = this.cfg.units.burnEvery, burnDmg = this.cfg.units.burnDmg;
   if (B.dead) return;
+  // 增益与主动技能冷却（每帧走 1）
+  if (B.hasteTicks > 0) B.hasteTicks--;
+  for (i = 0; i < B.activeSkills.length; i++) if (B.activeSkills[i] && B.activeSkills[i].cd > 0) B.activeSkills[i].cd--;
+  if (this.controllers[B.idx]) this.autoCast(B);
   this.updateWaves(B);
+  this.updateBoardStatuses(B);
+  // 2026-12-24 张飞 Lv5 雷蛇：阿斗危急（hearts <= dangerHearts）且场上有敌人时触发一次
+  this.tryThunder(B);
   for (c = 0; c < B.cellUnit.length; c++) {
     u = B.cellUnit[c];
     if (u && u.cell === c) this.unitAct(B, u);
@@ -1032,17 +2739,93 @@ Battle.prototype.updateSide = function (B) {
   for (i = 0; i < B.enemies.length; i++) {
     e = B.enemies[i];
     if (e.hp <= 0) continue;
+    // 2026-12-27 守关将护盾 / 施法动作残留 / 技能循环（预警→施放）
+    if (e.shieldTicks > 0) {
+      e.shieldTicks--;
+      if (e.shieldTicks <= 0) { e.shieldTicks = 0; e.shield = 0; }
+    }
+    if (e.castFlash > 0) e.castFlash--;
+    if (e.hitTicks > 0) e.hitTicks--;
+    if (e.boss && e.skill) this.updateBoss(B, e);
     if (e.burn > 0) {
       e.burn--;
       if (e.burn % burnEvery === 0) this.hit(B, e, burnDmg, null);
       if (e.hp <= 0) continue;
     }
+    // 2026-12-24 赵云专武「枪出如龙」灼烧：每秒 5% 最大生命，持续 5 秒（100 帧，20 帧一跳共 5 跳）
+    if (e.dragonBurn > 0) {
+      e.dragonBurn--;
+      if (e.dragonBurn % (e.dragonBurnTickTicks || 20) === 0) {
+        this.hit(B, e, Math.max(1, Math.floor(e.maxHp * (e.dragonBurnPct || 5) / 100)), null);
+        if (e.hp <= 0) continue;
+      }
+    }
     if (e.guard > 0) e.guard--;
-    if (e.stun > 0) { e.stun--; continue; }
+    if (e.slowTicks > 0) e.slowTicks--;
+    // 2026-12-28 WD-173：控制免疫倒计时 + 推进保底（敌人始终缓步推进，不会被彻底控死）
+    var wp = this.cfg.enemies.WAVES;
+    if (e.ccImm > 0) e.ccImm--;
+    if (e.rushTicks > 0) {
+      e.rushTicks--; e.stun = 0; e.freeze = 0; e.ccImm = 0; e.stallTicks = 0; e.progressDist = e.dist;
+    } else if (e.dist > (e.progressDist || 0) + 20) {
+      e.progressDist = e.dist; e.stallTicks = 0;
+    } else {
+      e.stallTicks = (e.stallTicks || 0) + 1;
+      if (e.stallTicks >= wp.stallAfterTicks) {
+        e.stun = 0; e.freeze = 0; e.ccImm = 0; e.rushTicks = wp.stallRushTicks; e.stallTicks = 0; e.progressDist = e.dist;
+      }
+    }
+    // 2026-12-26 v3 的敌方状态（都只做低调提示，见 draw.enemies；E07）：
+    //   vuln 李典「易伤」倒计时；pctBurn 按"攻击力百分比"的灼烧（黄盖火计 / 诸葛连弩火箭），每秒一跳；
+    //   moon 落月弓的月光，到点受最大生命一定比例的伤害；retreat 马谡「攻心」的倒退
+    if (e.vuln > 0) e.vuln--;
+    if (e.pctBurn) {
+      e.pctBurn.ticks--;
+      if (e.pctBurn.ticks % 20 === 0) {
+        this.hit(B, e, e.pctBurn.dmg, this.unitById(B, e.pctBurn.srcId));
+        if (e.hp <= 0) continue;
+      }
+      if (e.pctBurn.ticks <= 0) e.pctBurn = null;
+    }
+    if (e.moon) {
+      e.moon.ticks--;
+      if (e.moon.ticks <= 0) {
+        var moonDmg = e.moon.dmg, moonSrc = this.unitById(B, e.moon.srcId);
+        e.moon = null;
+        this.emit({ t: 'moonslash', b: B.idx, x: e.x, y: e.y });
+        this.hit(B, e, moonDmg, moonSrc);
+        if (e.hp <= 0) continue;
+      }
+    }
+    // 2026-12-24 关羽「僵直」：freeze 与 stun 都会停步，但分开计时/显示（僵直没有晕眩提示）
+    var wasFrozen = (e.freeze || 0) > 0, wasStunned = e.stun > 0;
+    if (e.freeze > 0) e.freeze--;
+    if (e.stun > 0) e.stun--;
+    if (wasFrozen || wasStunned) continue;
+    // 2026-12-27 守关将预警/施法期间站定蓄力，不前进
+    if (e.cast) continue;
+    if (e.retreat) { this.retreatEnemy(B, e); continue; }
     this.moveEnemy(B, e);
   }
+  // 铁胎弓火龙的燃烧路径在敌人走完本帧后结算
+  this.updateFireZones(B);
+  // 2026-12-24 马超专武「拒敌枪阵」：在敌人走完本帧后再判定，刚越过枪阵的敌人本帧即不再被打
+  this.updateSpearArrays(B);
+  // 敌人先走到本帧终点，再结算本帧到期的命中：伤害事件里的坐标就是目标此刻的位置
+  this.runImpacts(B);
   this.sweep(B);
   if (B.hearts <= 0) B.dead = true;
+};
+
+// 电脑（有 controllers 的那一方）有主动技能时，冷却好了就放；玩家这边只认点击命令。
+Battle.prototype.autoCast = function (B) {
+  var i, a;
+  if (!B.activeSkills || !B.activeSkills.length) return;
+  for (i = 0; i < B.activeSkills.length; i++) {
+    a = B.activeSkills[i];
+    if (!a || a.cd > 0) continue;
+    if (B.enemies.length > 0 || a.id === 'jiliang' || a.id === 'yuanjun' || a.id === 'gubing') B.castActive(this, i);
+  }
 };
 
 Battle.prototype.sweep = function (B) {
@@ -1052,28 +2835,530 @@ Battle.prototype.sweep = function (B) {
 };
 
 // ---------- 出怪 ----------
+// 2026-12-27 按 81 号设计落地：兵种配比、地图血量档位、守关将技能参数（全部是纯整数/确定性计算）。
+function waveMixAt(cfg, wave) {
+  var list = cfg.enemies.ENEMY_MIXES, i;
+  for (i = 0; i < list.length; i++) if (wave >= list[i].from && wave <= list[i].to) return list[i].w;
+  return list[list.length - 1].w;
+}
+function mapHpPct(map) { return (map && map.hpPct) ? map.hpPct : 100; }
+function bossTierIdx(map) {
+  var t = (map && map.tier) ? map.tier : 1;
+  if (t < 1) t = 1;
+  if (t > 4) t = 4;
+  return t - 1;
+}
+// 2026-12-28 82 号：守关将速度档（快 36 / 中 24 / 慢 16 / 极慢 12），缺省慢档 16 保持旧存档/旧测试兼容。
+function bossSpeedInfo(cfg, key) {
+  var T = cfg.enemies.BOSS_SPEED_TIERS || {};
+  var d = T[key] || T.slow || null;
+  if (!d) return { key: 'slow', speed: ((cfg.enemies.BOSS_CFG && cfg.enemies.BOSS_CFG.speed) || 16), gait: 'slow' };
+  return { key: d.key || key || 'slow', speed: d.speed, gait: d.gait || 'slow' };
+}
+// 把 BOSS_SKILLS 的 Ⅰ 档初值按地图档位 Ⅰ–Ⅳ 缩放（CD−1s/档下限 6s、持续+1s/档、幅度+3%/档、Ⅲ/Ⅳ 多目标+1）。
+function bossSkillParams(cfg, kind, tierIdx) {
+  var S = cfg.enemies.BOSS_SKILLS[kind], T = cfg.enemies.BOSS_TIER, o = {}, k;
+  if (!S || !T) return null;
+  for (k in S) o[k] = S[k];
+  o.cd = Math.max(T.cdMin, (S.cd || 0) - T.cdCut * tierIdx);
+  // 2026-12-28 WD-175：火攻按要求固定「攻速 -50% 持续 3 秒」，不随档位放大（flatDur/flatMag）；其余持续/幅度仍按档位缩放。
+  if (S.dur !== undefined) o.dur = S.flatDur ? S.dur : S.dur + T.durAdd * tierIdx;
+  if (S.healPct !== undefined) o.healPct = S.healPct + T.magPct * tierIdx;
+  if (S.speedPct !== undefined) o.speedPct = S.speedPct + T.magPct * tierIdx;
+  if (S.spdPct !== undefined) o.spdPct = S.spdPct + T.magPct * tierIdx;
+  if (S.atkSpdPct !== undefined) o.atkSpdPct = S.flatMag ? S.atkSpdPct : S.atkSpdPct + T.magPct * tierIdx;
+  if (S.shieldPct !== undefined) o.shieldPct = S.shieldPct + T.magPct * tierIdx;
+  if (S.targets !== undefined) o.targets = Math.min(S.maxTargets || S.targets, S.targets + (tierIdx >= T.multiFrom ? T.multiAdd : 0));
+  o.tier = tierIdx;
+  o.lag = S.lag || 0;
+  return o;
+}
+function unitCellCenter(map, cell) {
+  return { x: (cell % map.cols) * MILLI + 500, y: Math.floor(cell / map.cols) * MILLI + 500 };
+}
+
+// 2026-12-28 用户裁决（WD-170）：每波只出一个兵种。开波时按当前波配比权重掷 1 次，整波普通敌兵都用这个兵种；
+// 使用棋盘自己的 B.rng，同种子可重演；守关将（boss）不受影响。
+Battle.prototype.pickWaveType = function (B) {
+  var order = this.cfg.enemies.ENEMY_TYPE_ORDER, w = waveMixAt(this.cfg, B.wave), r = B.rng.int(100), acc = 0, i;
+  for (i = 0; i < order.length; i++) {
+    acc += w[i] || 0;
+    if (r < acc) return order[i];
+  }
+  return order[0];
+};
+
 Battle.prototype.updateWaves = function (B) {
   var W = this.cfg.enemies.WAVES;
   if (B.spawnLeft > 0 || B.bossLeft > 0) {
     if (this.tick < B.spawnTick) return;
-    this.spawnEnemy(B, this.rollEnemy(B, B.spawnLeft === 0));
+    var spawned = this.spawnEnemy(B, this.rollEnemy(B, B.spawnLeft === 0));
     if (B.spawnLeft > 0) B.spawnLeft--;
     else B.bossLeft--;
-    B.spawnTick = this.tick + Math.max(W.spawnGapMin, W.spawnGapBase - W.spawnGapStep * B.wave);
-    if (B.spawnLeft === 0 && B.bossLeft === 0) B.nextWaveTick = this.tick + W.waveGapTicks;
+    // 2026-12-28 WD-178：按上一只的速度算队列间距（慢速「兵」/后期不再因为间隔缩短而挤成一排）
+    B.spawnTick = this.tick + this.spawnIntervalTicks(B, spawned);
+    if (B.spawnLeft === 0 && B.bossLeft === 0) {
+      // 2026-12-28 WD-173：第 30 波最后一只出完后最多再等 25 秒强制裁决，不再开第 31 波
+      if (B.wave >= W.finalWave) B.finalJudgeTick = this.tick + W.finalJudgeDelayTicks;
+      else B.nextWaveTick = this.tick + W.waveGapTicks;
+    }
     return;
   }
   if (this.tick < B.nextWaveTick) return;
+  if (B.wave >= W.finalWave) return;   // 硬停：最多打到第 30 波
   B.wave++;
   B.spawnLeft = this.waveSize(B);
+  // 每波只出一种兵种：开波时定下本波兵种，整波普通敌兵保持一致（井然有序）
+  B.waveType = this.pickWaveType(B);
   B.bossLeft = (B.wave % W.bossEvery === 0) ? 1 : 0;
-  this.emit({ t: 'wave', b: B.idx, n: B.wave });
+  // 2026-12-27 敌将「复活」的记录只保留本波：每开新波清空本波死亡池与复活次数
+  B.waveDead = [];
+  B.waveRevives = 0;
+  // 被动「回春」：每 5 波回复若干颗心（不超过上限）
+  if (B.mods && B.mods.healPer5 > 0 && B.wave % 5 === 0 && B.hearts < this.cfg.eco.maxHearts) {
+    var before = B.hearts;
+    B.hearts = Math.min(this.cfg.eco.maxHearts, B.hearts + B.mods.healPer5);
+    this.emit({ t: 'heal', b: B.idx, n: B.hearts - before, hearts: B.hearts });
+  }
+  // 2026-12-28 WD-177：守关将波次的 wave 事件带上本波主将名与技能名（按与 rollEnemy 相同的
+  // B.bossCount 轮换规则提前算好，不掷随机数、不改确定性），界面波次横幅直接写明是谁、什么技能。
+  var bossName = '', bossSkill = '', bossSkillName = '';
+  if (B.bossLeft && this.map.bosses && this.map.bosses.length) {
+    var bi = B.bossCount % this.map.bosses.length;
+    bossName = this.map.bosses[bi] || '敌将';
+    bossSkill = this.map.bossSkills && this.map.bossSkills[bi] ? this.map.bossSkills[bi] : '';
+    var skDef = bossSkill && this.cfg.enemies.BOSS_SKILLS[bossSkill];
+    bossSkillName = skDef && skDef.name ? skDef.name : '';
+  }
+  this.emit({ t: 'wave', b: B.idx, n: B.wave, type: B.waveType || '', bossName: bossName, bossSkill: bossSkill, bossSkillName: bossSkillName });
   this.updateWaves(B);
 };
 
-Battle.prototype.waveSize = function (B) {
+// 2026-12-27 每帧衰减本方的敌方技能状态（锁格 / 降雨 / 断粮 / 黄天 / 小兵混乱·眩晕·火攻）
+Battle.prototype.updateBoardStatuses = function (B) {
+  var c, L, i, u;
+  if (B.rainTicks > 0) B.rainTicks--;
+  if (B.famineTicks > 0) B.famineTicks--;
+  if (B.htTicks > 0) B.htTicks--;
+  if (B.locked) {
+    for (c in B.locked) {
+      L = B.locked[c];
+      if (!L) continue;
+      L.ticks--;
+      if (L.ticks <= 0) { delete B.locked[c]; this.emit({ t: 'unlock', b: B.idx, c: parseInt(c, 10) }); }
+    }
+  }
+  for (i = 0; i < B.units.length; i++) {
+    u = B.units[i];
+    if (u.hitPop > 0) u.hitPop--;
+    if (u.chaosTicks > 0) u.chaosTicks--;
+    if (u.stunTicks > 0) u.stunTicks--;
+    if (u.fireTicks > 0) {
+      u.fireTicks--;
+      if (u.fireTicks <= 0) { u.fireTicks = 0; u.firePct = 0; }
+    }
+  }
+};
+
+// ---------- 2026-12-27 守关将技能（14 个，全部只在 core 里结算，确定性） ----------
+Battle.prototype.livingTroops = function (B) {
+  var out = [], i, u;
+  for (i = 0; i < B.units.length; i++) {
+    u = B.units[i];
+    if (u.kind === 'troop') out.push(u);
+  }
+  return out;
+};
+Battle.prototype.waveLevel = function (B) {
   var W = this.cfg.enemies.WAVES;
-  return Math.min(W.countCap, W.countBase + W.countStep * (B.wave - 1) + B.rng.int(W.countJitter + 1));
+  return Math.min(W.levelMax, this.minLevel + Math.floor((B.wave - 1) / W.levelStepWaves));
+};
+// 守关将倒下：立刻解锁它锁住的全部格子（设计：击杀该 Boss 立即全部解锁）
+Battle.prototype.onBossKilled = function (B, e) {
+  var c, L, changed = false;
+  if (!B.locked) return;
+  for (c in B.locked) {
+    L = B.locked[c];
+    if (L && L.src === e.id) { delete B.locked[c]; changed = true; }
+  }
+  if (changed) this.emit({ t: 'unlock', b: B.idx, c: -1, all: true });
+};
+// 预警前先确定目标（不满足施放条件就返回 null，本次不进入预警也不进 CD）
+Battle.prototype.buildBossCast = function (B, e, sp) {
+  var kind = e.skill, map = this.map, out = { kind: kind, ticks: sp.warn, totalWarn: sp.warn, lag: sp.lag || 0, params: sp, targets: [], cells: [], pts: [] };
+  var list, i, u, idx, avail, n, c, cap, active, L, total, d, pp;
+  function ptU(uu) { var p = unitCenter(map, uu); return [p.x, p.y]; }
+  function ptC(cc) { var p = unitCellCenter(map, cc); return [p.x, p.y]; }
+  function byLevelAsc(a, b) { return a.level === b.level ? a.id - b.id : a.level - b.level; }
+  function byLevelDesc(a, b) { return a.level === b.level ? a.id - b.id : b.level - a.level; }
+  if (kind === 'meihuo') {
+    list = this.livingTroops(B);
+    if (!list.length) return null;
+    // 优先等级 ≤ maxTargetLevel（默认 2 级）的小兵，再按等级从低到高
+    cap = sp.maxTargetLevel || 2;
+    list.sort(function (a, b) {
+      var ap = a.level <= cap ? 0 : 1, bp = b.level <= cap ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      return byLevelAsc(a, b);
+    });
+    u = list[0];
+    out.targets.push({ id: u.id, cell: u.cell, level: u.level });
+    out.pts.push(ptU(u));
+    out.cell = u.cell;
+  } else if (kind === 'shibing') {
+    list = this.livingTroops(B);
+    if (!list.length) return null;
+    list.sort(byLevelAsc);
+    u = list[0];
+    out.targets.push({ id: u.id, cell: u.cell, level: u.level });
+    out.pts.push(ptU(u));
+    out.cell = u.cell;
+  } else if (kind === 'hunluan' || kind === 'huoqong') {
+    avail = this.livingTroops(B);
+    if (!avail.length) return null;
+    n = Math.min(sp.targets || 1, avail.length);
+    for (i = 0; i < n; i++) {
+      idx = B.rng.int(avail.length);
+      u = avail[idx];
+      avail.splice(idx, 1);
+      out.targets.push({ id: u.id, cell: u.cell, level: u.level });
+      out.pts.push(ptU(u));
+      if (out.cell === undefined) out.cell = u.cell;
+    }
+  } else if (kind === 'xuanyun') {
+    list = this.livingTroops(B);
+    if (!list.length) return null;
+    list.sort(byLevelDesc);
+    n = Math.min(sp.targets || 1, list.length);
+    for (i = 0; i < n; i++) {
+      u = list[i];
+      out.targets.push({ id: u.id, cell: u.cell, level: u.level });
+      out.pts.push(ptU(u));
+      if (out.cell === undefined) out.cell = u.cell;
+    }
+  } else if (kind === 'fengyin') {
+    list = this.livingTroops(B);
+    if (!list.length) return null;
+    for (i = 0; i < list.length; i++) if (list[i].seal) return null;   // 已有封印时不再继续封
+    list.sort(byLevelDesc);
+    u = list[0];
+    out.targets.push({ id: u.id, cell: u.cell, level: u.level });
+    out.pts.push(ptU(u));
+    out.cell = u.cell;
+  } else if (kind === 'yaji') {
+    list = this.livingTroops(B);
+    for (i = 0; i < list.length; i++) if (list[i].level <= 1) list.splice(i--, 1);
+    if (!list.length) return null;
+    list.sort(byLevelDesc);
+    u = list[0];
+    out.targets.push({ id: u.id, cell: u.cell, level: u.level });
+    out.pts.push(ptU(u));
+    out.cell = u.cell;
+  } else if (kind === 'suoge') {
+    active = 0;
+    if (B.locked) for (c in B.locked) { L = B.locked[c]; if (L && L.ticks > 0) active++; }
+    // 2026-12-28 审查 B6：上限读配置（suoge.maxTargets；Ⅰ/Ⅱ 档用 capLow=2，Ⅲ/Ⅳ 档用 maxTargets=3）
+    cap = (sp.tier >= 2) ? (sp.maxTargets || 3) : (sp.capLow || sp.maxTargets || 2);
+    if (active >= cap) return null;
+    avail = B.freeCells();
+    n = Math.min(sp.targets || 1, cap - active, avail.length);
+    if (n <= 0) return null;
+    for (i = 0; i < n; i++) {
+      idx = B.rng.int(avail.length);
+      c = avail[idx];
+      avail.splice(idx, 1);
+      out.cells.push(c);
+      out.pts.push(ptC(c));
+    }
+    out.cell = out.cells[0];
+  } else if (kind === 'fuhuo') {
+    if ((B.waveRevives || 0) >= (sp.perWave || 2)) return null;
+    avail = [];
+    for (i = 0; i < (B.waveDead ? B.waveDead.length : 0); i++) if (!B.waveDead[i].revived) avail.push(B.waveDead[i]);
+    if (!avail.length) return null;
+    pp = map.paths[B.idx][0];
+    out.pts.push([pp[0], pp[1]]);
+  } else if (kind === 'qixi') {
+    total = map.pathLen[B.idx];
+    d = Math.floor(total * (sp.spawnPct || 50) / 100);
+    pp = pathPointAtDist(map.paths[B.idx], total, d);
+    out.pts.push([pp.x, pp.y]);
+  } else if (kind === 'tieji') {
+    // 铁骑号令：蓄力法阵在守关将脚下；真正出兵在结算时从其身后按波次数量出现
+    out.pts.push([e.x, e.y]);
+  } else if (kind === 'huangtian' || kind === 'jiangyu' || kind === 'duanliang' || kind === 'jushou') {
+    out.pts.push([e.x, e.y]);
+  } else {
+    return null;
+  }
+  return out;
+};
+Battle.prototype.updateBoss = function (B, e) {
+  if (!e.skill) return;
+  // 被眩晕/僵直控制时，技能预警与计时都停住（设计：控制 Boss 仍可生效）
+  if ((e.stun || 0) > 0 || (e.freeze || 0) > 0) return;
+  // 黄天持续期间：自身每秒（20 帧）回复 regenPct% 最大生命
+  if (e.htTicks > 0) {
+    e.htTicks--;
+    e.htRegenTicks = (e.htRegenTicks || 0) - 1;
+    if (e.htRegenTicks <= 0) {
+      e.htRegenTicks = 20;
+      if (e.hp > 0 && e.hp < e.maxHp) {
+        var heal = Math.max(1, Math.floor(e.maxHp * (e.htRegenPct || 0) / 100));
+        e.hp = Math.min(e.maxHp, e.hp + heal);
+        this.emit({ t: 'enemyRegen', b: B.idx, id: e.id, x: e.x, y: e.y, n: heal });
+      }
+    }
+  }
+  if (e.cast) {
+    // 2026-12-28 WD-175：有弹道的技能在预警结束后先进入飞行段（e.cast.travel 倒计时），
+    // 落地那一帧才真正结算并发出 enemySkill（命中事件），让「我方单位被命中后的效果」与弹道对齐。
+    if (e.cast.travel > 0) {
+      e.cast.travel--;
+      if (e.cast.travel <= 0) {
+        var cT = e.cast;
+        e.cast = null;
+        this.executeBossCast(B, e, cT);
+      }
+      return;
+    }
+    e.cast.ticks--;
+    if (e.cast.ticks > 0) return;
+    if ((e.cast.lag || 0) > 0) {
+      e.cast.travel = e.cast.lag;
+      var spL = e.cast.params || {};
+      this.emit({
+        t: 'enemySkillLaunch', b: B.idx, id: e.id, boss: e.name, skill: e.cast.kind, skillName: spL.name,
+        x: e.x, y: e.y, pts: e.cast.pts, cells: e.cast.cells, travelTicks: e.cast.lag, tier: spL.tier || 0
+      });
+      return;
+    }
+    var c = e.cast;
+    e.cast = null;
+    this.executeBossCast(B, e, c);
+    return;
+  }
+  if (e.skillCd > 0) { e.skillCd--; return; }
+  var sp = bossSkillParams(this.cfg, e.skill, e.skillTier || 0);
+  if (!sp) return;
+  var cast = this.buildBossCast(B, e, sp);
+  if (!cast) { e.skillCd = 10; return; }
+  e.cast = cast;
+  this.emit({
+    t: 'enemySkillWarn', b: B.idx, id: e.id, boss: e.name, skill: e.skill, skillName: sp.name,
+    x: e.x, y: e.y, pts: cast.pts, cells: cast.cells, cell: cast.cell === undefined ? -1 : cast.cell, ticks: cast.ticks
+  });
+};
+// 预警结束，真正结算技能效果并发出敌方技能事件（画面层据此播特效）
+Battle.prototype.executeBossCast = function (B, e, c) {
+  var sp = c.params, kind = c.kind, i, u, t, heal, base, p, cp, pts = [], cc, snap, ent, hp, total, d, pp, wlvl, td, sh;
+  e.castFlash = this.cfg.enemies.BOSS_CAST.flashTicks;
+  // 2026-12-28 WD-175：飞行时间计入原冷却（总循环仍 = warn + cd ≈5.05 秒），避免慢弹道把整体节奏拖慢
+  e.skillCd = Math.max(1, (sp.cd || 0) - (sp.lag || 0));
+  var ev = { t: 'enemySkill', b: B.idx, id: e.id, boss: e.name, skill: kind, skillName: sp.name,
+             x: e.x, y: e.y, pts: pts, targets: [], cells: [], interrupted: false, heal: 0, amount: 0, tier: sp.tier || 0 };
+  function findT(spec) {
+    var k, uu = null;
+    for (k = 0; k < B.units.length; k++) if (B.units[k].id === spec.id) { uu = B.units[k]; break; }
+    if (!uu || uu.kind !== 'troop') return null;
+    return uu;
+  }
+  if (kind === 'meihuo') {
+    t = c.targets[0];
+    u = findT(t);
+    // 预警期间拖回兵营（单位消失）、升级（等级变化）或挪走（格子变化）都会打断
+    if (!u || u.level !== t.level || u.cell !== t.cell) { ev.interrupted = true; this.emit(ev); return; }
+    p = unitCenter(this.map, u);
+    pts.push([p.x, p.y]);
+    ev.cells.push(u.cell);
+    var tch = this.cfg.units.TROOPS[u.type] ? this.cfg.units.TROOPS[u.type].char : '兵';
+    // 画面用：记下原单位字/等级，命中时画「桃心缠住 → 字变敌兵红」的转化过程
+    ev.oldCh = tch; ev.oldLevel = t.level; ev.oldType = u.type;
+    B.removeUnit(u);
+    base = Math.max(1, this.enemyBaseHp(B.wave, t.level, 100) * 2);
+    this.spawnEnemy(B, { boss: false, type: 'converted', char: tch, name: '', level: t.level, hp: base,
+                         speed: sp.speed, hearts: 1, reward: 1, dist: 0 });
+    ev.amount = base;
+  } else if (kind === 'shibing') {
+    t = c.targets[0];
+    u = findT(t);
+    if (!u) { ev.interrupted = true; this.emit(ev); return; }
+    p = unitCenter(this.map, u);
+    pts.push([p.x, p.y]);
+    ev.cells.push(u.cell);
+    ev.oldCh = this.cfg.units.TROOPS[u.type] ? this.cfg.units.TROOPS[u.type].char : '兵';
+    ev.oldLevel = u.level; ev.oldType = u.type;
+    B.removeUnit(u);
+    heal = Math.floor(e.maxHp * sp.healPct / 100);
+    e.hp = Math.min(e.maxHp, e.hp + heal);
+    ev.heal = heal;
+  } else if (kind === 'hunluan' || kind === 'xuanyun' || kind === 'huoqong') {
+    for (i = 0; i < c.targets.length; i++) {
+      t = c.targets[i];
+      u = findT(t);
+      if (!u) continue;
+      if (kind === 'hunluan') { if (sp.dur > (u.chaosTicks || 0)) u.chaosTicks = sp.dur; }
+      else if (kind === 'xuanyun') { if (sp.dur > (u.stunTicks || 0)) u.stunTicks = sp.dur; }
+      else {
+        if (sp.dur > (u.fireTicks || 0)) u.fireTicks = sp.dur;
+        u.firePct = sp.atkSpdPct || 50;
+      }
+      u.hitPop = 8;   // 命中瞬间的受击弹跳/白闪（只影响画面，倒计时逐帧衰减）
+      p = unitCenter(this.map, u);
+      pts.push([p.x, p.y]);
+      ev.cells.push(u.cell);
+      ev.targets.push(u.id);
+    }
+    if (!pts.length) ev.interrupted = true;
+  } else if (kind === 'fengyin') {
+    t = c.targets[0];
+    u = findT(t);
+    if (!u) { ev.interrupted = true; this.emit(ev); return; }
+    for (i = 0; i < B.units.length; i++) if (B.units[i].seal) { ev.interrupted = true; this.emit(ev); return; }
+    u.seal = true;
+    u.hitPop = 8;
+    p = unitCenter(this.map, u);
+    pts.push([p.x, p.y]);
+    ev.cells.push(u.cell);
+    ev.targets.push(u.id);
+  } else if (kind === 'suoge') {
+    var active = 0, cct, LL;
+    if (B.locked) for (cct in B.locked) { LL = B.locked[cct]; if (LL && LL.ticks > 0) active++; }
+    var cap = (sp.tier >= 2) ? (sp.maxTargets || 3) : (sp.capLow || sp.maxTargets || 2);
+    for (i = 0; i < c.cells.length && active < cap; i++) {
+      cc = c.cells[i];
+      if (!B.buildable(cc) || B.cellUnit[cc] || (B.locked[cc] && B.locked[cc].ticks > 0)) continue;
+      B.locked[cc] = { ticks: sp.dur, src: e.id };
+      active++;
+      ev.cells.push(cc);
+      cp = unitCellCenter(this.map, cc);
+      pts.push([cp.x, cp.y]);
+    }
+    if (!ev.cells.length) ev.interrupted = true;
+  } else if (kind === 'fuhuo') {
+    snap = null;
+    if ((B.waveRevives || 0) < (sp.perWave || 2)) {
+      for (i = 0; i < (B.waveDead ? B.waveDead.length : 0); i++) if (!B.waveDead[i].revived) { snap = B.waveDead[i]; break; }
+    }
+    if (!snap) { ev.interrupted = true; this.emit(ev); return; }
+    snap.revived = true;
+    B.waveRevives = (B.waveRevives || 0) + 1;
+    // 2026-12-28 用户补充：复活的小兵变成「尸」字亡魂——速度变快、血量变厚（默认 150% 血 / 150% 速）。
+    hp = Math.max(1, Math.floor(snap.maxHp * (sp.hpPct || 150) / 100));
+    var corpseSpeed = Math.max(1, Math.floor((snap.speed || 26) * (sp.speedPct || 150) / 100));
+    ent = this.spawnEnemy(B, { boss: false, type: snap.type, char: sp.char || '尸', name: '', level: snap.level, hp: hp,
+                               speed: corpseSpeed, hearts: snap.hearts, reward: snap.reward, dist: 0 });
+    ent.revived = true;
+    ent.corpse = true;
+    pp = this.map.paths[B.idx][0];
+    pts.push([pp[0], pp[1]]);
+    ev.corpseCh = sp.char || '尸';
+    ev.corpse = true;
+    ev.amount = hp;
+  } else if (kind === 'huangtian') {
+    B.htTicks = sp.dur;
+    B.htPct = sp.speedPct;
+    e.htTicks = sp.dur;
+    e.htRegenTicks = 20;
+    e.htRegenPct = sp.regenPct;
+    pts.push([e.x, e.y]);
+    ev.amount = sp.dur;
+  } else if (kind === 'jiangyu') {
+    B.rainTicks = sp.dur;
+    B.rainPct = sp.spdPct;
+    pts.push([e.x, e.y]);
+    ev.amount = sp.dur;
+  } else if (kind === 'yaji') {
+    // 2026-12-28 WD-175：降级变形——目标变成另一个兵种（按 BOSS_MORPH 固定对照）并降 1 级；
+    //   仍只用确定性数据（不抽 RNG），变形后更新 u.code 让校验和/回放同步。
+    t = c.targets[0];
+    u = findT(t);
+    if (!u || u.level <= 1) { ev.interrupted = true; this.emit(ev); return; }
+    var ftype = u.type, flv = u.level, fdef = this.cfg.units.TROOPS[ftype];
+    var mmap = sp.morphMap || this.cfg.enemies.BOSS_MORPH || {};
+    var ntype = mmap[ftype] || 'dao';
+    if (ntype === ftype) ntype = (ftype === 'dao' ? 'gong' : 'dao');
+    var nl = Math.max(1, flv - (sp.levelCut || 1));
+    var ndef = this.cfg.units.TROOPS[ntype] || this.cfg.units.TROOPS.dao;
+    B.morphTroop(u, ntype, nl);
+    ev.amount = flv;
+    ev.fromType = ftype; ev.toType = ntype;
+    ev.fromLevel = flv; ev.toLevel = nl;
+    ev.fromCh = fdef ? fdef.char : '兵'; ev.toCh = ndef ? ndef.char : '兵';
+    p = unitCenter(this.map, u);
+    pts.push([p.x, p.y]);
+    ev.cells.push(u.cell);
+    ev.targets.push(u.id);
+  } else if (kind === 'duanliang') {
+    B.famineTicks = sp.dur;
+    pts.push([e.x, e.y]);
+    ev.amount = sp.dur;
+  } else if (kind === 'jushou') {
+    sh = Math.floor(e.maxHp * sp.shieldPct / 100);
+    e.shield = Math.max(e.shield || 0, sh);
+    e.shieldTicks = Math.max(e.shieldTicks || 0, sp.dur);
+    pts.push([e.x, e.y]);
+    ev.amount = sh;
+  } else if (kind === 'qixi') {
+    total = this.map.pathLen[B.idx];
+    d = Math.floor(total * (sp.spawnPct || 50) / 100);
+    pp = pathPointAtDist(this.map.paths[B.idx], total, d);
+    wlvl = this.waveLevel(B);
+    td = this.cfg.enemies.ENEMY_TYPES[sp.type || 'zu'] || this.cfg.enemies.ENEMY_TYPES.zu;
+    for (i = 0; i < (sp.count || 2); i++) {
+      hp = this.enemyBaseHp(B.wave, wlvl, td.hpPct);
+      this.spawnEnemy(B, { boss: false, type: sp.type || 'zu', char: td.char, name: '', level: wlvl, hp: hp,
+                           speed: td.speed, hearts: td.hearts, reward: td.reward, dist: d });
+      pts.push([pp.x, pp.y]);
+    }
+  } else if (kind === 'tieji') {
+    // 2026-12-28 82 号 + 用户补充：铁骑号令召唤西凉骑兵。
+    // 数量按当前波次决定：第 5 波 1 只、10 波 2 只、15 波 3 只、20 波 4 只、25 波起 5 只（上限 maxCount）。
+    // 骑兵等级/血量随当波成长（与普通敌兵共用同一套确定性公式，不额外抽随机数），速度固定 44（全场最快）。
+    var aliveQi = 0;
+    for (i = 0; i < B.enemies.length; i++) {
+      if (B.enemies[i] && !B.enemies[i].gone && B.enemies[i].hp > 0 && B.enemies[i].type === 'qibing') aliveQi++;
+    }
+    var cnt = Math.max(1, Math.floor((B.wave + 4) / 5));
+    if (sp.maxCount && cnt > sp.maxCount) cnt = sp.maxCount;
+    var room = (sp.maxAlive || 8) - aliveQi;
+    var nSpawn = Math.min(cnt, room);
+    td = this.cfg.enemies.ENEMY_TYPES.qibing || this.cfg.enemies.ENEMY_TYPES.zu;
+    if (nSpawn <= 0) { ev.interrupted = true; this.emit(ev); return; }
+    wlvl = this.waveLevel(B);
+    for (i = 0; i < nSpawn; i++) {
+      hp = this.enemyBaseHp(B.wave, wlvl, td.hpPct);
+      d = Math.max(0, e.dist - (sp.spawnBack || 70) - i * (sp.spawnGap || 40));
+      ent = this.spawnEnemy(B, { boss: false, type: 'qibing', char: td.char, name: '', level: wlvl, hp: hp,
+                                 speed: td.speed, hearts: td.hearts, reward: td.reward, dist: d, summoned: true });
+      pts.push([ent.x, ent.y]);
+    }
+    ev.amount = nSpawn;
+    ev.count = cnt;
+  } else {
+    ev.interrupted = true;
+  }
+  this.emit(ev);
+};
+// 2026-12-28 WD-178：同波下一只的出场间隔。
+// 基础间隔仍按 WAVES.spawnGapBase − spawnGapStep×波数（受 spawnGapMin 托底），
+// 但不能比「上一只在这段时间里走出 WAVES.spawnSpacingMilli 毫格」更短，否则速度慢的兵会叠在一起；
+// 下一只是守关将时改用 bossSpawnSpacingMilli（更宽），避免大字和普通兵重叠。
+Battle.prototype.spawnIntervalTicks = function (B, spawned) {
+  var W = this.cfg.enemies.WAVES;
+  var gap = Math.max(W.spawnGapMin, W.spawnGapBase - W.spawnGapStep * B.wave);
+  var speed = spawned && spawned.speed ? spawned.speed : 26;
+  var nextBoss = B.spawnLeft === 0 && B.bossLeft > 0;
+  var milli = nextBoss ? (W.bossSpawnSpacingMilli || W.spawnSpacingMilli || 0) : (W.spawnSpacingMilli || 0);
+  if (milli > 0) {
+    var minGap = Math.ceil(milli / Math.max(1, speed));
+    if (minGap > gap) gap = minGap;
+  }
+  return gap;
+};
+Battle.prototype.waveSize = function (B) {
+  var W = this.cfg.enemies.WAVES, stepW = W.countStepWaves || 1;
+  return Math.min(W.countCap, W.countBase + Math.floor((B.wave - 1) / stepW) * W.countStep + B.rng.int(W.countJitter + 1));
 };
 
 var hpMul = { pct: null, list: [] };
@@ -1083,29 +3368,82 @@ function waveMul(W, w) {
   return hpMul.list[w - 1];
 }
 
+// 普通敌兵血量：3 × 等级 × 1.2^(波−1) × 兵种倍率 × 地图难度系数（纯整数，取整一次）
+Battle.prototype.enemyBaseHp = function (wave, lvl, typeHpPct) {
+  var W = this.cfg.enemies.WAVES;
+  return Math.floor((W.hpPerLevel || 3) * lvl * waveMul(W, wave) * (typeHpPct || 100) * mapHpPct(this.map) / 10000000);
+};
+
 Battle.prototype.rollEnemy = function (B, boss) {
-  var W = this.cfg.enemies.WAVES, E = this.cfg.enemies.ENEMIES;
-  var lvl = Math.min(W.levelMax, W.levelBase + Math.floor((B.wave - 1) / W.levelStepWaves));
+  var W = this.cfg.enemies.WAVES, BP = this.cfg.enemies.BOSS_CFG, T = this.cfg.enemies.ENEMY_TYPES, order = this.cfg.enemies.ENEMY_TYPE_ORDER;
+  // v0.6.26：起始等级用局外存档传入的 minLevel（未传时仍是 WAVES.levelBase=2）
+  var lvl = Math.min(W.levelMax, this.minLevel + Math.floor((B.wave - 1) / W.levelStepWaves));
   if (B.rng.int(100) < W.levelJitterPct) lvl = Math.min(W.levelMax, lvl + 1);
-  var hp = Math.floor(E.zei.hpPerLevel * lvl * waveMul(W, B.wave) / 1000);
-  if (!boss) return { boss: false, name: '', level: lvl, hp: hp, speed: E.zei.speed, hearts: E.zei.hearts, reward: E.zei.reward };
-  return { boss: true, name: this.map.bosses[B.bossCount++ % this.map.bosses.length], level: 0, hp: hp * E.boss.hpMult,
-           speed: E.boss.speed, hearts: E.boss.hearts, reward: E.boss.reward };
+  if (!boss) {
+    // 2026-12-28（WD-170）：整波只用 B.waveType 这一种兵；批次外/旧测试直接调 rollEnemy 时按当前波补掷一次并缓存
+    var key = B.waveType, def;
+    if (!key || order.indexOf(key) < 0) { B.waveType = this.pickWaveType(B); key = B.waveType; }
+    def = T[key] || T.zei;
+    return { boss: false, type: key, char: key === 'other' ? (this.map.otherChar || '异') : def.char,
+             name: '', level: lvl, hp: this.enemyBaseHp(B.wave, lvl, def.hpPct),
+             speed: def.speed, hearts: def.hearts, reward: def.reward };
+  }
+  var hpBase = this.enemyBaseHp(B.wave, lvl, 100);
+  var bi = B.bossCount % this.map.bosses.length;
+  var skill = this.map.bossSkills && this.map.bossSkills[bi] ? this.map.bossSkills[bi] : '';
+  var tierKey = (this.map.bossTiers && this.map.bossTiers[bi]) || 'slow';
+  var spd = bossSpeedInfo(this.cfg, tierKey);
+  B.bossCount++;
+  return { boss: true, type: 'boss', char: BP.char || '将', name: this.map.bosses[bi], skill: skill, skillTier: bossTierIdx(this.map),
+           level: 0, hp: hpBase * BP.hpMult, speed: spd.speed, gait: spd.gait, speedTier: spd.key,
+           hearts: BP.hearts, reward: BP.reward };
 };
 
 Battle.prototype.spawnEnemy = function (B, s) {
   var pts = this.map.paths[B.idx];
-  B.enemies.push({
-    id: B.nextEnemyId++, code: s.boss ? 2 : 1, boss: s.boss, name: s.name, level: s.level,
+  var type = s.type || (s.boss ? 'boss' : 'zei'), td = this.cfg.enemies.ENEMY_TYPES[type];
+  var ch = s.char || (s.boss ? '将' : (type === 'other' ? (this.map.otherChar || '异') : (td ? td.char : '贼')));
+  var skillName = '';
+  if (s.skill && this.cfg.enemies.BOSS_SKILLS[s.skill]) skillName = this.cfg.enemies.BOSS_SKILLS[s.skill].name;
+  var gaitKey = s.gait || (s.boss ? 'slow' : '');
+  var e = {
+    id: B.nextEnemyId++, code: s.boss ? 2 : 1, boss: !!s.boss, type: type, char: ch, name: s.name || '', level: s.level,
     hp: s.hp, maxHp: s.hp, speed: s.speed, hearts: s.hearts, reward: s.reward,
-    dist: 0, stun: 0, guard: 0, burn: 0, gone: false, x: pts[0][0], y: pts[0][1]
-  });
+    dist: 0, stun: 0, freeze: 0, guard: 0, burn: 0, slowTicks: 0, slowPct: 0, gone: false, x: pts[0][0], y: pts[0][1],
+    dragonBurn: 0, dragonBurnPct: 0, dragonBurnTickTicks: 20,
+    // 2026-12-26 v3：易伤 / 百分比灼烧 / 月光 / 攻心倒退
+    vuln: 0, vulnPct: 0, pctBurn: null, moon: null, retreat: null,
+    // 2026-12-27 守关将技能：预警施法 / 冷却 / 施法动作残留 / 护盾 / 黄天回复
+    skill: s.skill || '', skillTier: s.skillTier || 0,
+    skillCd: s.boss && s.skill ? this.cfg.enemies.BOSS_CAST.firstDelay : 0,
+    cast: null, castFlash: 0, shield: 0, shieldTicks: 0, htTicks: 0, htRegenTicks: 0, htRegenPct: 0,
+    // 2026-12-28 82 号：守关将步态/速度档；ox/oy 是表现层左右摆偏移（毫格，判定仍用 x/y 中线）
+    gait: gaitKey, speedTier: s.speedTier || '', walkTick: 0, ox: 0, oy: 0, sway: 0,
+    // 召唤物标记（西凉骑兵）：不进本波复活池、结算奖励仍照常
+    summoned: !!s.summoned,
+    // 2026-12-28 WD-173：控制免疫 / 击退递减 / 速推保底状态
+    ccImm: 0, knockRes: 0, knockResAt: 0, stallTicks: 0, progressDist: 0, rushTicks: 0,
+    // 2026-12-27 经验：记下打过这个敌人的己方武将 id（死亡时除击杀者外各 +1 = 0.1 经验，即助攻）
+    hitBy: null
+  };
+  B.enemies.push(e);
+  if (s.dist || e.boss) { e.dist = s.dist || 0; this.placeEnemy(B, e); }
+  // 2026-12-28 WD-176：带上当前波数，供界面在守关将登场提示里显示「第 X 波 · 敌将」与技能效果
+  if (e.boss) this.emit({ t: 'bossSpawn', b: B.idx, id: e.id, name: e.name, skill: e.skill, skillName: skillName, wave: B.wave, x: e.x, y: e.y });
+  return e;
 };
 
 Battle.prototype.moveEnemy = function (B, e) {
-  var total = this.map.pathLen[B.idx];
-  e.dist += e.speed;
+  var total = this.map.pathLen[B.idx], sp = e.speed, wp = this.cfg.enemies.WAVES;
+  if (e.rushTicks > 0) sp = Math.floor(sp * wp.stallSpeedPct / 100);
+  if (e.slowTicks > 0) sp = Math.floor(sp * (100 - (e.slowPct || 0)) / 100);
+  // 2026-12-27 敌将「黄天」：持续期间敌方全场普通小兵移速 +pct%（Boss 自己不加）
+  if (!e.boss && B.htTicks > 0 && B.htPct > 0) sp = Math.floor(sp * (100 + B.htPct) / 100);
+  if (sp < 1) sp = 1;
+  e.dist += sp;
   if (e.dist >= total) e.dist = total;
+  // 守关将每走一帧，步态相位 +1（被控/施法站定时 moveEnemy 不会被调用，所以自然停住不摆）
+  if (e.boss) e.walkTick = (e.walkTick || 0) + 1;
   this.placeEnemy(B, e);
   if (e.dist >= total) this.reachDou(B, e);
 };
@@ -1120,22 +3458,48 @@ Battle.prototype.placeEnemy = function (B, e) {
   var a = pts[i], b = pts[i + 1];
   e.x = a[0] + Math.floor((b[0] - a[0]) * d / len);
   e.y = a[1] + Math.floor((b[1] - a[1]) * d / len);
+  // 2026-12-28 82 号：只给守关将算表现层左右摆偏移（e.ox/e.oy，毫格）；核心判定继续用上面的 e.x/e.y。
+  if (!e.boss) { e.ox = 0; e.oy = 0; e.sway = 0; return; }
+  var G = this.cfg.enemies.BOSS_GAIT || {}, GT = this.cfg.enemies.BOSS_GAIT_TABLE || [0], GP = this.cfg.enemies.BOSS_GAIT_PEAK || 54;
+  var gk = e.gait || 'slow', g = G[gk] || G.slow;
+  if (!g) { e.ox = 0; e.oy = 0; e.sway = 0; return; }
+  var step = Math.max(1, Math.floor((g.periodTicks || 80) / GT.length));
+  var phase = Math.floor((e.walkTick || 0) / step) % GT.length;
+  var val = GT[phase] || 0;
+  e.sway = val;
+  var amp = Math.floor(val * (g.ampMilli || 0) / GP);
+  // 路径都是横平竖直的格子线：竖直段往左右摆，水平段往上下摆；斜段退化为横向偏移。
+  var dx = b[0] - a[0], dy = b[1] - a[1], nx = 0, ny = 0;
+  if (dy !== 0 && dx === 0) nx = dy > 0 ? 1000 : -1000;
+  else if (dx !== 0 && dy === 0) ny = dx > 0 ? -1000 : 1000;
+  else nx = 1000;
+  e.ox = Math.floor(nx * amp / 1000);
+  e.oy = Math.floor(ny * amp / 1000);
 };
 
 Battle.prototype.reachDou = function (B, e) {
   e.gone = true;
   B.hearts -= e.hearts;
   if (B.hearts < 0) B.hearts = 0;
-  B.gold += this.cfg.eco.hitGold;
+  B.gold += this.cfg.eco.hitGold + (B.mods ? B.mods.hitBonus : 0);
   this.emit({ t: 'adou', b: B.idx, boss: e.boss });
 };
 
 // ---------- 单位行动 ----------
 Battle.prototype.unitAct = function (B, u) {
   if (u.kind === 'char') return;
+  // 2026-12-27 敌方技能状态：封印（永久）/ 混乱 / 眩晕期间不能出手；混乱·眩晕倒计时到点自解，拖回兵营也能解
+  if (u.seal || (u.stunTicks || 0) > 0 || (u.chaosTicks || 0) > 0) return;
+  // 2026-12-24 关羽「单骑」剩余时间每帧走 1（与攻击冷却同节拍）
+  if (u.kind === 'hero' && u.danqiTicks > 0) u.danqiTicks--;
+  // 2026-12-26 v3：狼嚎/虎啸/点钢加成的剩余时间、独孤九剑"九剑后冷却"的剩余时间（每帧走 1）
+  if (u.buffTicks > 0) { u.buffTicks--; if (u.buffTicks <= 0) { u.buffSpd = 0; u.buffAtk = 0; } }
+  if (u.duguCd > 0) u.duguCd--;
   if (u.kind === 'farmer') {
     u.timer++;
-    if (u.timer >= this.cfg.eco.farmerTicks) {
+    // 被动「农庄」：农民产馒头的间隔缩短
+    var interval = Math.max(60, Math.floor(this.cfg.eco.farmerTicks * 100 / (100 + (B.mods ? B.mods.farmerPct : 0))));
+    if (u.timer >= interval) {
       u.timer = 0;
       B.gold++;
       this.emit({ t: 'bun', b: B.idx, c: u.cell });
@@ -1144,25 +3508,95 @@ Battle.prototype.unitAct = function (B, u) {
   }
   if (u.cd > 0) { u.cd--; return; }
   var def = u.kind === 'hero' ? this.cfg.units.HEROES[u.hero] : this.cfg.units.TROOPS[u.type];
-  var st = unitStats(this.cfg, u), list = this.pickTargets(B, u, def, st);
+  var st = unitStats(this.cfg, u, B.mods, B.talents), list = this.pickTargets(B, u, def, st);
   if (!list.length) return;
+  // 落月弓"越近射速越快"：选完主目标再算一次间隔（只有带 haste 被动的武器才多算这一次）
+  if (st.weapon && st.weapon.passive && st.weapon.passive.haste) st = unitStats(this.cfg, u, B.mods, B.talents, unitCenter(this.map, u), list[0]);
   this.fire(B, u, def, st, list);
-  u.cd = st.cd;
+  var cd2 = B.cdFor(st);
+  // 2026-12-27 敌将「火攻」：持续期间攻速下降（按乘法拉长攻击间隔）；升级/拖回可解除
+  if ((u.fireTicks || 0) > 0) cd2 = Math.max(1, Math.ceil(cd2 * 100 / (100 - (u.firePct || 30))));
+  u.cd = cd2;
 };
 
-// 刀、弓：射程内走得最远的那个。枪、矛：同一条线上的最远目标 + 身后那串。骑：目标周围一片。
+// 刀、弓、锤：射程内走得最远的那个（锤是单格单体高额伤害）。枪、矛：同一条线上的最远目标 + 身后那串。
 // u 可以是单位对象（武将宽牌按中心算），也可以直接是格子号（给测试和工具用）。
 Battle.prototype.pickTargets = function (B, u, def, st) {
   var cols = this.map.cols, p = typeof u === 'number' ? { x: (u % cols) * MILLI + 500, y: Math.floor(u / cols) * MILLI + 500 } : unitCenter(this.map, u);
-  var cx = p.x, cy = p.y, lane, target;
+  var cx = p.x, cy = p.y, target;
+  // 2026-12-27 弩兵（用户裁决）：优先沿同行/同列四条正向射线打，不限格数；形态由装备决定（轻弩单体 / 重弩穿刺 3 人）
+  // 2026-12-28 用户反馈“没看到弩攻击”：原规则在格心不对齐时完全没有目标，巨鹿开局多数白格永远空站；
+  //   现在保留直线优先，若四条射线上都没有敌人，则在 3 格（range=3000）内挑最靠前的 1 名平射一箭（重弩补射也为单体）。
+  if (def.attack === 'nu') {
+    var nuLine = this.nuTargets(B, cx, cy, !!(st.weapon && st.weapon.nuKind === 'heavy'), def);
+    if (nuLine.length) return nuLine;
+    var nuNear = this.farthest(B, cx, cy, def.range);
+    return nuNear ? [nuNear] : [];
+  }
+  // v0.6.19：ring＝以自己为中心的一圈范围（原版张飞/关平/关兴「身边一圈范围伤害」）
+  if (def.attack === 'ring') {
+    var ring = this.around(B, { x: cx, y: cy }, def.splash || st.range);
+    if (!ring.length) return [];
+    ring.sort(function (a, b2) { return a.dist === b2.dist ? a.id - b2.id : b2.dist - a.dist; });
+    return ring;
+  }
+  // 2026-12-27 修复：所有直线攻击（枪/矛小兵、马超/赵云/吕布、张辽/张郃）统一——
+  // 先在【圆形射程判定】里挑最靠前的主目标（farthest），再沿「单位中心 → 主目标」这条直线穿透。
+  // 旧 laneTarget 要求敌人必须落在同一行/列的窄带里，导致斜角进入圆形范围的敌人让单位完全不出手；
+  // 对正上/正下/正左/正右的敌人，straightLineList 与旧的横竖窄带判定等价，原有打整条直线的行为不变。
   if (def.attack === 'line') {
-    lane = this.laneTarget(B, cx, cy, st.range, def.lane || 500);
-    if (!lane) return [];
-    return this.laneList(B, cx, cy, st.range, def.lane || 500, lane[0], lane[1]);
+    var lineMain = this.farthest(B, cx, cy, st.range);
+    if (!lineMain) return [];
+    return this.straightLineList(B, cx, cy, st.range, def.lane || 500, lineMain);
   }
   target = this.farthest(B, cx, cy, st.range);
   if (!target) return [];
   return def.attack === 'area' ? this.around(B, target, def.splash) : [target];
+};
+
+// 2026-12-27 弩兵选敌（确定性，不用平方根）：
+//   1) 候选 = 存活且与弩兵格心严格同行或同列的敌人（dx===0 或 dy===0，格心对齐）；
+//   2) 方向 = 候选里路径进度 dist 最大的敌人所在射线；并列取离弩直线距离更近的（平方距离小），再并列取 id 小的；
+//   3) 轻弩：只打该射线上最靠前的 1 名（就是第 2 步选中的那名）；
+//      重弩：该射线上由近到远依次最多 3 名（每人各受一次完整伤害，不衰减）。
+Battle.prototype.nuTargets = function (B, cx, cy, heavy, def) {
+  var i, e, dx, dy, d2, best = null, bestD2 = 0, sgnX, sgnY, ray = [], k, lim;
+  for (i = 0; i < B.enemies.length; i++) {
+    e = B.enemies[i];
+    if (!e || e.hp <= 0 || e.gone) continue;
+    dx = e.x - cx; dy = e.y - cy;
+    if (dx === 0 && dy === 0) continue;
+    if (dx !== 0 && dy !== 0) continue; // 不在同行/同列（含斜线）
+    d2 = dx * dx + dy * dy;
+    if (!best || e.dist > best.dist ||
+        (e.dist === best.dist && (d2 < bestD2 || (d2 === bestD2 && e.id < best.id)))) {
+      best = e; bestD2 = d2;
+    }
+  }
+  if (!best) return [];
+  if (!heavy) return [best];
+  sgnX = best.x === cx ? 0 : (best.x > cx ? 1 : -1);
+  sgnY = best.y === cy ? 0 : (best.y > cy ? 1 : -1);
+  for (i = 0; i < B.enemies.length; i++) {
+    e = B.enemies[i];
+    if (!e || e.hp <= 0 || e.gone) continue;
+    dx = e.x - cx; dy = e.y - cy;
+    if (dx === 0 && dy === 0) continue;
+    if (sgnX === 0) {
+      if (dx !== 0 || (dy > 0 ? 1 : -1) !== sgnY) continue;
+    } else if (sgnY === 0) {
+      if (dy !== 0 || (dx > 0 ? 1 : -1) !== sgnX) continue;
+    } else continue;
+    ray.push(e);
+  }
+  ray.sort(function (a, b) {
+    var da = Math.abs(a.x - cx) + Math.abs(a.y - cy), db = Math.abs(b.x - cx) + Math.abs(b.y - cy);
+    if (da !== db) return da - db;
+    if (a.dist !== b.dist) return b.dist - a.dist;
+    return a.id - b.id;
+  });
+  lim = (def && def.heavy && def.heavy.pierce) || 3;
+  return ray.slice(0, lim);
 };
 
 Battle.prototype.farthest = function (B, cx, cy, range) {
@@ -1177,30 +3611,27 @@ Battle.prototype.farthest = function (B, cx, cy, range) {
   return best;
 };
 
-Battle.prototype.laneTarget = function (B, cx, cy, range, lane) {
-  var best = null, bestRow = false, i, e, dx, dy, inRow, along = range + REACH;
+// 2026-12-27 用户第 3/4/5 条：枪系直刺只能沿主目标所在的**一条直线**穿透；
+// 先按「距离单位中心 ≤ 射程 + 半格」挑主目标（与 farthest 同口径），再以该方向为唯一轴线，
+// 只打与主目标同向的敌人；不再横竖两轴都算，也不越过射程。
+Battle.prototype.straightLineList = function (B, cx, cy, range, lane, main) {
+  var along = range + REACH, r2 = along * along, out = [], i, e, vx, vy, d2, ex, ey, dot, perp, k;
+  if (!main) return out;
+  vx = main.x - cx; vy = main.y - cy; d2 = vx * vx + vy * vy;
+  if (d2 < 1) return [main];
+  // 纯整数方向：用平方距离直接判定「同向 + 偏离垂距 ≤ lane」，核心不用平方根
   for (i = 0; i < B.enemies.length; i++) {
     e = B.enemies[i];
-    if (e.hp <= 0 || e.gone) continue;
-    dx = e.x - cx; dy = e.y - cy;
-    inRow = Math.abs(dy) <= lane && Math.abs(dx) <= along;
-    if (!inRow && !(Math.abs(dx) <= lane && Math.abs(dy) <= along)) continue;
-    if (!best || e.dist > best.dist) { best = e; bestRow = inRow; }
+    if (!e || e.hp <= 0 || e.gone) continue;
+    ex = e.x - cx; ey = e.y - cy;
+    if (ex * ex + ey * ey > r2) continue;         // 超出射程 + 半格的不打
+    dot = ex * vx + ey * vy;
+    if (dot <= 0) continue;                         // 背后的不打
+    perp = ex * vy - ey * vx;
+    k = Math.abs(perp);
+    if (k * k <= lane * lane * d2) out.push(e);
   }
-  return best ? [best, bestRow] : null;
-};
-
-Battle.prototype.laneList = function (B, cx, cy, range, lane, t, isRow) {
-  var out = [], i, e, along, across, tAlong = isRow ? t.x - cx : t.y - cy, reach = range + REACH;
-  for (i = 0; i < B.enemies.length; i++) {
-    e = B.enemies[i];
-    if (e.hp <= 0 || e.gone) continue;
-    along = isRow ? e.x - cx : e.y - cy;
-    across = isRow ? e.y - cy : e.x - cx;
-    if (Math.abs(across) > lane) continue;
-    if (tAlong > 0 ? (along < 0 || along > reach) : (along > 0 || along < -reach)) continue;
-    out.push(e);
-  }
+  out.sort(function (a, c2) { return a.dist === c2.dist ? a.id - c2.id : c2.dist - a.dist; });
   return out;
 };
 
@@ -1216,66 +3647,1598 @@ Battle.prototype.around = function (B, center, radius) {
   return list;
 };
 
-Battle.prototype.hit = function (B, e, dmg, src) {
+Battle.prototype.hit = function (B, e, dmg, src, st) {
   if (e.hp <= 0 || e.gone) return;
+  // 2026-12-26 李典「长驱直入」的易伤：持续期内受到的伤害 +vulnPct%
+  if (e.vuln > 0 && dmg > 1) dmg = Math.max(1, Math.floor(dmg * (100 + (e.vulnPct || 0)) / 100));
+  // 2026-12-27 敌将「据守」护盾先抵消伤害；破盾后照常吃伤害（不免疫控制）
+  if (e.shield && e.shield > 0 && dmg > 0) {
+    var absorb = Math.min(e.shield, dmg);
+    e.shield -= absorb;
+    dmg -= absorb;
+    this.emit({ t: 'shieldHit', b: B.idx, x: e.x, y: e.y, n: absorb, left: e.shield });
+    if (e.shield <= 0) { e.shield = 0; e.shieldTicks = 0; this.emit({ t: 'shieldBreak', b: B.idx, x: e.x, y: e.y }); }
+    if (dmg <= 0) return;
+  }
+  // 2026-12-27 助攻记录：己方武将打过这个敌人就记下它的 id（上限 12 个，避免极端局面无限增长）
+  if (src && src.kind === 'hero' && src.id !== undefined && !(e.hitBy && e.hitBy.length >= 12)) {
+    if (!e.hitBy) e.hitBy = [];
+    if (e.hitBy.indexOf(src.id) < 0) e.hitBy.push(src.id);
+  }
+  B.dealt = (B.dealt || 0) + dmg;
   e.hp -= dmg;
+  // 2026-12-28（WD-171）：敌方小兵受击后文字摇晃（纯表现倒计时，仅 6 帧，不参与任何规则/校验和）
+  if (!e.boss) e.hitTicks = 6;
   this.emit({ t: 'damage', b: B.idx, x: e.x, y: e.y, n: dmg });
   if (e.hp <= 0) {
-    B.gold += e.reward;
+    // 2026-12-27 敌将「断粮」：持续期间击杀普通兵和 Boss 都不掉馒头，其他收入（聚宝等）不变
+    var gain = (B.famineTicks > 0 ? 0 : e.reward) + (B.mods ? B.mods.killBonus : 0);
+    B.gold += gain;
+    B.earned = (B.earned || 0) + gain;
     B.kills++;
-    if (src && src.kind === 'hero') this.gainExp(B, src);
-    this.emit({ t: 'death', b: B.idx, x: e.x, y: e.y, boss: e.boss, g: e.reward });
+    // 2026-12-27 记录本波死亡的小兵快照，供敌将「复活」使用；Boss 倒下时解锁它锁住的格子
+    if (e.boss) this.onBossKilled(B, e);
+    else if (!e.summoned) {
+      // 2026-12-28 审查/82 号：召唤出来的西凉骑兵不进本波死亡池，避免被招魂反复拉起变成“尸”字循环。
+      if (!B.waveDead) B.waveDead = [];
+      B.waveDead.push({ type: e.type || 'zei', char: e.char || '', level: e.level || 1, maxHp: e.maxHp || e.hp,
+                        speed: e.speed || 26, hearts: e.hearts || 1, reward: e.reward || 1, revived: false });
+    }
+    if (src && src.kind === 'hero') this.gainExp(B, src, EXP_KILL);
+    // 2026-12-27 助攻：其他对本敌人造成过伤害的己方武将各 +0.1 经验（每个敌人死亡只结算一次）
+    if (e.hitBy && e.hitBy.length) {
+      for (var hbi2 = 0; hbi2 < e.hitBy.length; hbi2++) {
+        var hu2 = this.unitById(B, e.hitBy[hbi2]);
+        if (hu2 && hu2.kind === 'hero' && (!src || hu2.id !== src.id)) this.gainExp(B, hu2, EXP_ASSIST);
+      }
+    }
+    // g 用实际到手数（含聚宝加成），飘字才和账本一致
+    this.emit({ t: 'death', b: B.idx, x: e.x, y: e.y, boss: e.boss, g: gain });
+    // v0.6.26：击败敌方武将（boss/“将”）掉武器碎片；归属还是各自的棋盘，对手的碎片我方捡不了。
+    if (e.boss) this.spawnDrop(B, e);
+    // 2026-12-24 关羽「单骑」：关羽击杀任何敌人（含技能击杀）叠时长
+    if (src && src.kind === 'hero') this.applyDanqi(B, src);
+    // 2026-12-24 赵云专武「枪出如龙」：每击杀 6 名敌人触发一次（工作默认 WD-126）
+    if (src && src.kind === 'hero') this.applyLongdanKill(B, src);
+    // 2026-12-26 v3 武器的击杀触发：梨花枪 8 朵梨花、独孤九剑飞剑、点钢枪攻速加成
+    this.applyKillProc(B, src, st);
   }
 };
 
+// 给单位加一段"攻速（和攻击）加成"：同一时间只保留一份，重复触发时数值取大、时间取长（不叠加）。
+Battle.prototype.applyBuff = function (u, spd, atk, ticks) {
+  var had = u.buffTicks > 0;
+  u.buffSpd = Math.max(had ? u.buffSpd || 0 : 0, spd || 0);
+  u.buffAtk = Math.max(had ? u.buffAtk || 0 : 0, atk || 0);
+  u.buffTicks = Math.max(had ? u.buffTicks : 0, ticks || 0);
+  if (!spd && !atk) { u.buffSpd = 0; u.buffAtk = 0; u.buffTicks = 0; }
+};
+
+// 按 id 找这一方场上的单位（延迟结算的灼烧要记"是谁烧的"，人不在了就算无主）。
+Battle.prototype.unitById = function (B, id) {
+  var i;
+  if (!id) return null;
+  for (i = 0; i < B.units.length; i++) if (B.units[i].id === id) return B.units[i];
+  return null;
+};
+
+// 出手点周围 radius 毫格内的友军（小兵和武将），includeSelf 决定算不算自己。
+Battle.prototype.alliesAround = function (B, u, radius, includeSelf) {
+  var c = unitCenter(this.map, u), r2 = radius * radius, out = [], i, a, ac, dx, dy;
+  for (i = 0; i < B.units.length; i++) {
+    a = B.units[i];
+    if (a.kind !== 'troop' && a.kind !== 'hero') continue;
+    if (a === u && !includeSelf) continue;
+    ac = unitCenter(this.map, a);
+    dx = ac.x - c.x; dy = ac.y - c.y;
+    if (dx * dx + dy * dy <= r2) out.push(a);
+  }
+  return out;
+};
+
+// 沿路径跟在 t 身后（离斗更远）的敌人：离 t 近的排前面，最多 n 名，最远不超过 span 毫格。
+Battle.prototype.behindOnPath = function (B, t, n, span) {
+  var out = [], i, e;
+  if (!t) return out;
+  for (i = 0; i < B.enemies.length; i++) {
+    e = B.enemies[i];
+    if (!e || e === t || e.hp <= 0 || e.gone) continue;
+    if (e.dist > t.dist || t.dist - e.dist > span) continue;
+    out.push(e);
+  }
+  out.sort(function (a, b) { return a.dist === b.dist ? a.id - b.id : b.dist - a.dist; });
+  return out.slice(0, n);
+};
+
+// 击杀触发的武器效果。st 是击杀那一刻攻击者的数值（调用方多数没有，就只在武器确实有击杀触发时才重算）。
+Battle.prototype.applyKillProc = function (B, src, e, st) {
+  var sk, w, p;
+  if (!src || (src.kind !== 'hero' && src.kind !== 'troop')) return;
+  if (!st) {
+    w = unitWeapon(this.cfg, src);
+    p = w && w.passive;
+    sk = w && this.cfg.units.weaponSkillFor ? this.cfg.units.weaponSkillFor(w, src) : null;
+    if (!(sk && sk.onKill) && !(p && p.kind === 'diansteel')) return;
+    st = unitStats(this.cfg, src, B.mods, B.talents);
+  }
+  p = st.weapon && st.weapon.passive;
+  if (p && p.kind === 'diansteel') this.applyBuff(src, p.spd || 50, 0, p.ticks || 40);
+  sk = st.proc;
+  if (!sk || !sk.onKill || src.duguCd > 0) return;
+  if (sk.kind === 'lihua' || sk.kind === 'dugu') this.castSkill(B, src, st, sk, e, true);
+};
+
+// 一次普攻命中后：连击攻速 → 武器技能 → 主动技能充能。list 是这次普攻打到的敌人，lt 是主目标。
+Battle.prototype.afterAttack = function (B, u, st, list, lt) {
+  var p = st.weapon && st.weapon.passive, sk = st.proc, i, e, salt;
+  if (!lt || !list || !list.length) return;
+  if (p && p.kind === 'focus') {
+    u.focusN = (u.focusId === lt.id && u.focusN > 0) ? Math.min(u.focusN + 1, (p.maxStacks || 1) + 1) : 1;
+    u.focusId = lt.id;
+  }
+  if (!sk) { this.chargeActive(B, u, st, lt); return; }
+  // 独孤九剑"九剑后冷却"期间不触发
+  if (u.duguCd > 0) { this.chargeActive(B, u, st, lt); return; }
+  if (sk.kind === 'moonmark') {
+    // 落月弓：每次射中都让目标被月光笼罩，delay 帧后受最大生命 pctMaxHp% 的伤害（处决）
+    for (i = 0; i < list.length; i++) {
+      e = list[i];
+      if (!e || e.hp <= 0 || e.gone) continue;
+      e.moon = { ticks: (p && p.delay) || 100, dmg: Math.max(1, Math.floor(e.maxHp * ((p && p.pctMaxHp) || 30) / 100)), srcId: u.id };
+    }
+    this.emit({ t: 'moonmark', b: B.idx, x: lt.x, y: lt.y, c: u.cell, heroId: u.hero || '' });
+  } else if (sk.firstHit) {
+    // 首击类：这场对局里第一次打到某个敌人才判定，每个敌人只判一次（古锭刀必得、钩镰枪/虎头枪按几率）
+    if (!u.firstHit) u.firstHit = {};
+    for (i = 0; i < list.length; i++) {
+      e = list[i];
+      if (!e || e.hp <= 0 || e.gone || u.firstHit[e.id]) continue;
+      u.firstHit[e.id] = 1;
+      if (sk.chance && !this.rollPct(B, u, sk.chance, 71 + i)) continue;
+      this.castSkill(B, u, st, sk, e, true);
+    }
+  } else if (sk.chance) {
+    // 每次普攻按几率触发（方天画戟挑摔、狼牙棒狼嚎、铁蒺藜骨朵晕眩、龙胆飞枪、射雕老鹰、铁胎火龙、霸王弓弹射、七星刀流星雨）
+    if (this.rollPct(B, u, sk.chance, 73)) this.castSkill(B, u, st, sk, lt, true);
+  } else if (sk.every) {
+    // 武器自己的"每 N 次"计数，和主动技能的液面各记各的（剑类君子剑/小人剑、诸葛连弩火箭、三尖刀刀气、绿装重击）
+    u.whits = (u.whits || 0) + 1;
+    if (u.whits >= sk.every && this.castSkill(B, u, st, sk, lt, true)) u.whits = 0;
+  }
+  this.chargeActive(B, u, st, lt);
+};
+
+// 2026-12-28 WD-173：技能节奏三道门——命中攒满 + 冷却到点 + 本波次数没用完。
+Battle.prototype.isCtrlSkill = function (sk) {
+  var P = this.cfg.enemies.HERO_PACE;
+  if (!sk) return false;
+  if (sk.ctrl) return true;
+  return P.ctrlKinds.indexOf(sk.kind) >= 0;
+};
+Battle.prototype.heroSkillCdTicks = function (B, sk) {
+  var P = this.cfg.enemies.HERO_PACE;
+  if (this.isCtrlSkill(sk)) return P.ctrlCdTicks;
+  if (B.wave >= P.lateFrom) return P.cdLateTicks;
+  if (B.wave >= P.midFrom) return P.cdMidTicks;
+  return P.cdEarlyTicks;
+};
+Battle.prototype.heroSkillWaveCap = function (B, sk) {
+  var P = this.cfg.enemies.HERO_PACE;
+  if (this.isCtrlSkill(sk)) return P.ctrlCap;
+  if (B.wave >= P.lateFrom) return P.outCapLate;
+  if (B.wave >= P.midFrom) return P.outCapMid;
+  return P.outCapEarly;
+};
+// 主动技能充能：每命中一次普攻 +1，满了且冷却/次数允许才放；放不出去就留在下一次。
+Battle.prototype.chargeActive = function (B, u, st, lt) {
+  if (!st.skill) return;
+  u.hits = (u.hits || 0) + 1;
+  if (u.hits < st.skill.every) return;
+  if (u.skillWave !== B.wave) { u.skillWave = B.wave; u.skillCasts = 0; u.skillNextTick = 0; }
+  if (this.tick < (u.skillNextTick || 0)) { if (u.hits > st.skill.every) u.hits = st.skill.every; return; }
+  if ((u.skillCasts || 0) >= this.heroSkillWaveCap(B, st.skill)) { if (u.hits > st.skill.every) u.hits = st.skill.every; return; }
+  if (this.castSkill(B, u, st, st.skill, lt)) {
+    u.hits = 0;
+    u.skillCasts = (u.skillCasts || 0) + 1;
+    u.skillNextTick = this.tick + this.heroSkillCdTicks(B, st.skill);
+  }
+};
+
+// 赵云专武「龙胆亮银枪」：每击杀 kills 名敌人，触发「枪出如龙」——形态短暂变化/赵字刺出/枪身变大/火龙环绕，
+// 600ms 对路径内所有存活敌军造成 mult 倍攻击力伤害，并附加每秒 burnPct% 最大生命的灼烧，持续 burnSec 秒。
+Battle.prototype.applyLongdanKill = function (B, u) {
+  if (!u || u.kind !== 'hero' || u.hero !== 'zhaoyun') return;
+  var def = this.cfg.units.HEROES.zhaoyun;
+  var wid = u.weapon || (def && def.weapon);
+  var w = this.cfg.units.WEAPONS[wid];
+  var p = w && w.passive;
+  if (!p || p.kind !== 'qiangchurulong' || wid !== 'longdan') return;
+  u.longdanKills = (u.longdanKills || 0) + 1;
+  if (u.longdanKills < (p.kills || 6)) return;
+  var st = unitStats(this.cfg, u, B.mods, B.talents);
+  var sk = {
+    kind: 'qiangchurulong', mult: p.mult || 2, burnPct: p.burnPct || 5,
+    burnSec: p.burnSec || 5, burnTickTicks: p.burnTickTicks || 20
+  };
+  if (this.castSkill(B, u, st, sk, null)) u.longdanKills = 0;
+};
+
+// 2026-12-25 黄忠专武「贯日箭」：按“命中一次的普攻次数”独立充能（每 6 次），
+// 与武将主动技能「对天散射」各用独立计数，互不消耗；无敌人时充能保留。
+Battle.prototype.applyGuanjian = function (B, u, st, target) {
+  if (!u || u.kind !== 'hero' || u.hero !== 'huangzhong') return;
+  var def = this.cfg.units.HEROES.huangzhong;
+  var wid = u.weapon || (def && def.weapon);
+  var w = this.cfg.units.WEAPONS[wid];
+  var ws = w && w.weaponSkill;
+  if (!ws || ws.kind !== 'guanjian' || wid !== 'luori') return;
+  u.guanjianHits = (u.guanjianHits || 0) + 1;
+  if (u.guanjianHits < (ws.every || 6)) return;
+  if (this.castSkill(B, u, st, ws, target)) u.guanjianHits = 0;
+};
+
+// 2026-12-24 马超专武「虎头湛金枪」被动「拒敌枪阵」：
+//   每 every 次命中普攻（默认 8，工作默认）在“道路上第一个敌方单位前方 ahead 毫格”召唤一个枪阵；
+//   枪阵含 count（默认 3）名枪兵，等级实时跟随马超（马超升级则枪兵也升级），持续 ticks（100 帧 = 5 秒）；
+//   只攻击尚未越过枪阵、迎面而来的敌人（e.dist < 枪阵位置），敌人越过后不再理会；
+//   玩家看不到枪兵，画面只画三杆枪来回穿刺；期间马超正常普攻，不占用武将技能充能。
+Battle.prototype.applyJudi = function (B, u, st) {
+  if (!u || u.kind !== 'hero' || u.hero !== 'machao') return;
+  var w = st && st.weapon, p = w && w.passive;
+  if (!p || p.kind !== 'judi') return;
+  u.judiHits = (u.judiHits || 0) + 1;
+  var every = p.every || 8;
+  if (u.judiHits < every) return;
+  if (this.summonJudi(B, u, p)) u.judiHits = 0;
+};
+Battle.prototype.summonJudi = function (B, u, p) {
+  var i, e = null, en;
+  for (i = 0; i < B.enemies.length; i++) {
+    en = B.enemies[i];
+    if (!en || en.hp <= 0 || en.gone) continue;
+    if (!e || en.dist > e.dist || (en.dist === e.dist && en.id < e.id)) e = en;
+  }
+  if (!e) return false;
+  var total = this.map.pathLen[B.idx], d = e.dist + (p.ahead || 1000);
+  if (d > total) d = total;
+  if (d <= e.dist) return false;
+  var pp = pathPointAtDist(this.map.paths[B.idx], total, d);
+  var a = {
+    id: B.nextSpearId++, x: pp.x, y: pp.y, dx: pp.dx, dy: pp.dy, dist: d,
+    ticks: p.ticks || 100, maxTicks: p.ticks || 100, cd: 0, stabT: 0, stabDur: 0,
+    level: u.level, count: p.count || 3, ownerId: u.id
+  };
+  // 每方同时只存在一个枪阵：再次触发时移到当前第一个敌人前方并刷新为完整 5 秒（不叠层）
+  B.spearArrays = [a];
+  this.emit({ t: 'judi', b: B.idx, id: a.id, x: a.x, y: a.y, dx: a.dx, dy: a.dy, ticks: a.ticks, level: a.level, count: a.count });
+  return true;
+};
+Battle.prototype.updateSpearArrays = function (B) {
+  var arr = B.spearArrays || [], keep = [], i, j, a, owner, fake, st, reach, hitList, e, dmg, pts, ids, k;
+  if (!arr.length) return;
+  for (i = 0; i < arr.length; i++) {
+    a = arr[i];
+    if (!a || a.ticks <= 0) continue;
+    // 枪兵等级与马超一致：每帧按马超当前等级重新计算；马超若已不在场则保留最后一次等级
+    owner = null;
+    if (a.ownerId) {
+      for (j = 0; j < B.units.length; j++) {
+        if (B.units[j].id === a.ownerId && B.units[j].kind === 'hero') { owner = B.units[j]; break; }
+      }
+    }
+    if (owner) a.level = owner.level;
+    fake = { kind: 'troop', type: 'qiang', level: a.level || 1 };
+    st = unitStats(this.cfg, fake, B.mods, B.talents);
+    a.cdMax = st.cd;   // 2026-12-25 只读表现层元数据：让画面按真实枪兵冷却周期（Lv3=8帧/400ms）对齐穿刺四段节奏
+    reach = st.range + REACH;
+    if (a.stabT > 0) a.stabT--;
+    if (a.cd > 0) a.cd--;
+    if (a.cd <= 0) {
+      hitList = [];
+      for (j = 0; j < B.enemies.length; j++) {
+        e = B.enemies[j];
+        if (!e || e.hp <= 0 || e.gone) continue;
+        // 只打尚未越过的迎面敌人（在枪阵之后、射程内）；一旦越过（dist >= 枪阵位置）即不再理会
+        if (e.dist >= a.dist) continue;
+        if (a.dist - e.dist > reach) continue;
+        hitList.push(e);
+      }
+      if (hitList.length) {
+        dmg = Math.max(1, st.dmg * (a.count || 3));
+        pts = []; ids = [];
+        for (k = 0; k < hitList.length; k++) {
+          e = hitList[k];
+          pts.push([e.x, e.y]); ids.push(e.id);
+          this.hit(B, e, dmg, owner || null);
+        }
+        a.cd = st.cd;
+        a.stabDur = Math.min(st.cd, 10);
+        a.stabT = a.stabDur;
+        this.emit({ t: 'judiStab', b: B.idx, id: a.id, x: a.x, y: a.y, ids: ids, pts: pts, level: a.level, count: a.count || 3 });
+      }
+    }
+    a.ticks--;
+    if (a.ticks > 0) keep.push(a);
+  }
+  B.spearArrays = keep;
+};
+
+// 关羽专武「单骑」被动：每击杀 1 名敌人 +5 秒（可叠加时长，上限 15 秒），攻击/攻速 +15% 不叠乘。
+Battle.prototype.applyDanqi = function (B, u) {
+  if (!u || u.kind !== 'hero' || u.hero !== 'guanyu') return;
+  var def = this.cfg.units.HEROES.guanyu;
+  var wid = u.weapon || (def && def.weapon);
+  var w = this.cfg.units.WEAPONS[wid];
+  var p = w && w.passive;
+  if (!p || p.kind !== 'danqi' || wid !== 'qinglong') return;
+  var add = p.ticks || 100, cap = p.maxTicks || add;
+  u.danqiTicks = Math.min(cap, (u.danqiTicks || 0) + add);
+  this.emit({ t: 'danqi', b: B.idx, c: u.cell, hero: 'guanyu', ticks: u.danqiTicks });
+};
+
+// 张飞 Lv5 雷蛇：阿斗危急（默认 hearts <= 1）时，满级且持丈八蛇矛的张飞召唤雷蛇，毁灭场上全部敌人；
+// 每方每局仅触发一次（B.thunderUsed），不走命中读条，也不占敌方行动帧。
+Battle.prototype.tryThunder = function (B) {
+  var Z = this.cfg.units.WEAPONS.zhangba, P = Z && Z.passive;
+  if (!P || !P.lv5Thunder || B.thunderUsed || B.dead) return;
+  var danger = P.dangerHearts || 1;
+  if (B.hearts <= 0 || B.hearts > danger) return;
+  var maxLv = (this.cfg.units.heroMaxLevel && this.cfg.units.heroMaxLevel.gold) || 5;
+  var hero = null, i, u, e;
+  for (i = 0; i < B.units.length; i++) {
+    u = B.units[i];
+    if (u.kind === 'hero' && u.hero === 'zhangfei' && u.level >= maxLv && (u.weapon || 'zhangba') === 'zhangba') { hero = u; break; }
+  }
+  if (!hero) return;
+  var alive = [];
+  for (i = 0; i < B.enemies.length; i++) {
+    e = B.enemies[i];
+    if (e.hp > 0 && !e.gone) alive.push(e);
+  }
+  if (!alive.length) return;
+  B.thunderUsed = true;
+  var pts = [], ids = [], k, c = unitCenter(this.map, hero), fx = ++this.fxSeq;
+  for (k = 0; k < alive.length; k++) { pts.push([alive[k].x, alive[k].y]); ids.push(alive[k].id); }
+  var path = [], srcPath = this.map.paths[B.idx];
+  for (k = 0; k < srcPath.length; k++) path.push([srcPath[k][0], srcPath[k][1]]);
+  this.emit({ t: 'skill', b: B.idx, k: 'thunderSnake', x: c.x, y: c.y, hero: '张飞', heroId: 'zhangfei',
+    weapon: 'zhangba', pts: pts, ids: ids, fx: fx, c: hero.cell, unitKind: 'hero', unitType: '', path: path });
+  // 立即结算毁灭（含将/Boss）；正常走 hit → 奖励/经验/碎片
+  for (k = 0; k < alive.length; k++) {
+    e = alive[k];
+    if (!e || e.hp <= 0 || e.gone) continue;
+    this.hit(B, e, e.hp, hero);
+  }
+};
+
+// 敌将掉落的武器碎片：只按种子、棋盘和敌人 id 做确定性哈希选武器类型，不消耗波次随机流，
+// 所以不会改变已有对局/模拟器的出怪结果。位置就在敌将倒下的地方。
+Battle.prototype.spawnDrop = function (B, e) {
+  var S = this.cfg.meta && this.cfg.meta.SHARDS, order = this.cfg.units.WEAPON_ORDER, n, k, h, d, id, ttl, dr;
+  if (!S || !order || !order.length) return;
+  n = S.dropPerBoss > 0 ? Math.floor(S.dropPerBoss) : 0;
+  if (!n) return;
+  ttl = S.ttlTicks > 0 ? Math.floor(S.ttlTicks) : 300;
+  for (k = 0; k < n; k++) {
+    h = ck.fnvInt(ck.fnvInt(ck.fnvInt(ck.FNV_OFFSET, this.seed), B.idx * 7919 + e.id * 31), k * 131 + 17) >>> 0;
+    d = order[h % order.length];
+    id = ++this.dropSeq;
+    dr = { id: id, b: B.idx, d: d, x: e.x, y: e.y, madeTick: this.tick, expireTick: this.tick + ttl, picked: false };
+    this.drops.push(dr);
+    this.emit({ t: 'drop', b: B.idx, id: id, d: d, x: e.x, y: e.y, name: e.name || '' });
+  }
+};
+
+// 天赋特效的确定性概率：只由战场帧、棋盘、单位编号和盐决定，不碰设备随机数。
+Battle.prototype.rollPct = function (B, u, pct, salt) {
+  var h = (Math.imul ? Math.imul(this.tick, 1103515245) : this.tick * 1103515245);
+  h = (h + (u.id || 1) * 12345 + B.idx * 97 + salt * 7919) >>> 0;
+  return (h % 100) < pct;
+};
+// 天赋大格命中特效（刀/剑减速、锤眩晕、矛跌到一片）；枪穿透和弓连射在伤害计算时处理。
+Battle.prototype.applyTalentOnHit = function (B, u, tal, e, def, idx) {
+  if (!tal || !tal.effects || !tal.effects.length || !e || e.hp <= 0 || e.gone) return;
+  var i, eff, slowN = 0, stunN = 0, tripN = 0, list, k, G;
+  for (i = 0; i < tal.effects.length; i++) {
+    eff = tal.effects[i];
+    if (eff === 'slow') slowN++;
+    else if (eff === 'stun') stunN++;
+    else if (eff === 'trip') tripN++;
+  }
+  if (slowN > 0) {
+    e.slowTicks = Math.max(e.slowTicks || 0, 20);
+    e.slowPct = Math.max(e.slowPct || 0, Math.min(50, 10 * slowN));
+  }
+  for (i = 0; i < stunN; i++) {
+    if (this.rollPct(B, u, 50, idx * 13 + i * 7 + 3)) {
+      this.stunEnemy(B, e, 20);
+      break;
+    }
+  }
+  for (i = 0; i < tripN; i++) {
+    if (this.rollPct(B, u, 10, idx * 17 + i * 11 + 5)) {
+      list = this.around(B, e, 1000);
+      G = 30;
+      for (k = 0; k < list.length; k++) this.stunEnemy(B, list[k], G);
+      break;
+    }
+  }
+};
 Battle.prototype.fire = function (B, u, def, st, list) {
-  var i, c = unitCenter(this.map, u), from = { x: c.x, y: c.y };
-  for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg, u);
+  var self = this, i, j, c = unitCenter(this.map, u), from = { x: c.x, y: c.y }, tal = st.talents, dmg, pierce, doubleN;
+  var dmgs = [], targets = [], ids = [], k2, hitAny = false, lt = list.length ? list[0] : null, lfx, ls, li, lv;
+  // 开火帧只做「选目标 + 算伤害 + 起手动画」，真正的扣血/天赋/连斩/技能触发推迟到命中帧
+  var fxId = ++this.fxSeq;
+  var cdTicks = B.cdFor(st);
+  var intervalMs = cdTicks * this.cfg.eco.tickMs;
+  var tim = unitAttackTiming(this.cfg, u);
+  // 2026-12-27 弩兵重弩：命中后沿真实路径击退 2 格（2000 毫格）；防连退沿用 knockGuardTicks
+  var nuHeavy = (u.kind === 'troop' && u.type === 'nu' && st.weapon && st.weapon.nuKind === 'heavy');
+  var nuKnockMc = nuHeavy && def.heavy ? def.heavy.knock : 0;
+  var rate = 1;
+  // 动画总时长超过攻击间隔时按比例加速播放（只影响画面播放速度）；逻辑命中延时同比例提前，保证同一帧
+  if (tim && tim.total > intervalMs) rate = tim.total / intervalMs;
+  var hitTicks = tim ? msToTicks(this.cfg, tim.hitAt / rate) : msToTicks(this.cfg, 300);
+  // 2026-12-24 赵云普攻：同原版“频繁戳刺”，一次行动 4 连刺（配置 anim.heroAtk.zhaoyun.stabs），
+  // 每刺都是同一条直线上的贯穿伤害；技能充能仍按“一次攻击命中一次”计，避免 4 刺把 8 次充能变成 2 次。
+  // 2026-12-26 v3：stabs 不再只认赵云——配置了 stabs 的武将都按"一次行动多连刺"结算（目前只有赵云用）
+  var dabMs = (u.kind === 'hero' && tim && tim.stabs && tim.stabs.length) ? tim.stabs : null;
+  // 2026-12-26 v3 吕布横扫：配置了 stagger 的武将，一次出手按"离出手点由近到远"依次扫到每个敌人，
+  // 每个敌人错开 stagger 毫秒命中（最近的后写 order 越小）；仍算一次攻击，技能充能只在最后一个命中后结算一次。
+  var sweepOrder = null, swI;
+  if (!dabMs && tim && tim.stagger && list.length > 1) {
+    sweepOrder = [];
+    for (swI = 0; swI < list.length; swI++) sweepOrder.push(swI);
+    sweepOrder.sort(function (a, b) {
+      var da = (list[a].x - from.x) * (list[a].x - from.x) + (list[a].y - from.y) * (list[a].y - from.y);
+      var db = (list[b].x - from.x) * (list[b].x - from.x) + (list[b].y - from.y) * (list[b].y - from.y);
+      return da === db ? list[a].id - list[b].id : da - db;
+    });
+  }
+  var meta = {
+    c: u.cell, hero: u.kind === 'hero' ? def.name : '', heroId: u.hero || '',
+    weapon: st.weaponId || '', unitKind: u.kind, unitType: u.type || '', sk: ''
+  };
+  for (i = 0; i < list.length; i++) {
+    dmg = st.dmg;
+    if (tal && tal.effects && tal.effects.length) {
+      pierce = 0; doubleN = 0;
+      for (j = 0; j < tal.effects.length; j++) {
+        if (tal.effects[j] === 'pierce') pierce++;
+        else if (tal.effects[j] === 'doubleShot') doubleN++;
+      }
+      // 枪：穿透伤害 +10%（只对直线穿透攻击生效）
+      if (pierce > 0 && def.attack === 'line') dmg = Math.floor(dmg * (100 + pierce * 10) / 100);
+      // 弓：每个大格 10% 概率连射（本次伤害翻倍）
+      for (j = 0; j < doubleN; j++) if (this.rollPct(B, u, 10, i * 19 + j * 23 + 1)) { dmg *= 2; break; }
+    }
+    // WD-98：矛兵直线穿刺——距离越远伤害越高（纯函数，千分比整数；core 不用平方根）
+    if (u.kind === 'troop' && u.type === 'mao' && def.attack === 'line') {
+      dmg = Math.max(1, Math.floor(dmg * this.cfg.units.maoRangeMul(from.x, from.y, list[i].x, list[i].y) / 1000));
+    }
+    // 2026-12-25 黄忠专武被动「落日」：普攻按目标离黄忠的距离加成（贯日箭另在 castSkill 吃同一公式）
+    if (u.kind === 'hero' && u.hero === 'huangzhong' && st.weapon && st.weapon.passive && st.weapon.passive.kind === 'luori') {
+      dmg = Math.max(1, Math.floor(dmg * (100 + luoriBonusPct(from.x, from.y, list[i].x, list[i].y, st.weapon.passive)) / 100));
+    }
+    dmgs.push(dmg);
+  }
+  for (k2 = 0; k2 < list.length; k2++) { targets.push([list[k2].x, list[k2].y]); ids.push(list[k2].id); }
   this.emit({
     t: 'shoot', b: B.idx, c: u.cell, x1: from.x, y1: from.y, x2: list[0].x, y2: list[0].y,
-    mode: def.attack, hero: u.kind === 'hero' ? def.name : '', weapon: st.weaponId || '',
-    unitKind: u.kind, unitType: u.type || ''
+    mode: def.attack, hero: u.kind === 'hero' ? def.name : '', heroId: u.hero || '', weapon: st.weaponId || '',
+    unitKind: u.kind, unitType: u.type || '',
+    // v0.6.12：只读字段，给画面做「字里笔画幻化武器」用；不改伤害/命中/攻速
+    targets: targets,
+    // v0.6.23 方案 A：目标 id 列表、出手编号、攻击间隔（画面据此跟随目标并压缩超长动画）
+    ids: ids, fx: fxId, interval: intervalMs
   });
-  if (!st.skill) return;
-  u.hits++;
-  if (u.hits >= st.skill.every && this.castSkill(B, u, st, st.skill, list[0])) u.hits = 0;
+  // 单刺/单次命中的统一结算：seg 为第几刺（-1 表示普通单次攻击）；only >= 0 表示这一次只结算 list[only]（横扫错开命中用）
+  function doStabImpact(seg, isLast, only) {
+    var k, en, lpts = [], lids = [], ls, li, lhit, lv;
+    for (k = 0; k < list.length; k++) {
+      if (only !== undefined && only !== null && only >= 0 && k !== only) continue;
+      en = list[k];
+      // 目标在命中前已经死了/跑进门了：这一下跳过，不再凭空扣血或画错位特效
+      if (!en || en.hp <= 0 || en.gone) continue;
+      self.emit(impactEvent(meta, B.idx, fxId, 'shoot', k, en, seg, false));
+      self.hit(B, en, dmgs[k], u);
+      if (nuHeavy && nuKnockMc) self.nuKnock(B, en, nuKnockMc);
+      hitAny = true;
+      if (en.hp > 0 && !en.gone) self.applyTalentOnHit(B, u, tal, en, def, k);
+    }
+    // v0.6.19：关羽/张翼跳斩是「接下来 N 次攻击」的持续状态——后续每次普攻追加 50% 溅射 + 击退
+    // v0.6.23 方案 A：跳斩刀气在 leapslash 落点帧（300ms）才结算，与画面同帧；多连刺只在第一刺带一次
+    if (seg <= 0 && u.kind === 'hero' && u.leapN > 0 && lt && lt.hp > 0 && !lt.gone) {
+      for (li = 0; li < list.length; li++) {
+        lv = list[li];
+        lpts.push([lv.x, lv.y]);
+        lids.push(lv.id);
+      }
+      lfx = ++self.fxSeq;
+      self.emit({ t: 'skill', b: B.idx, k: 'leapslash', x: from.x, y: from.y, hero: def.name, heroId: u.hero,
+        weapon: st.weaponId, pts: lpts, ids: lids, fx: lfx, c: u.cell, unitKind: u.kind, unitType: u.type || '' });
+      u.leapN--;
+      (function (fx, tlist, ltgt, lmeta) {
+        self.addImpact(B.idx, msToTicks(self.cfg, skillHitMs('leapslash')), function () {
+          var lS = self.around(B, ltgt, 1000), li2;
+          for (li2 = 0; li2 < lS.length; li2++) {
+            if (lS[li2] !== ltgt) self.hit(B, lS[li2], Math.max(1, Math.floor(st.dmg / 2)), u);
+          }
+          if (st.skill && st.skill.knock) self.knockBack(B, ltgt, st.skill.knock, self.cfg.enemies.WAVES.knockGuardTicks);
+          for (li2 = 0; li2 < tlist.length; li2++) {
+            if (tlist[li2] && tlist[li2].hp > 0 && !tlist[li2].gone) self.emit(impactEvent(lmeta, B.idx, fx, 'skill', li2, tlist[li2], -1, true));
+          }
+        });
+      })(lfx, list.slice(), lt, meta);
+    }
+    // 技能充能/连斩只按一次攻击结算一次（多连刺在最后一刺结束时才推进）
+    if (!isLast || !hitAny) return;
+    // 2026-12-24 马超专武「拒敌枪阵」：按“命中一次的普攻次数”独立充能，不占用武将技能充能
+    self.applyJudi(B, u, st);
+    // 2026-12-25 黄忠专武「贯日箭」：独立充能，不占用「对天散射」计数
+    self.applyGuanjian(B, u, st, lt);
+    // 2026-12-26 v3：连击攻速（神臂弓/角弓）、武器技能、主动技能充能，都在"一次普攻命中"后结算一次
+    self.afterAttack(B, u, st, list, lt);
+  }
+  if (sweepOrder) {
+    for (swI = 0; swI < sweepOrder.length; swI++) {
+      (function (rank, k) {
+        self.addImpact(B.idx, msToTicks(self.cfg, (tim.hitAt + rank * tim.stagger) / rate), function () {
+          doStabImpact(-1, rank === sweepOrder.length - 1, k);
+        });
+      })(swI, sweepOrder[swI]);
+    }
+  } else if (dabMs) {
+    for (var dsi = 0; dsi < dabMs.length; dsi++) {
+      (function (si) {
+        self.addImpact(B.idx, msToTicks(self.cfg, dabMs[si] / rate), function () {
+          doStabImpact(si, si === dabMs.length - 1);
+        });
+      })(dsi);
+    }
+  } else {
+    this.addImpact(B.idx, hitTicks, function () { doStabImpact(-1, true); });
+  }
 };
 
 // 武器技能：按攻击次数触发。返回 false 表示这次没有打中，留到下次。
-Battle.prototype.castSkill = function (B, u, st, sk, target) {
+// isProc（2026-12-26 v3）：true = 这次是"武器技能"而不是武将主动技能，只给事件打标记，画面据此做轻一档的反馈。
+Battle.prototype.castSkill = function (B, u, st, sk, target, isProc) {
+  var self = this, cfg = this.cfg;
   var c = unitCenter(this.map, u);
-  var list, i, e, any = false, pts = [], G = this.cfg.enemies.WAVES.knockGuardTicks, heroName = this.cfg.units.HEROES[u.hero].name;
+  var udef = unitDef(cfg, u);
+  var list = null, i, e, any = false, pts = [], ids = [], emitCount = 0;
+  // v3 新技能用的主目标：出招前原目标已经倒下时，退回射程内最前的那一个
+  var main = (target && target.hp > 0 && !target.gone) ? target : this.farthest(B, c.x, c.y, st.range);
+  var extra = null, others = [];
+  // "N% 攻击力"的伤害（纯整数，至少 1）
+  function pctDmg(p) { return pctOf(st.dmg, p); }
+  var gDirX = 0, gDirY = 0, gRange = 0; // 贯日箭只读方向/射程，供表现层画贯穿直线
+  var G = cfg.enemies.WAVES.knockGuardTicks, heroName = udef.name;
+  // v0.6.23 方案 A：技能抬手先发 skill 事件起画面，具体伤害/眩晕/击退按各分镜落下帧分批结算
+  var fxId = ++this.fxSeq;
+  var gKind = strokeKindOf(u), gMs = strokeHitMs(gKind);
+  var meta = {
+    c: u.cell, hero: heroName, heroId: u.hero || '',
+    weapon: st.weaponId || '', unitKind: u.kind, unitType: u.type || '', sk: sk.kind
+  };
+  function sch(ms, fn) { self.addImpact(B.idx, msToTicks(cfg, ms), fn); }
+  // v3 里"以主目标为中心"的技能：没有可打的主目标就直接结束，不登记任何延迟结算（否则后面会对着空目标结算）
+  if (NEEDS_MAIN[sk.kind] && !main) return false;
+  function emitImpact(idx, en, seg, big) {
+    self.emit(impactEvent(meta, B.idx, fxId, 'skill', idx, en, seg, big));
+  }
+  // v0.6.19 的"每次攻击概率触发"判定已并入 afterAttack（2026-12-26 v3），这里不再重复掷点
   if (sk.kind === 'knock') {
-    if (target.hp <= 0 || target.guard > 0) return false;
-    target.dist = Math.max(0, target.dist - sk.cells);
-    target.guard = G;
-    this.placeEnemy(B, target);
-    pts.push([target.x, target.y]);
+    if (!target || target.hp <= 0 || target.guard > 0) return false;
+    var kn = target;
+    list = [kn];
     any = true;
+    sch(gMs, function () {
+      if (!kn || kn.hp <= 0 || kn.gone) return;
+      self.knockBack(B, kn, sk.cells, G);
+      emitImpact(0, kn, -1, false);
+    });
   } else if (sk.kind === 'stunOne' || sk.kind === 'burn') {
-    if (target.hp <= 0) return false;
-    if (sk.kind === 'burn') { if (sk.ticks > target.burn) target.burn = sk.ticks; }
-    else if (sk.ticks > target.stun) target.stun = sk.ticks;
-    pts.push([target.x, target.y]);
+    if (!main) return false;
+    // 2026-12-26 铁蒺藜骨朵：将 / Boss 的晕眩减半（bossTicks）
+    var tu = main, tuTicks = (tu.boss && sk.bossTicks) ? sk.bossTicks : sk.ticks;
+    list = [tu];
     any = true;
+    sch(gMs, function () {
+      if (!tu || tu.hp <= 0 || tu.gone) return;
+      emitImpact(0, tu, -1, false);
+      if (sk.kind === 'burn') { if (sk.ticks > tu.burn) tu.burn = sk.ticks; }
+      else self.stunEnemy(B, tu, tuTicks, !!(tu.boss && sk.bossTicks));
+    });
   } else if (sk.kind === 'stun') {
     list = this.around(B, c, sk.radius);
-    for (i = 0; i < list.length; i++) if (sk.ticks > list[i].stun) list[i].stun = sk.ticks;
     any = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(gMs, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, -1, false);
+          self.stunEnemy(B, en, sk.ticks);
+        });
+      })(i, list[i]);
+    }
   } else if (sk.kind === 'burst') {
-    list = this.pickTargets(B, u, this.cfg.units.HEROES[u.hero], st);
-    for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg * sk.mult, u);
+    list = this.pickTargets(B, u, udef, st);
     any = list.length > 0;
+    var burstDmg = st.dmg * sk.mult;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(gMs, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, -1, false);
+          self.hit(B, en, burstDmg, u);
+        });
+      })(i, list[i]);
+    }
   } else if (sk.kind === 'spears') {
     list = this.inRange(B, c, st.range).slice(0, sk.count);
-    for (i = 0; i < list.length; i++) this.hit(B, list[i], st.dmg, u);
     any = list.length > 0;
+    // 画面层：枪系武将两两齐射（与 game.js 的 pair 规则一致），其余每目标错开 staggerMs
+    var pair = u.kind === 'hero' && st.weapon && st.weapon.cls === 'qiang';
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        var delay = (pair ? Math.floor(idx / 2) : idx) * animCfg.staggerMs;
+        sch(gMs + delay, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, -1, false);
+          self.hit(B, en, st.dmg, u);
+          // 马超：一手图鉴「每次攻击概率造成敌人眩晕」，枪阵命中附带小额眩晕
+          if (sk.stun) self.stunEnemy(B, en, sk.stun);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'qiji') {
+    // 赵云·七进七出：14 段幻象往返，每段延迟 120ms；第 seg 段在 140+120*seg ms 落下时单独结算一次
+    list = this.pickTargets(B, u, udef, st);
+    any = list.length > 0;
+    var qPer = skillSpeedDmg(st, sk.pct || 150), qTimes = sk.hits || 14;
+    var qBase = skillHitMs('qiji'), qTargets = list.slice();
+    for (i = 0; i < qTimes; i++) {
+      (function (seg) {
+        sch(qBase + seg * 120, function () {
+          var k, tgt;
+          for (k = 0; k < qTargets.length; k++) {
+            tgt = qTargets[k];
+            if (!tgt || tgt.hp <= 0 || tgt.gone) continue;
+            emitImpact(k, tgt, seg, false);
+            self.hit(B, tgt, qPer, u);
+          }
+        });
+      })(i);
+    }
+  } else if (sk.kind === 'qiangchurulong') {
+    // 赵云专武·枪出如龙：对路径内所有存活敌军（本棋盘全部敌人）在 600ms 造成 200% 攻击力伤害，
+    // 命中后附加每秒 5% 最大生命灼烧，持续 5 秒（每秒 1 跳，共 5 跳）；敌方只显示低调火苗（见 draw.js）。
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var qcDmg = Math.max(1, Math.floor(st.dmg * (sk.mult || 2)));
+    var qFps = Math.round(1000 / cfg.eco.tickMs);
+    var qBurnFrames = (sk.burnSec || 5) * qFps;
+    var qEvery = sk.burnTickTicks || qFps;
+    var qcList = list.slice();
+    sch(skillHitMs('qiangchurulong'), function () {
+      var k, en;
+      for (k = 0; k < qcList.length; k++) {
+        en = qcList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, -1, true);
+        self.hit(B, en, qcDmg, u);
+        if (en.hp > 0 && !en.gone) {
+          en.dragonBurn = Math.max(en.dragonBurn || 0, qBurnFrames);
+          en.dragonBurnPct = sk.burnPct || 5;
+          en.dragonBurnTickTicks = qEvery;
+        }
+      }
+    });
+  } else if (sk.kind === 'slowAll') {
+    // 刘备·仁德：仁德波落下（300ms）时所有敌方单位移速 -80%，持续 5 秒
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(skillHitMs('slowAll'), function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, -1, false);
+          if (sk.ticks > en.slowTicks) en.slowTicks = sk.ticks;
+          if (sk.pct > (en.slowPct || 0)) en.slowPct = sk.pct;
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'warlordKill') {
+    // 2026-12-24 关羽技能：
+    //   ① 全体小兵僵直 2 秒（40 帧，Boss/「将」不僵直）；
+    //   ② 有将/Boss：金「关」直取武将——当前血量 <50% 直接击杀，≥50% 受 300% 攻击力重创；
+    //   ③ 无将：对身边 1.6 格内的小兵群造成 300% 攻击力范围斩。
+    var boss = null, firstMinion = null, minionList = [], aoeList = [], wkAll = [];
+    for (i = 0; i < B.enemies.length; i++) {
+      e = B.enemies[i];
+      if (e.hp <= 0 || e.gone) continue;
+      wkAll.push(e);
+      if (e.boss || e.char === '将') { if (!boss) boss = e; }
+      else {
+        minionList.push(e);
+        if (!firstMinion) firstMinion = e;
+      }
+    }
+    if (!boss) aoeList = this.around(B, c, sk.radius || 1600);
+    any = wkAll.length > 0;
+    var wkMain = boss || firstMinion || (aoeList.length ? aoeList[0] : null);
+    list = wkMain ? [wkMain] : [];
+    var wkTicks = sk.ticks || 40;
+    var wkDmg = Math.max(1, Math.floor(st.dmg * (sk.heavyMult || 3)));
+    var wkFreeze = minionList.slice(), wkWave = aoeList.slice();
+    if (any) {
+      // 僵直波在 220ms 先落下（与画面同步：关字出鞘前小兵先被定住）
+      sch(220, function () {
+        var k, en;
+        for (k = 0; k < wkFreeze.length; k++) {
+          en = wkFreeze[k];
+          if (!en || en.hp <= 0 || en.gone) continue;
+          self.freezeEnemy(B, en, wkTicks);
+        }
+      });
+      sch(skillHitMs('warlordKill'), function () {
+        var k, en;
+        if (boss) {
+          if (boss.hp <= 0 || boss.gone) return;
+          emitImpact(0, boss, -1, true);
+          if (boss.hp * 100 < boss.maxHp * (sk.executePct || 50)) self.hit(B, boss, boss.hp, u);
+          else self.hit(B, boss, wkDmg, u);
+          return;
+        }
+        for (k = 0; k < wkWave.length; k++) {
+          en = wkWave[k];
+          if (!en || en.hp <= 0 || en.gone) continue;
+          emitImpact(k, en, -1, true);
+          self.hit(B, en, wkDmg, u);
+        }
+      });
+    }
+  } else if (sk.kind === 'feiRoar') {
+    // 2026-12-24 张飞·怒吼：1.8 格内所有敌人受 150% 伤害；被击杀的直接死，存活者眩晕 2 秒（40 帧，从命中瞬间起）
+    list = this.around(B, c, sk.radius || 1800);
+    any = list.length > 0;
+    var frTicks = sk.ticks || 40;
+    var frDmg = Math.max(1, Math.floor(st.dmg * (sk.mult || 1.5)));
+    var frList = list.slice();
+    sch(skillHitMs('feiRoar'), function () {
+      var k, en;
+      for (k = 0; k < frList.length; k++) {
+        en = frList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, -1, true);
+        self.hit(B, en, frDmg, u);
+        if (en.hp > 0 && !en.gone) self.stunEnemy(B, en, frTicks);
+      }
+    });
+  } else if (sk.kind === 'skySpears') {
+    // 2026-12-24 马超·漫天长矛（二次设计）：
+    //   inRange 按 dist 从大到小排序 = 最靠近斗的前线敌人；前 topN（默认3）名吃 350%攻击力*攻速，
+    //   其余敌人吃 100%攻击力*攻速；命中后仍存活的所有敌人眩晕 2 秒（40 帧）。
+    //   显示的金枪数量随攻速提高而增多（st.cd 越小攻速越高），只通过事件 count 交给画面，不改伤害。
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var spTopN = sk.topN || 3;
+    var spDmgTop = skillSpeedDmg(st, sk.pct || 350);
+    var spDmgOther = skillSpeedDmg(st, sk.pctOther || 100);
+    var spCount = Math.floor((sk.countDiv || 100) / Math.max(1, st.cd)) + (sk.countBase || 2);
+    if (spCount < (sk.countMin || 6)) spCount = sk.countMin || 6;
+    if (spCount > (sk.countMax || 22)) spCount = sk.countMax || 22;
+    emitCount = spCount;
+    sch(skillHitMs('skySpears'), function () {
+      for (var k = 0; k < list.length; k++) {
+        var en = list[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, k, true);
+        self.hit(B, en, k < spTopN ? spDmgTop : spDmgOther, u);
+        if (en.hp > 0 && !en.gone) self.stunEnemy(B, en, sk.ticks);
+      }
+    });
+  } else if (sk.kind === 'skyScatter') {
+    // 黄忠·对天散射：每个敌方单位在箭群落下（360+45*i ms）时结算 3 秒总伤害；
+    // 2026-12-27 用户裁决：箭群落下时把存活敌人短暂击退 sk.knock 毫格（0.3 格）——控制只加在主动技能上，
+    // 专武「贯日箭」（guanjian）保持纯伤害、不带任何眩晕 / 减速 / 击退（WD-143）。
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var scDmg = skillSpeedDmg(st, sk.pct || 300), scKnock = sk.knock || 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(skillHitMs('skyScatter') + idx * 45, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, scDmg, u);
+          if (scKnock && en.hp > 0 && !en.gone) self.knockBack(B, en, scKnock, G);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'guanjian') {
+    // 2026-12-25 黄忠专武「贯日箭」：沿目标主方向横或竖、宽 1 格、射程 3000 贯穿所有敌人；
+    // 每个命中敌人 = skillSpeedDmg(200) × (100 + 落日距离加成)/100；命中 620ms 与分镜同帧。
+    var tx0 = target ? target.x : c.x - 1000, ty0 = target ? target.y : c.y;
+    var dx0 = tx0 - c.x, dy0 = ty0 - c.y;
+    var horizontal = Math.abs(dx0) >= Math.abs(dy0);
+    gDirX = horizontal ? (dx0 < 0 ? -1 : 1) : 0;
+    gDirY = horizontal ? 0 : (dy0 < 0 ? -1 : 1);
+    gRange = sk.range || 3000;
+    var halfW = Math.floor((sk.width || 1000) / 2);
+    var p0 = st.weapon && st.weapon.passive && st.weapon.passive.kind === 'luori' ? st.weapon.passive : null;
+    var baseD = skillSpeedDmg(st, sk.pct || 200);
+    list = [];
+    for (i = 0; i < B.enemies.length; i++) {
+      e = B.enemies[i];
+      if (!e || e.hp <= 0 || e.gone) continue;
+      var along = horizontal ? (e.x - c.x) * gDirX : (e.y - c.y) * gDirY;
+      var perp = horizontal ? Math.abs(e.y - c.y) : Math.abs(e.x - c.x);
+      if (along < 0 || along > gRange || perp > halfW) continue;
+      list.push(e);
+    }
+    any = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        var bonus = p0 ? luoriBonusPct(c.x, c.y, en.x, en.y, p0) : 0;
+        var d = Math.max(1, Math.floor(baseD * (100 + bonus) / 100));
+        sch(skillHitMs('guanjian'), function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, true);
+          self.hit(B, en, d, u);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'hammerRain') {
+    // 典韦·大铁锤从天而降：以最前敌人为中心、半径 radius（2026-12-26 用户裁决 2 格 → 1.8 格）范围，每柄锤 420+70*i ms 砸下
+    // 伤害按用户指定的"攻击力×攻速"口径（skillSpeedDmg），是 13 将里唯一不写成纯百分比的一个
+    var hrT = this.farthest(B, c.x, c.y, st.range);
+    list = hrT ? this.around(B, hrT, sk.radius || 2000) : [];
+    any = list.length > 0;
+    var hrDmg = skillSpeedDmg(st, sk.pct || 500), hrTicks = sk.ticks || 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(skillHitMs('hammerRain') + idx * 70, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, true);
+          self.hit(B, en, hrDmg, u);
+          // 2026-12-27 优化（WD-143）：铁锤砸中后僵直 ticks 帧（0.5 秒 = 10 帧），给典韦补上功能性
+          if (hrTicks && en.hp > 0 && !en.gone) self.stunEnemy(B, en, hrTicks);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'executeCombo') {
+    // 吕布·连招：对所有单位造成 350%攻击力 伤害；命中后血量低于 50% 的目标直接斩杀
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var ecDmg = Math.max(1, Math.floor(st.dmg * (sk.mult || 3.5)));
+    sch(skillHitMs('executeCombo'), function () {
+      var k, en;
+      for (k = 0; k < list.length; k++) {
+        en = list[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, -1, true);
+        self.hit(B, en, ecDmg, u);
+        if (en.hp > 0 && !en.gone && en.hp * 100 < en.maxHp * (sk.executePct || 50)) self.hit(B, en, en.hp, u);
+      }
+    });
+  } else if (sk.kind === 'cavalry') {
+    // 张辽·铁骑冲锋（2026-12-26 用户第 2 条裁决）：沿主目标所在直线冲锋，撞到的每个敌人受 pct% 攻击力（纯百分比，不乘攻速），
+    // 眩晕 ticks 帧（1 秒），并击退 knock 毫格（1.2 格）。第一个敌人在 270ms 被撞到，之后每 70ms 一个。
+    // 2026-12-27：沿「施放者 → 主目标」这条直线冲锋（直线穿透判定与普攻同一口径），斜角主目标也能打到
+    list = main ? this.straightLineList(B, c.x, c.y, st.range, udef.lane || 500, main) : [];
+    any = list.length > 0;
+    var cvDmg = sk.pct ? pctDmg(sk.pct) : 0, cvG = G;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(270 + idx * 70, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, true);
+          if (cvDmg) self.hit(B, en, cvDmg, u, st);
+          if (en.hp <= 0 || en.gone) return;
+          self.stunEnemy(B, en, sk.ticks);
+          if (sk.knock) self.knockBack(B, en, sk.knock, cvG);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'wushuang') {
+    // 2026-12-26 吕布·无双连招（77 号 v3）：三道戟月（320/520/720ms）各 pct% 攻击力打全场敌人；
+    // 760ms 斩杀判定——三段后血量低于 execPct% 的敌人直接击杀
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var wsDmg = pctDmg(sk.pct), wsList = list.slice(), wsExec = sk.execPct || 50, wsAt = [320, 520, 720], wsI;
+    for (wsI = 0; wsI < 3; wsI++) {
+      (function (seg) {
+        sch(wsAt[seg], function () {
+          var k, en;
+          for (k = 0; k < wsList.length; k++) {
+            en = wsList[k];
+            if (!en || en.hp <= 0 || en.gone) continue;
+            emitImpact(k, en, seg, true);
+            self.hit(B, en, wsDmg, u, st);
+          }
+        });
+      })(wsI);
+    }
+    sch(760, function () {
+      var k, en;
+      for (k = 0; k < wsList.length; k++) {
+        en = wsList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        if (en.hp * 100 < en.maxHp * wsExec) { emitImpact(k, en, 3, true); self.hit(B, en, en.hp, u, st); }
+      }
+    });
+  } else if (sk.kind === 'baiyi') {
+    // 吕蒙·白衣渡江：主目标（300ms）+ 沿路径跟在它身后的敌人（360/420ms），共 count 名，各 pct% 攻击力；
+    // 2026-12-27 优化（WD-143）：命中者减速 sk.slow% 持续 sk.slowTicks 帧（25% / 1.5 秒）——补功能性与稳定性
+    list = main ? [main].concat(this.behindOnPath(B, main, (sk.count || 3) - 1, 2000)) : [];
+    any = list.length > 0;
+    var byDmg = pctDmg(sk.pct), byList = list.slice(), bySlow = sk.slow || 0, bySlowT = sk.slowTicks || 30;
+    for (i = 0; i < byList.length; i++) {
+      (function (idx, en) {
+        sch(300 + idx * 60, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, true);
+          self.hit(B, en, byDmg, u, st);
+          if (bySlow && en.hp > 0 && !en.gone) {
+            if (bySlowT > en.slowTicks) en.slowTicks = bySlowT;
+            if (bySlow > (en.slowPct || 0)) en.slowPct = bySlow;
+          }
+        });
+      })(i, byList[i]);
+    }
+  } else if (sk.kind === 'changqu') {
+    // 李典·长驱直入：主目标 220%（460ms）+ 沿路径身后 2 格内两名 130%（490/530ms）；中枪者 vulnTicks 帧内受伤 +vuln%
+    list = main ? [main].concat(this.behindOnPath(B, main, sk.count2 || 2, sk.behind || 2000)) : [];
+    any = list.length > 0;
+    var cqList = list.slice(), cqD1 = pctDmg(sk.pct), cqD2 = pctDmg(sk.pct2), cqV = sk.vuln || 20, cqVT = sk.vulnTicks || 60;
+    for (i = 0; i < cqList.length; i++) {
+      (function (idx, en) {
+        sch(idx === 0 ? 460 : 460 + idx * 30, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, idx === 0);
+          self.hit(B, en, idx === 0 ? cqD1 : cqD2, u, st);
+          if (en.hp > 0 && !en.gone && cqVT > (en.vuln || 0)) { en.vuln = cqVT; en.vulnPct = cqV; }
+        });
+      })(i, cqList[i]);
+    }
+  } else if (sk.kind === 'kurou') {
+    // 黄盖·苦肉火计：主目标与沿路径身后 2 格内的敌人各 pct% 攻击力（620ms），之后每秒灼烧 burnPct% 攻击力，共 burnTicks 帧
+    list = main ? [main].concat(this.behindOnPath(B, main, 99, sk.behind || 2000)) : [];
+    any = list.length > 0;
+    var krList = list.slice(), krDmg = pctDmg(sk.pct);
+    var krBurn = Math.max(1, Math.floor(st.dmg * (sk.burnPct || 30) / 100)), krTicks = sk.burnTicks || 60;
+    sch(620, function () {
+      var k, en;
+      for (k = 0; k < krList.length; k++) {
+        en = krList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, k, true);
+        self.hit(B, en, krDmg, u, st);
+        if (en.hp > 0 && !en.gone) en.pctBurn = { ticks: krTicks, dmg: Math.max(krBurn, en.pctBurn ? en.pctBurn.dmg : 0), srcId: u.id };
+      }
+    });
+  } else if (sk.kind === 'yanren') {
+    // 张苞·燕人三连刺：主目标连刺三下（260/420/580ms），每下 pct% 攻击力（平衡基准：合计 300%）
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var yrEn = main, yrDmg = pctDmg(sk.pct), yrN = sk.hits || 3, yrI;
+    for (yrI = 0; yrI < yrN; yrI++) {
+      (function (seg) {
+        sch(260 + seg * 160, function () {
+          if (!yrEn || yrEn.hp <= 0 || yrEn.gone) return;
+          emitImpact(0, yrEn, seg, seg === yrN - 1);
+          self.hit(B, yrEn, yrDmg, u, st);
+        });
+      })(yrI);
+    }
+  } else if (sk.kind === 'qiaobian') {
+    // 张郃·巧变回马枪：去程 140%（360ms）；回程 540ms 扫到同一直线上的其他敌人 80%；620ms 再命中主目标 80%
+    // 2026-12-27：回马枪沿「施放者 → 主目标」直线扫（与普攻同口径），斜角主目标也能命中
+    var qbAll = main ? this.straightLineList(B, c.x, c.y, st.range, udef.lane || 500, main) : [];
+    list = [];
+    if (main) { list.push(main); for (i = 0; i < qbAll.length; i++) if (qbAll[i] !== main) list.push(qbAll[i]); }
+    any = list.length > 0;
+    var qbEn = main, qbD1 = pctDmg(sk.pct), qbD2 = pctDmg(sk.pct2), qbOthers = qbAll.slice(), qbI;
+    sch(360, function () {
+      if (!qbEn || qbEn.hp <= 0 || qbEn.gone) return;
+      emitImpact(0, qbEn, 0, true);
+      self.hit(B, qbEn, qbD1, u, st);
+    });
+    for (qbI = 0; qbI < qbOthers.length; qbI++) {
+      (function (idx, en) {
+        sch(540, function () {
+          if (!en || en.hp <= 0 || en.gone || en === qbEn) return;
+          emitImpact(idx + 1, en, 1, false);
+          self.hit(B, en, qbD2, u, st);
+        });
+      })(qbI, qbOthers[qbI]);
+    }
+    sch(620, function () {
+      if (!qbEn || qbEn.hp <= 0 || qbEn.gone) return;
+      emitImpact(0, qbEn, 2, true);
+      self.hit(B, qbEn, qbD2, u, st);
+    });
+  } else if (sk.kind === 'pojun') {
+    // 关平·破军震地：主目标 110%（420ms）+ 它周围 radius 内的敌人各 110%（440ms）；被震到的敌人退 knock 毫格（WD-143：0.5 格）
+    others = main ? this.around(B, main, sk.radius || 1500) : [];
+    list = [];
+    if (main) { list.push(main); for (i = 0; i < others.length; i++) if (others[i] !== main) list.push(others[i]); }
+    any = list.length > 0;
+    var pjList = list.slice(), pjDmg = pctDmg(sk.pct), pjKnock = sk.knock || 300, pjG = G;
+    sch(420, function () {
+      if (!main || main.hp <= 0 || main.gone) return;
+      emitImpact(0, main, 0, true);
+      self.hit(B, main, pjDmg, u, st);
+      self.knockBack(B, main, pjKnock, pjG);
+    });
+    sch(440, function () {
+      var k, en;
+      for (k = 1; k < pjList.length; k++) {
+        en = pjList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, 1, false);
+        self.hit(B, en, pjDmg, u, st);
+        self.knockBack(B, en, pjKnock, pjG);
+      }
+    });
+  } else if (sk.kind === 'huxiao') {
+    // 关兴·虎啸锁喉：主目标 200% 攻击力（380ms）+ 眩晕 ticks 帧（0.6 秒）
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var hxEn = main, hxDmg = pctDmg(sk.pct), hxTicks = sk.ticks || 12;
+    sch(380, function () {
+      if (!hxEn || hxEn.hp <= 0 || hxEn.gone) return;
+      emitImpact(0, hxEn, -1, true);
+      self.hit(B, hxEn, hxDmg, u, st);
+      if (hxEn.hp > 0 && !hxEn.gone) self.stunEnemy(B, hxEn, hxTicks);
+    });
+  } else if (sk.kind === 'gongxin') {
+    // 马谡·攻心：主目标从 360ms 起转身，沿路径倒退 cells 毫格、ticks 帧内走完；不造成伤害；
+    // 2026-12-27 优化（WD-143）：被攻心者 vulnTicks 帧内受伤 +vuln%（20% / 3 秒），强化功能定位
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var gxEn = main, gxV = sk.vuln || 0, gxVT = sk.vulnTicks || 60;
+    sch(360, function () {
+      if (!gxEn || gxEn.hp <= 0 || gxEn.gone) return;
+      emitImpact(0, gxEn, -1, false);
+      gxEn.retreat = { left: sk.cells || 1200, ticks: sk.ticks || 20 };
+      if (gxV && gxEn.hp > 0 && !gxEn.gone) {
+        if (gxVT > (gxEn.vuln || 0)) { gxEn.vuln = gxVT; gxEn.vulnPct = Math.max(gxV, gxEn.vulnPct || 0); }
+      }
+    });
+  } else if (sk.kind === 'jianyu') {
+    // 黄祖·箭雨：射程内最前 count 名敌人（380ms 起每 60ms 一个）各 pct% 攻击力
+    list = this.inRange(B, c, st.range).slice(0, sk.count || 4);
+    any = list.length > 0;
+    var jyDmg = pctDmg(sk.pct);
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(380 + idx * 60, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, idx === 0);
+          self.hit(B, en, jyDmg, u, st);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'lianzhu') {
+    // 马忠·连珠箭：主目标连射四箭（300/400/500/600ms）各 pct% 攻击力；最后一箭后减速 slow% 持续 slowTicks 帧
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var lzEn = main, lzDmg = pctDmg(sk.pct), lzN = sk.hits || 4, lzI;
+    for (lzI = 0; lzI < lzN; lzI++) {
+      (function (seg) {
+        sch(300 + seg * 100, function () {
+          if (!lzEn || lzEn.hp <= 0 || lzEn.gone) return;
+          emitImpact(0, lzEn, seg, seg === lzN - 1);
+          self.hit(B, lzEn, lzDmg, u, st);
+          if (seg === lzN - 1 && lzEn.hp > 0 && !lzEn.gone) {
+            if ((sk.slowTicks || 20) > lzEn.slowTicks) lzEn.slowTicks = sk.slowTicks || 20;
+            if ((sk.slow || 20) > (lzEn.slowPct || 0)) lzEn.slowPct = sk.slow || 20;
+          }
+        });
+      })(lzI);
+    }
+  } else if (sk.kind === 'heavy') {
+    // 绿装重击（铁枪 / 长刀 / 铁刀，工作默认）：普攻命中后追加 pct% 攻击力
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var hvEn = main, hvDmg = pctDmg(sk.pct);
+    sch(gMs, function () {
+      if (!hvEn || hvEn.hp <= 0 || hvEn.gone) return;
+      emitImpact(0, hvEn, -1, true);
+      self.hit(B, hvEn, hvDmg, u, st);
+    });
+  } else if (sk.kind === 'pierceBack') {
+    // 长枪（工作默认）：枪影继续钉中沿路径跟在主目标身后的 1 名敌人，pct% 攻击力
+    list = this.behindOnPath(B, main, 1, 1500);
+    any = list.length > 0;
+    var pbDmg = pctDmg(sk.pct);
+    (function (en) {
+      sch(gMs + 80, function () {
+        if (!en || en.hp <= 0 || en.gone) return;
+        emitImpact(0, en, -1, false);
+        self.hit(B, en, pbDmg, u, st);
+      });
+    })(list[0]);
+  } else if (sk.kind === 'swordart') {
+    // 剑类通用（原版：每攻击十次触发君子剑或小人剑效果，没写数字——数字是工作默认，用户 2026-12-26 第 3 条裁决）：
+    //   君子剑 = 目标及其周围 1 格内敌人各 100% 攻击力（300 / 340ms）；
+    //   小人剑 = 目标 200% 攻击力并减速 30% 持续 2 秒（320ms）。
+    // mode 固定一式（长剑 / 铁剑 / 黄盖专属）；both 两式同时（吕蒙专属）；其余每次 50/50（确定性掷点）。
+    var saMode = sk.mode || (sk.both ? 'both' : (this.rollPct(B, u, 50, 77) ? 'junzi' : 'xiaoren'));
+    var saJ = pctDmg(100), saX = pctDmg(sk.pct || 200);
+    others = (saMode === 'junzi' || saMode === 'both') && main ? this.around(B, main, 1000) : [];
+    list = main ? [main] : [];
+    for (i = 0; i < others.length; i++) if (others[i] !== main) list.push(others[i]);
+    any = list.length > 0;
+    var saList = list.slice(), saPct = sk.pct || 200;
+    if (saMode === 'junzi' || saMode === 'both') {
+      sch(gMs, function () {
+        if (!main || main.hp <= 0 || main.gone) return;
+        emitImpact(0, main, 0, true);
+        self.hit(B, main, saJ, u, st);
+      });
+      sch(gMs + 40, function () {
+        var k, en;
+        for (k = 1; k < saList.length; k++) {
+          en = saList[k];
+          if (!en || en.hp <= 0 || en.gone) continue;
+          emitImpact(k, en, 1, false);
+          self.hit(B, en, saJ, u, st);
+        }
+      });
+    }
+    if (saMode === 'xiaoren' || saMode === 'both') {
+      sch(gMs + (saMode === 'both' ? 220 : 0), function () {
+        if (!main || main.hp <= 0 || main.gone) return;
+        emitImpact(0, main, saMode === 'both' ? 2 : 0, true);
+        self.hit(B, main, saX, u, st);
+        if (main.hp > 0 && !main.gone) {
+          if (40 > main.slowTicks) main.slowTicks = 40;
+          if (30 > (main.slowPct || 0)) main.slowPct = 30;
+        }
+      });
+    }
+    emitCount = saMode === 'both' ? 2 : 1;
+    extra = { mode: saMode, pct: saPct };
+  } else if (sk.kind === 'langhao') {
+    // 狼牙棒·狼嚎 / 虎啸战刀·虎啸：200ms 后，出手点周围 radius 内的友军攻速 +spd%（典韦专属再加攻击、自己也算），持续 ticks 帧
+    var lhAllies = this.alliesAround(B, u, sk.radius || 1500, !!sk.self), lhPts = [];
+    list = [];
+    any = lhAllies.length > 0;
+    for (i = 0; i < lhAllies.length; i++) {
+      (function (a) { var ac = unitCenter(self.map, a); lhPts.push([ac.x, ac.y]); })(lhAllies[i]);
+    }
+    extra = { ally: lhPts, radius: sk.radius || 1500 };
+    sch(200, function () {
+      var k;
+      // 2026-12-28 审查连带修复：atk 加成只给施放者本人（典韦），其他友军只加攻速（刀兵基础攻击提到 6 后暴露了这个问题）
+      for (k = 0; k < lhAllies.length; k++) self.applyBuff(lhAllies[k], sk.spd || 20, lhAllies[k] === u ? (sk.atk || 0) : 0, sk.ticks || 200);
+    });
+  } else if (sk.kind === 'feiqiang') {
+    // 龙胆亮银枪（赵云以外的人装备）：召唤飞枪，场上每个敌人各受 pct% 攻击力（400ms 起每 60ms 一支）
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var fqDmg = pctDmg(sk.pct);
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(400 + idx * 60, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, fqDmg, u, st);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'eagle') {
+    // 射雕弓：老鹰从主目标位置沿敌军来路飞 range 毫格，碰到的每个敌人受 pct% 攻击力（560ms 起每 230ms 一个）
+    // 主目标身前（更靠近斗）最多容半格，再往前的不算
+    list = [];
+    if (main) {
+      for (i = 0; i < B.enemies.length; i++) {
+        e = B.enemies[i];
+        if (!e || e.hp <= 0 || e.gone) continue;
+        if (e.dist <= main.dist + 250 && e.dist >= main.dist - (sk.range || 3000)) list.push(e);
+      }
+      list.sort(function (a, b) { return a.dist === b.dist ? a.id - b.id : b.dist - a.dist; });
+    }
+    any = list.length > 0;
+    var egDmg = pctDmg(sk.pct);
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(560 + idx * 230, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, egDmg, u, st);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'firedragon') {
+    // 铁胎弓：火龙点燃主目标前方 cells 格路径，持续 ticks 帧；站在火里的敌人每秒受 dpsPct% 攻击力灼烧（见 updateFireZones）
+    list = [];
+    any = false;
+    if (main) {
+      var fdPath = this.map.paths[B.idx], fdTotal = this.map.pathLen[B.idx];
+      var fdD0 = main.dist - 500, fdD1 = main.dist + (sk.cells || 2) * 1000 - 500;
+      var fdP0 = pathPointAtDist(fdPath, fdTotal, Math.max(0, fdD0)), fdP1 = pathPointAtDist(fdPath, fdTotal, Math.min(fdTotal, fdD1));
+      B.fireZones = B.fireZones || [];
+      B.fireZones.push({ d0: fdD0, d1: fdD1, ticks: sk.ticks || 60, age: 0, dps: pctDmg(sk.dpsPct), srcId: u.id,
+        x1: fdP0.x, y1: fdP0.y, x2: fdP1.x, y2: fdP1.y });
+      any = true;
+      this.emit({ t: 'firezone', b: B.idx, x1: fdP0.x, y1: fdP0.y, x2: fdP1.x, y2: fdP1.y, c: u.cell, heroId: u.hero || '', dur: (sk.ticks || 60) * 50 });
+    }
+  } else if (sk.kind === 'ricochet') {
+    // 霸王弓：箭弹向主目标周围 radius 内的另一名敌人，pct% 攻击力（命中 180ms 后弹射）
+    // 2026-12-27：多个候选时优先弹「范围内最靠前」（路径进度 dist 最大，并列取先出场 id 小）——
+    // 原设计只写“另一名敌人”，未指定筛选；统一按最靠前口径，见 20 号 WD-144。
+    others = main ? this.around(B, main, sk.radius || 1500) : [];
+    var rcOther = null;
+    for (i = 0; i < others.length; i++) {
+      if (others[i] !== main && (!rcOther || others[i].dist > rcOther.dist)) rcOther = others[i];
+    }
+    list = rcOther ? [rcOther] : [];
+    any = list.length > 0;
+    var rcDmg = pctDmg(sk.pct);
+    (function (en) {
+      sch(gMs + 180, function () {
+        if (!en || en.hp <= 0 || en.gone) return;
+        emitImpact(0, en, -1, false);
+        self.hit(B, en, rcDmg, u, st);
+      });
+    })(list[0]);
+  } else if (sk.kind === 'meteor') {
+    // 七星刀·流星雨：主目标（300ms）与它周围 radius 内的敌人（340ms）各受 pct% 攻击力
+    others = main ? this.around(B, main, sk.radius || 1500) : [];
+    list = main ? [main] : [];
+    for (i = 0; i < others.length; i++) if (others[i] !== main) list.push(others[i]);
+    any = list.length > 0;
+    var mtDmg = pctDmg(sk.pct), mtList = list.slice();
+    sch(gMs, function () {
+      if (!main || main.hp <= 0 || main.gone) return;
+      emitImpact(0, main, 0, true);
+      self.hit(B, main, mtDmg, u, st);
+    });
+    sch(gMs + 40, function () {
+      var k, en;
+      for (k = 1; k < mtList.length; k++) {
+        en = mtList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, 1, false);
+        self.hit(B, en, mtDmg, u, st);
+      }
+    });
+  } else if (sk.kind === 'hutou') {
+    // 虎头湛金枪（马超以外的人装备）：首次打到某单位时 20% 几率，3 个枪阵共 pct% 攻击力并眩晕 ticks 帧
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var htEn = main, htDmg = pctDmg(sk.pct), htTicks = sk.ticks || 10;
+    sch(gMs, function () {
+      if (!htEn || htEn.hp <= 0 || htEn.gone) return;
+      emitImpact(0, htEn, -1, true);
+      self.hit(B, htEn, htDmg, u, st);
+      if (htEn.hp > 0 && !htEn.gone) self.stunEnemy(B, htEn, htTicks);
+    });
+  } else if (sk.kind === 'gouliao') {
+    // 钩镰枪：跌倒 = 眩晕 ticks 帧（将 / Boss 减半）；张辽专属（pull）跌倒后 40ms 再被钩镰往回拖 pull 毫格
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var glEn = main, glTicks = (main && main.boss && sk.bossTicks) ? sk.bossTicks : sk.ticks, glPull = sk.pull || 0;
+    sch(gMs, function () {
+      if (!glEn || glEn.hp <= 0 || glEn.gone) return;
+      emitImpact(0, glEn, -1, true);
+      self.stunEnemy(B, glEn, glTicks, !!(glEn.boss && sk.bossTicks));
+    });
+    if (glPull) {
+      sch(gMs + 40, function () { self.knockBack(B, glEn, glPull, G); });
+    }
+  } else if (sk.kind === 'goldHit') {
+    // 古锭刀：首次打到某个单位得 1 馒头（原版"1 金币"）
+    list = main ? [main] : [];
+    any = list.length > 0;
+    if (any) { B.gold++; this.emit({ t: 'bun', b: B.idx, c: u.cell }); }
+  } else if (sk.kind === 'lihua') {
+    // 梨花枪：击杀敌人后飞出 count 朵梨花（660ms 起每 55ms 一朵），每朵 pct% 攻击力。
+    // 基础版"随机打 8 个敌人"用对局种子排顺序（任何设备结果一致）；李典专属（front）追踪最靠前的 8 名；敌人不够时多余的消散。
+    var lhAlive = this.inRange(B, c, 99999);
+    list = sk.front ? lhAlive.slice(0, sk.count || 8) : this.seedPick(B, lhAlive, sk.count || 8, 79);
+    any = list.length > 0;
+    var lhDmg = pctDmg(sk.pct);
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(660 + idx * 55, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, lhDmg, u, st);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'dugu') {
+    // 独孤九剑：每次击杀召唤一柄飞剑沿路径穿行，碰到的每个敌人受 pct% 攻击力（200ms 起每 60ms 一个）；
+    // 累计 maxFly 柄后进入 cdTicks 帧冷却，冷却期间不再触发（见 applyKillProc / afterAttack）
+    u.duguFly = (u.duguFly || 0) + 1;
+    if (u.duguFly >= (sk.maxFly || 9)) { u.duguFly = 0; u.duguCd = sk.cdTicks || 200; }
+    list = this.inRange(B, c, 99999);
+    any = list.length > 0;
+    var dgDmg = pctDmg(sk.pct);
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(200 + idx * 60, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, dgDmg, u, st);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'firevolley') {
+    // 诸葛连弩：每射击 10 次连射 count 支火箭，分给射程内最靠前的敌人（每名最多 perTarget 支），每支 pct% 攻击力并灼烧 2 秒
+    // 灼烧数字原版没写：每秒 10% 攻击力、共 2 秒（工作默认）
+    var fvTargets = this.inRange(B, c, st.range), fvPlan = [], fvLeft = sk.count || 10, fvJ, fvT, fvAt;
+    for (fvJ = 0; fvJ < fvTargets.length && fvLeft > 0; fvJ++) {
+      for (fvT = 0; fvT < (sk.perTarget || 3) && fvLeft > 0; fvT++) { fvPlan.push(fvTargets[fvJ]); fvLeft--; }
+    }
+    list = [];
+    for (fvJ = 0; fvJ < fvPlan.length; fvJ++) if (list.indexOf(fvPlan[fvJ]) < 0) list.push(fvPlan[fvJ]);
+    any = list.length > 0;
+    var fvDmg = pctDmg(sk.pct), fvBurn = Math.max(1, Math.floor(st.dmg * 10 / 100)), fvTicks = sk.burnTicks || 40;
+    for (fvJ = 0; fvJ < fvPlan.length; fvJ++) {
+      (function (idx, en, li) {
+        sch(gMs + idx * 45, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(li, en, idx, false);
+          self.hit(B, en, fvDmg, u, st);
+          if (en.hp > 0 && !en.gone) en.pctBurn = { ticks: fvTicks, dmg: Math.max(fvBurn, en.pctBurn ? en.pctBurn.dmg : 0), srcId: u.id };
+        });
+      })(fvJ, fvPlan[fvJ], list.indexOf(fvPlan[fvJ]));
+    }
+  } else if (sk.kind === 'bladeWave') {
+    // 三尖刀·刀气：同一直线 range 内的敌人各受 pct% 攻击力
+    // 2026-12-27：刀气沿「施放者 → 主目标」直线贯穿（与普攻同口径）
+    list = main ? this.straightLineList(B, c.x, c.y, sk.range || 2000, udef.lane || 500, main) : [];
+    any = list.length > 0;
+    var bwDmg = pctDmg(sk.pct), bwList = list.slice();
+    sch(gMs, function () {
+      var k, en;
+      for (k = 0; k < bwList.length; k++) {
+        en = bwList[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, -1, false);
+        self.hit(B, en, bwDmg, u, st);
+      }
+    });
+  } else if (sk.kind === 'tiaoshuai') {
+    // 方天画戟·挑摔：这一击对目标追加 mult × 100% 攻击力（合上普攻共 5 倍）；170ms 后落地，周围 radius 内敌人被砸倒 ticks 帧。
+    // 吕布专属（selfTrip）：被挑起的敌人自己也砸倒
+    list = main ? [main] : [];
+    any = list.length > 0;
+    var tsEn = main, tsDmg = pctDmg((sk.mult || 4) * 100), tsTicks = sk.ticks || 10;
+    sch(gMs, function () {
+      if (!tsEn || tsEn.hp <= 0 || tsEn.gone) return;
+      emitImpact(0, tsEn, -1, true);
+      self.hit(B, tsEn, tsDmg, u, st);
+    });
+    sch(gMs + 170, function () {
+      var k, en, ring = self.around(B, tsEn, sk.radius || 1000);
+      for (k = 0; k < ring.length; k++) {
+        en = ring[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        if (en === tsEn && !sk.selfTrip) continue;
+        emitImpact(0, en, 1, false);
+        self.stunEnemy(B, en, tsTicks);
+      }
+    });
+  } else if (sk.kind === 'roar') {
+    // 张飞/关平·大喝：砸晕一圈敌人 2 秒，不附带攻击特效（不改血量）
+    list = this.around(B, c, sk.radius || 1600);
+    any = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(skillHitMs('roar'), function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, -1, false);
+          self.stunEnemy(B, en, sk.ticks);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'leapslash') {
+    // 关羽/张翼·跳斩：触发后「接下来 turns 次攻击都是跳斩」，本次主伤害在 300ms 落下时结算
+    list = this.pickTargets(B, u, udef, st);
+    any = list.length > 0;
+    sch(skillHitMs('leapslash'), function () {
+      var k, j, en, splash, e0;
+      for (k = 0; k < list.length; k++) {
+        e0 = list[k];
+        if (!e0 || e0.hp <= 0 || e0.gone) continue;
+        emitImpact(k, e0, -1, true);
+        self.hit(B, e0, st.dmg * (sk.mult || 2), u);
+        splash = self.around(B, e0, 1000);
+        for (j = 0; j < splash.length; j++) {
+          if (splash[j] !== e0) self.hit(B, splash[j], Math.max(1, Math.floor(st.dmg / 2)), u);
+        }
+        if (sk.knock) self.knockBack(B, e0, sk.knock, G);
+      }
+    });
+    // 剩余持续次数（整数状态，随单位存续；每次普通攻击消耗 1 次）
+    u.leapN = Math.max(0, (sk.turns || 3) - 1);
+  } else if (sk.kind === 'rocket') {
+    // 黄忠·火箭烈：全屏火箭雨 + 击退 + 灼烧，每支 340+80*i ms 落地
+    list = this.inRange(B, c, 99999).slice(0, sk.count || 6);
+    any = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(skillHitMs('rocket') + idx * 80, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, st.dmg, u);
+          if (sk.burn && sk.burn > en.burn) en.burn = sk.burn;
+          if (sk.knock) self.knockBack(B, en, sk.knock, G);
+        });
+      })(i, list[i]);
+    }
+  } else if (sk.kind === 'holy') {
+    // 刘备·圣剑：范围伤害 + 击倒（眩晕）
+    list = this.around(B, c, sk.radius || 1600);
+    any = list.length > 0;
+    sch(skillHitMs('holy'), function () {
+      var k, en;
+      for (k = 0; k < list.length; k++) {
+        en = list[k];
+        if (!en || en.hp <= 0 || en.gone) continue;
+        emitImpact(k, en, -1, true);
+        self.hit(B, en, st.dmg * 2, u);
+        self.stunEnemy(B, en, sk.ticks);
+      }
+    });
+  } else if (sk.kind === 'swordrain') {
+    // 黄祖·箭雨：中范围数波细箭，每支 280+90*i ms 落下，无火无击退
+    list = this.inRange(B, c, st.range).slice(0, sk.count || 5);
+    any = list.length > 0;
+    for (i = 0; i < list.length; i++) {
+      (function (idx, en) {
+        sch(skillHitMs('swordrain') + idx * 90, function () {
+          if (!en || en.hp <= 0 || en.gone) return;
+          emitImpact(idx, en, idx, false);
+          self.hit(B, en, st.dmg, u);
+        });
+      })(i, list[i]);
+    }
   }
   if (any) {
-    if (list) for (i = 0; i < list.length; i++) pts.push([list[i].x, list[i].y]);
-    this.emit({ t: 'skill', b: B.idx, k: sk.kind, x: c.x, y: c.y, hero: heroName, pts: pts });
+    if (list) for (i = 0; i < list.length; i++) { pts.push([list[i].x, list[i].y]); ids.push(list[i].id); }
+    // v0.6.11 起带 weapon（武器 id，画面按武器类别出轮廓）与 count（飞枪/剑阵数量）；
+    // v0.6.12 再补只读 c（攻击者所在格）、unitKind、unitType（决定字骨架/神兵位发射源）。
+    // v0.6.18 补 heroId，供表现层按武将 ID 选择逐将分镜。
+    // v0.6.23 补 fx（出手编号）与 ids（目标 id 列表），表现层凭它们把命中反馈与对应动画对齐。
+    // 都不改变任何伤害/命中/冷却结果，只给画面和测试用。
+    var evSkill = {
+      t: 'skill', b: B.idx, k: sk.kind, x: c.x, y: c.y, hero: heroName, heroId: u.hero || '',
+      weapon: st.weaponId || '', count: emitCount || sk.count || 0, topN: sk.topN || 0, pts: pts, ids: ids, fx: fxId,
+      c: u.cell, unitKind: u.kind, unitType: u.type || '',
+      // 2026-12-26 v3：wp = 1 表示这是武器技能（画面做"轻一档"反馈，不清空液面）；ally/radius/mode 只给画面用
+      wp: isProc ? 1 : 0
+    };
+    if (extra) {
+      if (extra.ally) evSkill.ally = extra.ally;
+      if (extra.radius) evSkill.radius = extra.radius;
+      if (extra.mode) evSkill.mode = extra.mode;
+    }
+    if (sk.kind === 'guanjian') {
+      evSkill.dirX = gDirX; evSkill.dirY = gDirY; evSkill.range = gRange; evSkill.width = sk.width || 1000;
+    }
+    this.emit(evSkill);
   }
   return any;
+};
+
+// 2026-12-28 WD-173：硬控三道锁——波次抗性、控制中不可刷新、结束后长时间免疫；Boss 更抗控。
+Battle.prototype.ccDurationFor = function (B, e, ticks, rawBossTicks) {
+  var W = this.cfg.enemies.WAVES, w = B.wave, pct;
+  if (w >= W.ccImmuneWave) return 0;
+  if (e.boss && w >= W.bossImmuneWave) return 0;
+  if (w >= 26) pct = 25; else if (w >= 21) pct = 50; else if (w >= 11) pct = 75; else pct = 100;
+  if (e.boss && !rawBossTicks) pct = Math.floor(pct * W.bossCcPct / 100);
+  return Math.max(1, Math.floor((ticks || 0) * pct / 100));
+};
+Battle.prototype.ccImmFor = function (B) {
+  var W = this.cfg.enemies.WAVES;
+  if (B.wave >= 26) return W.ccImmHighTicks;
+  if (B.wave >= 21) return W.ccImmMidTicks;
+  return W.ccImmTicks;
+};
+Battle.prototype.ccBlocked = function (B, e) {
+  if (!e || e.hp <= 0 || e.gone) return true;
+  if ((e.rushTicks || 0) > 0) return true;
+  if ((e.ccImm || 0) > 0) return true;
+  if ((e.stun || 0) > 0 || (e.freeze || 0) > 0) return true;   // 控制中不可刷新/续控
+  return false;
+};
+Battle.prototype.stunEnemy = function (B, e, ticks, rawBossTicks) {
+  if (this.ccBlocked(B, e)) return 0;
+  var dur = this.ccDurationFor(B, e, ticks, rawBossTicks);
+  if (dur <= 0) return 0;
+  if (dur > (e.stun || 0)) e.stun = dur;
+  e.ccImm = Math.max(e.ccImm || 0, dur + this.ccImmFor(B));
+  return dur;
+};
+Battle.prototype.freezeEnemy = function (B, e, ticks) {
+  if (this.ccBlocked(B, e)) return 0;
+  var dur = this.ccDurationFor(B, e, ticks);
+  if (dur <= 0) return 0;
+  if (dur > (e.freeze || 0)) e.freeze = dur;
+  e.ccImm = Math.max(e.ccImm || 0, dur + this.ccImmFor(B));
+  return dur;
+};
+// 把敌人沿路径往回推 cells 毫格；guard 帧内不再被连续推，且连续击退会递减：100%→50%→25%→0。
+Battle.prototype.knockBack = function (B, e, cells, guard) {
+  if (!e || e.hp <= 0 || e.gone || e.guard > 0 || !cells || (e.rushTicks || 0) > 0) return;
+  var W = this.cfg.enemies.WAVES, steps = W.knockDiminish || [100, 50, 25];
+  if (e.knockResAt && this.tick - e.knockResAt > (W.knockResetTicks || 240)) e.knockRes = 0;
+  var idx = e.knockRes || 0;
+  // 第 4 次起为 0：连续挨推超过档位数就不再后退，避免被推得走不动
+  var pct = idx < steps.length ? (steps[idx] || 0) : 0;
+  e.knockRes = idx + 1;
+  e.knockResAt = this.tick;
+  e.guard = guard || W.knockGuardTicks;
+  var actual = Math.floor(cells * pct / 100);
+  if (actual > 0) e.dist = Math.max(0, e.dist - actual);
+  this.placeEnemy(B, e);
+};
+
+// 用"对局种子 + 敌人 id + 当前帧"给敌人排一个确定性的"随机"顺序，取前 n 名（任何设备结果一致，不碰设备随机数）。
+Battle.prototype.seedPick = function (B, arr, n, salt) {
+  var keyed = [], out = [], i;
+  for (i = 0; i < arr.length; i++) keyed.push({ e: arr[i], k: mix(this.seed, arr[i].id * 131 + salt, this.tick) });
+  keyed.sort(function (a, b) { return a.k === b.k ? a.e.id - b.e.id : a.k - b.k; });
+  for (i = 0; i < keyed.length && i < n; i++) out.push(keyed[i].e);
+  return out;
+};
+
+// 马谡「攻心」：敌人转身沿路径倒退，每帧走 left/ticks，走完为止；倒退期间不往前走。
+// 2026-12-27 弩兵重弩击退：沿真实路径逐帧滑退（约 200ms / 4 帧走完，和攻心「逐帧倒退」同一套表现），
+// 最终 dist 严格等于 max(0, 原 dist - cells)；防连退 guard 用全局 knockGuardTicks（100 帧 = 5 秒）。
+Battle.prototype.nuKnock = function (B, e, cells) {
+  if (!e || e.hp <= 0 || e.gone || e.guard > 0 || !cells || (e.rushTicks || 0) > 0) return;
+  var W = this.cfg.enemies.WAVES, steps = W.knockDiminish || [100, 50, 25];
+  if (e.knockResAt && this.tick - e.knockResAt > (W.knockResetTicks || 240)) e.knockRes = 0;
+  var idx = e.knockRes || 0;
+  var pct = idx < steps.length ? (steps[idx] || 0) : 0;
+  e.knockRes = idx + 1;
+  e.knockResAt = this.tick;
+  var d0 = e.dist, target = Math.max(0, d0 - Math.floor(cells * pct / 100));
+  if (target >= d0) return;
+  e.retreat = { left: d0 - target, ticks: 4 };
+  e.guard = W.knockGuardTicks;
+};
+Battle.prototype.retreatEnemy = function (B, e) {
+  var r = e.retreat, step;
+  if (!r) return;
+  r.ticks--;
+  step = r.ticks <= 0 ? r.left : Math.floor(r.left / r.ticks);
+  if (step > r.left) step = r.left;
+  r.left -= step;
+  e.dist = Math.max(0, e.dist - step);
+  if (r.ticks <= 0) e.retreat = null;
+  this.placeEnemy(B, e);
+};
+
+// 铁胎弓「火龙」留下的燃烧路径：每秒（20 帧）对站在火里的敌人结算一次灼烧，到时间熄灭。
+Battle.prototype.updateFireZones = function (B) {
+  var zs = B.fireZones, keep = [], i, z, k, e;
+  if (!zs || !zs.length) return;
+  for (i = 0; i < zs.length; i++) {
+    z = zs[i];
+    z.ticks--;
+    z.age++;
+    if (z.ticks > 0) keep.push(z);
+    if (z.age % 20 !== 12) continue;
+    for (k = 0; k < B.enemies.length; k++) {
+      e = B.enemies[k];
+      if (!e || e.hp <= 0 || e.gone) continue;
+      if (e.dist < z.d0 || e.dist > z.d1) continue;
+      this.hit(B, e, z.dps, this.unitById(B, z.srcId));
+    }
+  }
+  B.fireZones = keep;
 };
 
 Battle.prototype.inRange = function (B, c, range) {
@@ -1290,12 +5253,17 @@ Battle.prototype.inRange = function (B, c, range) {
   return list;
 };
 
-Battle.prototype.gainExp = function (B, hero) {
-  var def = this.cfg.units.HEROES[hero.hero], need;
-  if (hero.level >= this.cfg.units.heroMaxLevel[def.quality]) return;
-  hero.exp++;
-  need = this.cfg.units.heroExpStep * hero.level;
-  if (hero.exp >= need) {
+// 2026-12-27 用户第 4 条：升级进度参考原版——经验以 0.1 为最小单位（存整数：击杀 +10 = 1.0 经验、助攻 +1 = 0.1 经验）；
+// 从 N 级升到 N+1 级需 heroExpStep × 10 × N（= 10×N 点经验，Lv.1 升 Lv.2 需 10.0）；满级后不再累计。
+Battle.prototype.gainExp = function (B, hero, gain) {
+  var def = this.cfg.units.HEROES[hero.hero], need, maxLv;
+  if (!def) return;
+  maxLv = this.cfg.units.heroMaxLevel[def.quality];
+  if (hero.level >= maxLv) return;
+  hero.exp += (gain || EXP_KILL);
+  while (hero.level < maxLv) {
+    need = this.cfg.units.heroExpStep * 10 * hero.level;
+    if (hero.exp < need) break;
     hero.exp -= need;
     hero.level++;
     this.emit({ t: 'levelup', b: B.idx, c: hero.cell, hero: hero.hero, level: hero.level });
@@ -1305,6 +5273,29 @@ Battle.prototype.gainExp = function (B, hero) {
 Battle.prototype.checkEnd = function () {
   var d0 = this.boards[0].dead, d1 = this.boards[1].dead;
   if (d0 || d1) this.finish(d0 && d1 ? -1 : (d0 ? 1 : 0), 'hearts');
+};
+// 2026-12-28 WD-173：第 30 波天劫裁决——最多打到第 30 波必分胜负。
+Battle.prototype.checkFinalJudge = function () {
+  if (this.ended) return;
+  var W = this.cfg.enemies.WAVES, b0 = this.boards[0], b1 = this.boards[1];
+  var reach = false, i, B;
+  for (i = 0; i < 2; i++) {
+    B = this.boards[i];
+    if (B.wave < W.finalWave || B.dead) continue;
+    if (B.spawnLeft > 0 || B.bossLeft > 0) continue;
+    var alive = 0;
+    for (var k = 0; k < B.enemies.length; k++) if (B.enemies[k].hp > 0 && !B.enemies[k].gone) alive++;
+    if (alive === 0 || (B.finalJudgeTick && this.tick >= B.finalJudgeTick)) reach = true;
+  }
+  if (!reach) return;
+  // 裁决顺序：剩余心 → 击杀数 → 累计伤害 → 获得馒头 → 本局种子先手（绝不判平）
+  var w = 0, decided = false, keys = ['hearts', 'kills', 'dealt', 'earned'];
+  for (i = 0; i < keys.length && !decided; i++) {
+    var k0 = b0[keys[i]] || 0, k1 = b1[keys[i]] || 0;
+    if (k0 !== k1) { w = k0 > k1 ? 0 : 1; decided = true; }
+  }
+  if (!decided) w = (this.seed & 1);
+  this.finish(w, 'final');
 };
 
 Battle.prototype.finish = function (winner, reason) {
@@ -1342,7 +5333,7 @@ Battle.prototype.pickCell = function (b, cells, key, best) {
 
 // 校验和与回放
 Battle.prototype.checksum = function () {
-  var h = ck.fnvInt(ck.FNV_OFFSET, this.tick), b, i, u, it, e, B;
+  var h = ck.fnvInt(ck.FNV_OFFSET, this.tick), b, i, u, it, e, B, a;
   for (b = 0; b < this.boards.length; b++) {
     B = this.boards[b];
     h = ck.fnvInt(h, B.gold);
@@ -1350,14 +5341,41 @@ Battle.prototype.checksum = function () {
     h = ck.fnvInt(h, B.hearts);
     h = ck.fnvInt(h, B.kills);
     h = ck.fnvInt(h, B.wave);
+    h = ck.fnvInt(h, B.waveType ? this.cfg.enemies.ENEMY_TYPE_ORDER.indexOf(B.waveType) + 3 : -1);
     h = ck.fnvInt(h, B.spawnLeft * 2 + B.bossLeft);
     h = ck.fnvInt(h, B.spawnTick);
     h = ck.fnvInt(h, B.nextWaveTick);
     h = ck.fnvInt(h, B.bossCount);
     h = ck.fnvInt(h, B.trainLeft);
+    h = ck.fnvInt(h, B.hasteTicks * 131 + B.hastePct);
+    h = ck.fnvInt(h, B.thunderUsed ? 7 : 3);
+    // 2026-12-27 敌方技能状态（降雨/断粮/黄天/锁格/本波死亡与复活次数）
+    h = ck.fnvInt(h, (B.rainTicks || 0) * 131 + (B.rainPct || 0));
+    h = ck.fnvInt(h, (B.famineTicks || 0) * 17 + 3);
+    h = ck.fnvInt(h, (B.htTicks || 0) * 19 + (B.htPct || 0));
+    h = ck.fnvInt(h, (B.waveRevives || 0) + 7);
+    if (B.locked) {
+      for (var lc in B.locked) {
+        if (!B.locked[lc]) continue;
+        h = ck.fnvInt(h, parseInt(lc, 10) * 31 + B.locked[lc].ticks * 7 + (B.locked[lc].src || 0));
+      }
+    }
+    for (i = 0; i < (B.waveDead ? B.waveDead.length : 0); i++) {
+      var wd = B.waveDead[i];
+      h = ck.fnvInt(h, wd.level * 7 + wd.maxHp * 3 + (wd.revived ? 1 : 0) + 11);
+    }
+    for (i = 0; i < B.activeSkills.length; i++) {
+      u = B.activeSkills[i];
+      h = ck.fnvInt(h, u ? this.cfg.skills.ACTIVE_ORDER.indexOf(u.id) * 17 + u.level * 5 + u.cd : -7);
+    }
+    for (i = 0; i < B.passives.length; i++) {
+      u = B.passives[i];
+      h = ck.fnvInt(h, this.cfg.skills.PASSIVE_ORDER.indexOf(u.id) * 11 + u.level);
+    }
     h = ck.fnvInt(h, B.rng.s);
     h = ck.fnvInt(h, B.aiRng.s);
     for (var heroKey in B.heroWeapons) h = ck.fnvInt(h, this.cfg.units.HERO_ORDER.indexOf(heroKey) * 97 + this.cfg.units.WEAPON_ORDER.indexOf(B.heroWeapons[heroKey].d) * 7 + this.cfg.units.qualityOrder.indexOf(B.heroWeapons[heroKey].q) + 43);
+    for (var troopKey in B.troopWeapons) h = ck.fnvInt(h, this.cfg.units.TROOP_ORDER.indexOf(troopKey) * 89 + this.cfg.units.WEAPON_ORDER.indexOf(B.troopWeapons[troopKey].d) * 5 + this.cfg.units.qualityOrder.indexOf(B.troopWeapons[troopKey].q) + 57);
     for (i = 0; i < B.cells.length; i++) h = ck.fnvInt(h, B.cells[i]);
     for (i = 0; i < B.cellUnit.length; i++) {
       u = B.cellUnit[i];
@@ -1366,10 +5384,20 @@ Battle.prototype.checksum = function () {
       h = ck.fnvInt(h, u.level);
       h = ck.fnvInt(h, (u.ext || 1) * 2 + (u.dir || 0));
       h = ck.fnvInt(h, u.cd + u.id);
+      // 2026-12-27 小兵被敌方技能施加的状态（封印/混乱/眩晕/火攻）
+      h = ck.fnvInt(h, (u.seal ? 1 : 0) + (u.chaosTicks || 0) * 7 + (u.stunTicks || 0) * 131 + (u.fireTicks || 0) * 17 + (u.firePct || 0) * 3 + (u.hitPop || 0) * 29 + 5);
       if (u.kind === 'farmer') h = ck.fnvInt(h, u.timer);
       if (u.kind === 'hero') {
         h = ck.fnvInt(h, u.exp + 3); h = ck.fnvInt(h, u.hits + 7);
+        h = ck.fnvInt(h, (u.danqiTicks || 0) + 5);
+        h = ck.fnvInt(h, (u.longdanKills || 0) + 11);
+        h = ck.fnvInt(h, (u.judiHits || 0) + 13);
         if (u.weapon) h = ck.fnvInt(h, this.cfg.units.WEAPON_ORDER.indexOf(u.weapon) * 7 + this.cfg.units.qualityOrder.indexOf(u.weaponQuality) + 31);
+        // 2026-12-26 v3 的单位状态：连击层数、武器计数、狼嚎类加成、独孤九剑计数与冷却、"首次打到过"的敌人
+        h = ck.fnvInt(h, (u.focusN || 0) * 17 + (u.focusId || 0) + (u.whits || 0) + 19);
+        h = ck.fnvInt(h, (u.buffTicks || 0) * 131 + (u.buffSpd || 0) * 7 + (u.buffAtk || 0));
+        h = ck.fnvInt(h, (u.duguFly || 0) * 23 + (u.duguCd || 0) + 29);
+        if (u.firstHit) { var fhSum = 0; for (var fhKey in u.firstHit) fhSum += Number(fhKey) + 1; h = ck.fnvInt(h, fhSum); }
       }
     }
     for (i = 0; i < B.bench.length; i++) {
@@ -1384,29 +5412,61 @@ Battle.prototype.checksum = function () {
       h = ck.fnvInt(h, e.hp);
       h = ck.fnvInt(h, e.dist);
       h = ck.fnvInt(h, e.stun);
+      h = ck.fnvInt(h, e.freeze || 0);
       h = ck.fnvInt(h, e.guard + 1);
       h = ck.fnvInt(h, e.burn);
+      h = ck.fnvInt(h, (e.dragonBurn || 0) * 131 + (e.dragonBurnPct || 0));
+      h = ck.fnvInt(h, e.slowTicks * 131 + (e.slowPct || 0));
+      // 2026-12-26 v3 的敌方状态
+      h = ck.fnvInt(h, (e.vuln || 0) * 13 + (e.vulnPct || 0) + 3);
+      h = ck.fnvInt(h, e.pctBurn ? e.pctBurn.ticks * 17 + e.pctBurn.dmg + e.pctBurn.srcId : -3);
+      h = ck.fnvInt(h, e.moon ? e.moon.ticks * 19 + e.moon.dmg : -5);
+      h = ck.fnvInt(h, e.retreat ? e.retreat.left * 7 + e.retreat.ticks : -9);
+      // 2026-12-27 敌将技能循环 / 护盾 / 黄天回复 / 兵种字符
+      h = ck.fnvInt(h, (e.shield || 0) * 131 + (e.shieldTicks || 0) + 3);
+      h = ck.fnvInt(h, (e.skillCd || 0) * 7 + (e.cast ? e.cast.ticks * 13 + e.cast.kind.length : -1) + (e.castFlash || 0) * 3);
+      h = ck.fnvInt(h, (e.htTicks || 0) * 5 + (e.htRegenTicks || 0) + (e.revived ? 1 : 0) + (e.summoned ? 2 : 0) + 7);
+      h = ck.fnvInt(h, (e.walkTick || 0) * 7 + (e.ox || 0) * 3 + (e.oy || 0) * 5 + (e.type === 'qibing' ? 17 : 0));
+      if (e.hitBy && e.hitBy.length) { var hbs = 0; for (var hbi = 0; hbi < e.hitBy.length; hbi++) hbs += e.hitBy[hbi] * (hbi + 1); h = ck.fnvInt(h, hbs + 17); }
     }
+    for (i = 0; i < (B.fireZones ? B.fireZones.length : 0); i++) {
+      var fz = B.fireZones[i];
+      h = ck.fnvInt(h, fz.ticks * 131 + fz.age * 17 + fz.dps + fz.d0 + fz.d1 * 3 + fz.srcId);
+    }
+    for (i = 0; i < (B.spearArrays ? B.spearArrays.length : 0); i++) {
+      a = B.spearArrays[i];
+      h = ck.fnvInt(h, a.id * 31 + a.dist);
+      h = ck.fnvInt(h, a.ticks * 131 + a.cd * 17 + a.stabT);
+      h = ck.fnvInt(h, a.level * 7 + (a.count || 0) * 13 + (a.ownerId || 0) * 19);
+    }
+  }
+  var dr;
+  for (i = 0; i < this.drops.length; i++) {
+    dr = this.drops[i];
+    h = ck.fnvInt(h, dr.id * 31 + dr.b);
+    h = ck.fnvInt(h, this.cfg.units.WEAPON_ORDER.indexOf(dr.d) + 11);
+    h = ck.fnvInt(h, dr.expireTick);
   }
   return h >>> 0;
 };
 
 Battle.prototype.getReplay = function () {
   return {
-    v: this.cfg.version, seed: this.seed, mapId: this.map.id,
-    controllers: this.controllers, loadouts: this.loadout, replayMeta: this.replayMeta,
+    v: this.cfg.version, seed: this.seed, mapId: this.map.id, minLevel: this.minLevel,
+    controllers: this.controllers, loadouts: this.loadout, skills: this.skills, replayMeta: this.replayMeta,
     cmds: this.log.slice(), result: this.result
   };
 };
 
-module.exports = { Battle: Battle, unitStats: unitStats, segLen: segLen, buildSamples: buildSamples };
+module.exports = { Battle: Battle, REACH: REACH, unitStats: unitStats, calcTalents: calcTalents, unitDef: unitDef, unitTalentTab: unitTalentTab, segLen: segLen, buildSamples: buildSamples, normalizeSkillLoad: normalizeSkillLoad, luoriBonusPct: luoriBonusPct, skillDescFor: skillDescFor, pctOf: pctOf, EXP_KILL: EXP_KILL, EXP_ASSIST: EXP_ASSIST };
 
 };
 __m["src/core/board.js"] = function (module, exports, require) {
 'use strict';
 // 一方（我方或对手）的全部状态与规则操作。
-// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
-// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 白格（开局白格，或放下单位后变白）。
+// 棋盘 8 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。每一方只能在自己的 5 行里放单位。
+// 格子：0 石墙（不能放）、1 荒地（用铲子挖开）、2 空地、3 白格（开局白格，或放下单位后变白）、
+//       4 路径格（敌人的行军路：不属于任何一方，不能放、不能挖）、5 斗（同样不能放、不能挖）。
 // 名字字按顺序相邻（横着或竖着）会合成一个武将；武将是一张宽牌，
 // 两字名横着占 2 格、竖着占 2 格，三字名占 3 格（视频里"马超"横跨两格）。
 // 棋盘自己不推进时间，时间由 battle.js 驱动。这里只改数据、发事件，不画任何东西。
@@ -1414,7 +5474,43 @@ var Rng = require('./rng.js').Rng;
 
 var KIND_CODE = { troop: 1, char: 2, hero: 3, farmer: 4 };
 var CARD_CODE = { troop: 1, char: 2, shovel: 3 };
-var TROOP_CODE = { dao: 1, gong: 2, qiang: 3, qi: 4 };
+var TROOP_CODE = { dao: 1, gong: 2, qiang: 3, chui: 4, mao: 5, qi: 6, nu: 7 };
+
+// 能放单位的格子只有空地和白格；路径格(4)、斗(5) 和石墙、荒地一样拒绝放置。
+function openCell(z) { return z === 2 || z === 3; }
+// 2026-12-28 审查 F4：Board.clone 用的深拷贝（纯数据，无函数/循环引用；只给敌人列表用，量很小）。
+function cloneDeep(v) {
+  var o, i, k;
+  if (!v || typeof v !== 'object') return v;
+  if (Object.prototype.toString.call(v) === '[object Array]') {
+    o = [];
+    for (i = 0; i < v.length; i++) o.push(cloneDeep(v[i]));
+    return o;
+  }
+  o = {};
+  for (k in v) if (Object.prototype.hasOwnProperty.call(v, k)) o[k] = cloneDeep(v[k]);
+  return o;
+}
+
+// 2026-12-27 敌方技能状态，2026-12-28 审查 B4 区分混乱/眩晕：
+//   封印（seal）：永久不能参与合成或升级，只能拖回征兵栏解除；
+//   眩晕（stunTicks）：完全定身，不能攻击、不能合成（可用营地练兵升级解除，或拖回征兵栏）；
+//   混乱（chaosTicks）：只是不能攻击，仍然可以正常合成（合成后新单位不带状态），也可以练兵解除；
+//   火攻只降低攻速，不阻止合成；升级/合成会清空混乱、眩晕、火攻（封印本来就无法升级）。
+function mergeBlocked(u) {
+  return !!(u && (u.seal || (u.stunTicks || 0) > 0));
+}
+function clearDebuffs(u) {
+  if (!u) return;
+  u.chaosTicks = 0;
+  u.stunTicks = 0;
+  u.fireTicks = 0;
+  u.firePct = 0;
+  u.hitPop = 0;
+}
+
+// 技能特效落点（毫格）：8 列中点（x=4000）、我方半场中点（y=7500）、对手半场中点（y=2500）。
+var COLS_CENTER = 4000, ROWS_CENTER_MY = 7500, ROWS_CENTER_OPP = 2500;
 
 function Board(idx, map, cfg) {
   var n = map.cols * map.rows, i;
@@ -1426,6 +5522,8 @@ function Board(idx, map, cfg) {
   this.hearts = cfg.eco.hearts;
   this.dead = false;
   this.kills = 0;
+  this.dealt = 0;   // 2026-12-28 WD-173：本局累计输出伤害（第30波天劫裁决用）
+  this.earned = 0;  // 2026-12-28 WD-173：本局累计获得馒头（裁决用）
   this.wave = 0;
   this.cells = [];
   this.cellUnit = [];
@@ -1439,23 +5537,155 @@ function Board(idx, map, cfg) {
   this.bench = [];
   for (i = 0; i < cfg.eco.handSize; i++) this.bench.push(null);
   this.enemies = [];
+  // 2026-12-24 马超专武「拒敌枪阵」：每方最多一个枪阵实体（只存规则状态，画面只画三杆枪）
+  this.spearArrays = [];
+  this.nextSpearId = 1;
   this.nextEnemyId = 1;
   this.spawnLeft = 0;
   this.bossLeft = 0;
   this.spawnTick = 0;
+  this.waveType = '';     // 2026-12-28 WD-170：本波统一兵种（开波时定下，整波普通敌兵一致）
   this.nextWaveTick = cfg.enemies.WAVES.firstDelayTicks;
   this.bossCount = 0;
   this.rng = null;
   this.aiRng = null;
   this.heroWeapons = {};   // 武将 id → {d, q}
-  this.unlocked = {};      // 已解锁的隐藏武将
+  this.troopWeapons = {};  // 基础兵种 type → {d, q}（2026-12-19 基础兵种可装备武器）
+  this.unlocked = {};      // 历史存档字段（2026-12-28 起 19 将全部默认解锁，不再有隐藏武将）
   this.trainLeft = cfg.eco.lianbingCharges;  // 练兵次数
   this.autoPlaced = 0;     // 开局自动布了几个
+  // 局外技能（2026-12-19）：主动最多 2 个（各自冷却），被动最多 5 个（整局生效，汇总到 mods）。
+  this.activeSkills = [];
+  this.passives = [];
+  this.mods = { dmgPct: 0, cdPct: 0, summonCut: 0, startGold: 0, farmerPct: 0, rangePct: 0, skillEveryCut: 0, heroDmgPct: 0, killBonus: 0, hitBonus: 0, autoPlace: 0, freeSummons: 0, healPer5: 0 };
+  this.hasteTicks = 0;
+  this.hastePct = 0;
+  this.thunderUsed = false; // 2026-12-24 张飞 Lv5 雷蛇：每方每局仅触发一次
+  // 2026-12-27 敌方守关将技能带来的本方状态（全部按帧计数，确定性）：
+  //   locked       被「锁格」封住的格子：cell -> { ticks, src }（src 是施法敌将 id，击杀它立刻解锁）
+  //   rainTicks    被「降雨」降低攻速的剩余帧；rainPct 是降低百分比
+  //   famineTicks  被「断粮」期间击杀不掉馒头的剩余帧
+  //   htTicks      敌方「黄天」加速的剩余帧；htPct 是敌方小兵移速增幅（%）
+  //   waveDead     本波已死亡的小兵快照（供敌将「复活」）；waveRevives 本波已复活次数
+  this.locked = {};
+  this.rainTicks = 0;
+  this.rainPct = 0;
+  this.famineTicks = 0;
+  this.htTicks = 0;
+  this.htPct = 0;
+  this.waveDead = [];
+  this.waveRevives = 0;
 }
 
+// 把 {active:[{id,level}|null..], passive:[...]} 装到这一方。只认配置表里存在的技能。
+Board.prototype.initSkills = function (cfg, load) {
+  var S = cfg.skills, mods = this.mods, i, k, it, def, lv;
+  this.activeSkills = [];
+  this.passives = [];
+  this.hasteTicks = 0;
+  this.hastePct = 0;
+  for (k in mods) mods[k] = 0;
+  if (!S || !load) return;
+  for (i = 0; i < S.SLOTS.active; i++) {
+    it = load.active ? load.active[i] : null;
+    if (it && S.ACTIVE[it.id]) {
+      lv = Math.max(1, Math.min(S.MAX_LEVEL, it.level || 1));
+      this.activeSkills.push({ id: it.id, level: lv, cd: 0 });
+    } else this.activeSkills.push(null);
+  }
+  for (i = 0; i < S.SLOTS.passive; i++) {
+    it = load.passive ? load.passive[i] : null;
+    if (it && S.PASSIVE[it.id]) {
+      lv = Math.max(1, Math.min(S.MAX_LEVEL, it.level || 1));
+      def = S.PASSIVE[it.id];
+      this.passives.push({ id: it.id, level: lv });
+      if (mods[def.stat] !== undefined) mods[def.stat] += def.per * lv;
+    }
+  }
+  this.gold += mods.startGold;
+};
+
+// 主动技能：由玩家点击（或电脑按帧自动）释放。成功返回 'ok'，冷却中 'cd'，没这个槽 'none'，没打中/已满 'none'。
+Board.prototype.castActive = function (battle, slot) {
+  var a = this.activeSkills[slot];
+  if (!a) return 'none';
+  if (a.cd > 0) return 'cd';
+  var S = this.cfg.skills, def = S.ACTIVE[a.id];
+  if (!def) return 'none';
+  var val = def.base + def.step * (a.level - 1), kind = def.kind;
+  var alive = [], i, e, pts = [], list, free, c, T = this.troopPool();
+  for (i = 0; i < this.enemies.length; i++) {
+    e = this.enemies[i];
+    if (e.hp > 0 && !e.gone) alive.push(e);
+  }
+  if (kind === 'allDamage') {
+    if (!alive.length) return 'none';
+    for (i = 0; i < alive.length; i++) { pts.push([alive[i].x, alive[i].y]); battle.hit(this, alive[i], val, null); }
+  } else if (kind === 'frontDamage') {
+    if (!alive.length) return 'none';
+    list = alive.slice();
+    list.sort(function (x, y) { return y.dist === x.dist ? x.id - y.id : y.dist - x.dist; });
+    for (i = 0; i < list.length && i < def.count; i++) { pts.push([list[i].x, list[i].y]); battle.hit(this, list[i], val, null); }
+  } else if (kind === 'gold') {
+    this.gold += val;
+  } else if (kind === 'reinforce') {
+    free = this.freeCells();
+    c = 0;
+    for (i = 0; i < free.length && c < val; i++) {
+      this.placeNew(battle, { kind: 'troop', type: T[i % T.length], level: 1 }, free[i]);
+      c++;
+    }
+    if (c === 0) return 'none';
+  } else if (kind === 'freeze') {
+    if (!alive.length) return 'none';
+    for (i = 0; i < alive.length; i++) {
+      e = alive[i];
+      if (val > e.stun) e.stun = val;
+      pts.push([e.x, e.y]);
+    }
+  } else if (kind === 'haste') {
+    this.hasteTicks = def.ticks;
+    this.hastePct = val;
+  } else if (kind === 'heal') {
+    if (this.hearts >= this.cfg.eco.maxHearts) return 'none';
+    this.hearts = Math.min(this.cfg.eco.maxHearts, this.hearts + val);
+  } else if (kind === 'knock') {
+    if (!alive.length) return 'none';
+    c = 0;
+    for (i = 0; i < alive.length; i++) {
+      e = alive[i];
+      if (e.guard > 0) continue;
+      e.dist = Math.max(0, e.dist - val);
+      e.guard = this.cfg.enemies.WAVES.knockGuardTicks;
+      battle.placeEnemy(this, e);
+      pts.push([e.x, e.y]);
+      c++;
+    }
+    if (!c) return 'none';
+  } else return 'none';
+  a.cd = def.cd;
+  battle.emit({
+    t: 'activeSkill', b: this.idx, slot: slot, id: a.id, name: def.name, k: kind,
+    x: COLS_CENTER, y: this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP, pts: pts
+  });
+  return 'ok';
+};
+
+// 攻速加成（擂鼓助威）在计算出手间隔时生效；敌将「降雨」在最后按乘法拉长攻击间隔。
+Board.prototype.cdFor = function (st) {
+  var cd = st.cd;
+  if (this.hasteTicks > 0 && this.hastePct > 0) cd = Math.max(1, Math.floor(cd * 100 / (100 + this.hastePct)));
+  if (this.rainTicks > 0 && this.rainPct > 0) cd = Math.max(1, Math.ceil(cd * 100 / (100 - this.rainPct)));
+  return cd;
+};
+
 Board.prototype.mine = function (c) {
-  var cols = this.map.cols, half = Math.floor(this.map.rows / 2), row = Math.floor(c / cols);
-  return c >= 0 && c < this.cells.length && (this.idx === 0 ? row >= half : row < half);
+  var cols = this.map.cols, half = Math.floor(this.map.rows / 2), row = Math.floor(c / cols), z;
+  if (c < 0 || c >= this.cells.length) return false;
+  z = this.cells[c];
+  // 路径格(4) 和斗(5) 不属于任何一方：不能放、不能挖、不能挪上去（对齐原版 8×10 内嵌路径）。
+  if (z === 4 || z === 5) return false;
+  return this.idx === 0 ? row >= half : row < half;
 };
 
 // 一个单位占的格子：普通单位 1 格，武将横着占 ext 格（竖着就是每格 +cols）。
@@ -1477,20 +5707,6 @@ Board.prototype.fits = function (c, ext, dir) {
   return c % cols + ext <= cols;
 };
 
-// 一块宽牌能不能放在 c：每一格都得是自己的地盘、能放、且没有别的单位。
-Board.prototype.footprintOk = function (u, c) {
-  var cells, i, x, own, cols = this.map.cols;
-  if (!this.fits(c, u.ext || 1, u.dir || 0)) return false;
-  cells = unitCells({ cell: c, ext: u.ext, dir: u.dir }, cols);
-  for (i = 0; i < cells.length; i++) {
-    x = cells[i];
-    if (!this.mine(x) || this.cells[x] < 2) return false;
-    own = this.cellUnit[x];
-    if (own && own !== u) return false;
-  }
-  return true;
-};
-
 // 单位落到格子上之后，脚下的格子变成白格，并一直保持白色（原版视频里的表现）。
 Board.prototype.whiten = function (cells) {
   var i, x;
@@ -1500,17 +5716,27 @@ Board.prototype.whiten = function (cells) {
   }
 };
 
+// 2026-12-27 敌方「锁格」：被锁住的空格在剩余帧内不能放兵、不能挪入（仍可被铲子之外的操作忽略）。
+Board.prototype.isLocked = function (c) {
+  var L = this.locked && this.locked[c];
+  return !!(L && L.ticks > 0);
+};
+
 Board.prototype.buildable = function (c) {
-  return this.mine(c) && this.cells[c] >= 2;
+  return this.mine(c) && openCell(this.cells[c]) && !this.isLocked(c);
 };
 
 Board.prototype.summonCost = function () {
-  return this.cfg.eco.summonBaseCost + this.cfg.eco.summonStepCost * this.summons;
+  // 2026-12-21 v0.6.10：阵法改为"开局前 N 次征兵免费"（N=技能等级），不破坏开局空营空盘。
+  // 前 N 次费用为 0；之后的费用仍按 10 + 2×已征兵次数 递增，可再被"节俭"减免（最低 4）。
+  if (this.mods && this.summons < this.mods.freeSummons) return 0;
+  var cut = this.mods ? this.mods.summonCut : 0;
+  return Math.max(4, this.cfg.eco.summonBaseCost + this.cfg.eco.summonStepCost * this.summons - cut);
 };
 
 Board.prototype.openedCount = function () {
   var k = 0, i;
-  for (i = 0; i < this.cells.length; i++) if (this.mine(i) && this.cells[i] >= 2) k++;
+  for (i = 0; i < this.cells.length; i++) if (this.mine(i) && openCell(this.cells[i])) k++;
   return k;
 };
 
@@ -1547,7 +5773,18 @@ Board.prototype.addUnit = function (u) {
   u.ext = u.ext || 1;
   u.dir = u.dir || 0;
   if (u.kind === 'farmer') u.timer = 0;
-  if (u.kind === 'hero') { u.hits = 0; u.exp = 0; }
+  // 2026-12-26 v3：技能计数对所有能出手的单位都从 0 起。以前只给武将初始化 hits，小兵装了带技能的武器后
+  // hits 是 undefined，加一次就变成 NaN，武器技能永远触发不了（旧版的隐藏问题，这次一并修掉）。
+  if (u.kind === 'hero' || u.kind === 'troop') { u.hits = 0; u.whits = 0; }
+  if (u.kind === 'hero') { u.exp = 0; u.danqiTicks = 0; u.longdanKills = 0; u.judiHits = 0; }
+  // 2026-12-27 敌方技能施加在小兵身上的状态（新单位/升级后的新单位一律清空）：
+  //   seal 永久封印（只能拖回征兵栏解除）；chaosTicks 混乱；stunTicks 眩晕；fireTicks 火攻（攻速 -30%）
+  u.seal = false;
+  u.chaosTicks = 0;
+  u.stunTicks = 0;
+  u.fireTicks = 0;
+  u.firePct = 0;
+  u.hitPop = 0;   // 2026-12-28 WD-175：被技能命中的短暂弹跳/白闪倒计时（只影响画面，逐帧衰减）
   this.units.push(u);
   cells = unitCells(u, cols);
   for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
@@ -1562,25 +5799,36 @@ Board.prototype.removeUnit = function (u) {
   for (k = 0; k < cells.length; k++) if (this.cellUnit[cells[k]] === u) this.cellUnit[cells[k]] = null;
 };
 
+// 2026-12-28 WD-175 降级变形：把一个小兵原地变成另一个兵种并改等级。
+//   code 同步重算（校验和/回放用）；混乱/眩晕/火攻像升级一样清空，并给 8 帧受击弹跳。
+Board.prototype.morphTroop = function (u, newType, newLevel) {
+  if (!u || u.kind !== 'troop' || !this.cfg.units.TROOPS[newType]) return false;
+  u.type = newType;
+  u.level = newLevel;
+  u.code = 10 + TROOP_CODE[newType];
+  u.chaosTicks = 0; u.stunTicks = 0; u.fireTicks = 0; u.firePct = 0;
+  u.hitPop = 8;
+  return true;
+};
+
 Board.prototype.hasHero = function (id) {
   for (var i = 0; i < this.units.length; i++) if (this.units[i].kind === 'hero' && this.units[i].hero === id) return true;
   return false;
 };
 
-// 这一方可以抽到哪些名字字。隐藏武将（孙尚香/甄宓/貂蝉/马忠）没解锁时，他们的字不会出现。
+// 这一方可以抽到哪些名字字。2026-12-28 审查 B1：19 将全部默认解锁，不再有隐藏武将分支。
 Board.prototype.charPool = function () {
-  var pool = [], i, id, h;
-  for (i = 0; i < this.cfg.units.HERO_ORDER.length; i++) {
-    id = this.cfg.units.HERO_ORDER[i];
-    h = this.cfg.units.HEROES[id];
-    if (h.hidden && !this.unlocked[id]) continue;
-    pool.push(id);
-  }
-  return pool;
+  return this.cfg.units.HERO_ORDER.slice();
 };
 
+// 征兵/增援的兵种池。2026-12-28 审查 C5：取消“对手侧剔除弩兵”的不对称，
+// 双方（包括 sim 的电脑方和真实对局对手）都使用完整的 7 兵种池（WD-N13 旧限制作废）。
+Board.prototype.troopPool = function () {
+  return this.cfg.units.TROOP_ORDER;
+};
 Board.prototype.rollTroopCard = function () {
-  return { kind: 'troop', type: this.cfg.units.TROOP_ORDER[this.rng.int(this.cfg.units.TROOP_ORDER.length)], level: 1 };
+  var pool = this.troopPool();
+  return { kind: 'troop', type: pool[this.rng.int(pool.length)], level: 1 };
 };
 
 // 场上和征兵栏里"落单的"名字字：找不到搭档的是哪几个（每个字一张）。
@@ -1640,33 +5888,28 @@ Board.prototype.rollCard = function () {
 };
 
 // 征兵：花馒头，把空着的格子补满新卡（已经有卡的位置不动）。
+// 2026-12-21：征兵栏 5/5 全满时不再扣钱、不计数（原版满栏花冤枉钱的缺陷已修）。
 Board.prototype.doSummon = function (battle) {
-  var cost = this.summonCost(), i, filled = 0;
+  var cost = this.summonCost(), i, filled = 0, slots = [];
+  for (i = 0; i < this.bench.length; i++) if (!this.bench[i]) filled++;
+  if (filled === 0) return 'full';
   if (this.gold < cost) return 'gold';
   this.gold -= cost;
   this.summons++;
   for (i = 0; i < this.bench.length; i++) {
-    if (!this.bench[i]) { this.bench[i] = this.rollCard(); filled++; }
+    // 2026-12-27：记下这次新补的格子（升序），界面按这个顺序让文字逐个出现（总时长 ≤0.5 秒）
+    if (!this.bench[i]) { this.bench[i] = this.rollCard(); slots.push(i); filled++; }
   }
-  battle.emit({ t: 'summon', b: this.idx, cost: cost, n: filled });
+  battle.emit({ t: 'summon', b: this.idx, cost: cost, n: filled - 1, slots: slots });
   return 'ok';
 };
 
-// 开局：发 4 张卡，再在开好的白格里自动放 3 个兵（原版开局就有一小队人马）。
+// 开局：按原版 frame-63/64 是"空营空盘"——征兵栏空白、白格上无兵，玩家自己征兵布阵。
+// 2026-12-21 v0.6.10：阵法不再是开局发卡（会破坏空营），改为前 N 次征兵免费（见 summonCost）。
 Board.prototype.dealStart = function (battle) {
-  var eco = this.cfg.eco, i, c, card, start = this.map.start[this.idx].slice(), troops = 0;
-  // 手牌：保证至少 2 个小兵，其余随机
-  for (i = 0; i < eco.benchStart; i++) {
-    if (i < 2) { this.bench[i] = this.rollTroopCard(); troops++; }
-    else this.bench[i] = this.rollCard();
-  }
-  // 自动布阵：从白格里随机挑 3 个，放小兵
-  while (start.length && this.autoPlaced < eco.autoPlace) {
-    c = start.splice(this.rng.int(start.length), 1)[0];
-    card = this.rollTroopCard();
-    this.putDown(battle, card, c);
-    this.autoPlaced++;
-  }
+  var eco = this.cfg.eco, i;
+  var give = Math.min(eco.handSize, Math.max(0, eco.benchStart));
+  for (i = 0; i < give; i++) this.bench[i] = this.rollCard();
 };
 
 // ---------- 预判（只读）----------
@@ -1677,14 +5920,36 @@ Board.prototype.clone = function () {
   b.hearts = this.hearts;
   b.dead = this.dead;
   b.kills = this.kills;
+  b.dealt = this.dealt || 0;
+  b.earned = this.earned || 0;
   b.wave = this.wave;
   b.spawnLeft = this.spawnLeft;
   b.bossLeft = this.bossLeft;
   b.spawnTick = this.spawnTick;
+  b.waveType = this.waveType;
   b.nextWaveTick = this.nextWaveTick;
   b.bossCount = this.bossCount;
   b.trainLeft = this.trainLeft;
   b.autoPlaced = this.autoPlaced || 0;
+  b.activeSkills = [];
+  for (i = 0; i < this.activeSkills.length; i++) {
+    u = this.activeSkills[i];
+    b.activeSkills.push(u ? { id: u.id, level: u.level, cd: u.cd } : null);
+  }
+  b.passives = [];
+  for (i = 0; i < this.passives.length; i++) b.passives.push({ id: this.passives[i].id, level: this.passives[i].level });
+  b.mods = {};
+  for (k in this.mods) b.mods[k] = this.mods[k];
+  b.hasteTicks = this.hasteTicks;
+  b.hastePct = this.hastePct;
+  b.thunderUsed = this.thunderUsed;
+  b.rainTicks = this.rainTicks;
+  b.rainPct = this.rainPct;
+  b.famineTicks = this.famineTicks;
+  b.htTicks = this.htTicks;
+  b.htPct = this.htPct;
+  b.locked = {};
+  for (k in this.locked) if (this.locked[k]) b.locked[k] = { ticks: this.locked[k].ticks, src: this.locked[k].src };
   for (i = 0; i < this.cells.length; i++) b.cells[i] = this.cells[i];
   b.nextUnitId = this.nextUnitId;
   b.units = [];
@@ -1702,18 +5967,31 @@ Board.prototype.clone = function () {
     if (this.bench[i]) { c = {}; for (k in this.bench[i]) c[k] = this.bench[i][k]; }
     b.bench.push(c);
   }
-  b.enemies = this.enemies;
+  // 2026-12-28 审查 F4：clone 不能再共享 enemies 引用（AI 推演会污染真实局）；逐个深拷贝。
+  b.enemies = [];
+  for (i = 0; i < this.enemies.length; i++) b.enemies.push(cloneDeep(this.enemies[i]));
+  b.spearArrays = [];
+  b.nextSpearId = this.nextSpearId;
+  for (i = 0; i < (this.spearArrays ? this.spearArrays.length : 0); i++) {
+    c = {};
+    u = this.spearArrays[i];
+    for (k in u) c[k] = u[k];
+    b.spearArrays.push(c);
+  }
   b.rng = new Rng(this.rng.s);
   b.unlocked = {};
   for (k in this.unlocked) b.unlocked[k] = this.unlocked[k];
   b.heroWeapons = {};
   for (k in this.heroWeapons) b.heroWeapons[k] = this.heroWeapons[k];
+  b.troopWeapons = {};
+  for (k in this.troopWeapons) b.troopWeapons[k] = this.troopWeapons[k];
   return b;
 };
 
-// 同一种兵、同等级、没满级才能叠。
+// 同一种兵、同等级、没满级、且双方都没有被封印/混乱/眩晕才能叠。
 function stackable(a, b, maxLv) {
-  return a.kind === 'troop' && b.kind === 'troop' && a.type === b.type && a.level === b.level && b.level < maxLv;
+  return a.kind === 'troop' && b.kind === 'troop' && a.type === b.type && a.level === b.level && b.level < maxLv &&
+    !mergeBlocked(a) && !mergeBlocked(b);
 }
 function toCard(u) {
   var card = { kind: u.kind, level: u.level };
@@ -1723,11 +6001,54 @@ function toCard(u) {
   return card;
 }
 
+// 2026-12-23 用户反馈：征兵栏（兵营）里两张相同等级、相同兵种的卡也能直接合成更高一级；
+// 不必先放到棋盘上。只处理兵种卡，且目标等级未到 eco.maxLevel。
+Board.prototype.mergeBench = function (battle, h1, h2) {
+  var a = this.bench[h1], b = this.bench[h2], maxLv = this.cfg.eco.maxLevel;
+  if (!a || !b || h1 === h2) return 'none';
+  if (!stackable(a, b, maxLv)) return 'no';
+  b.level += 1;
+  this.bench[h1] = null;
+  battle.emit({ t: 'benchMerge', b: this.idx, h: h2, level: b.level, kind: b.kind });
+  return 'ok';
+};
+
+// 2026-12-27 用户要求：征兵栏里的牌可以自由移动位置（例：第 5 格移到第 1 格）。
+// 规则（工作默认 WD-146，走命令队列可重放）：
+//   · 目标为空 → 直接移过去；
+//   · 目标被占、且是同兵种同等级未满级的两张兵种牌 → 仍按原规则合成（合成优先，保持旧手感）；
+//   · 目标被占的其他情况（不同文字 / 不同兵种 / 等级不同 / 铲子等）→ 两张牌交换位置。
+Board.prototype.doBenchMove = function (battle, h1, h2) {
+  var n = this.bench.length, a, b, maxLv = this.cfg.eco.maxLevel, r;
+  if (h1 === h2) return 'none';
+  if (typeof h1 !== 'number' || typeof h2 !== 'number') return 'none';
+  if (h1 < 0 || h2 < 0 || h1 >= n || h2 >= n) return 'none';
+  if (Math.floor(h1) !== h1 || Math.floor(h2) !== h2) return 'none';
+  a = this.bench[h1];
+  if (!a) return 'none';
+  b = this.bench[h2];
+  if (!b) {
+    this.bench[h2] = a;
+    this.bench[h1] = null;
+    battle.emit({ t: 'benchMove', b: this.idx, from: h1, to: h2, swap: false });
+    return 'ok';
+  }
+  if (stackable(a, b, maxLv)) {
+    r = this.mergeBench(battle, h1, h2);
+    if (r === 'ok') return 'ok';
+  }
+  this.bench[h2] = a;
+  this.bench[h1] = b;
+  battle.emit({ t: 'benchMove', b: this.idx, from: h1, to: h2, swap: true });
+  return 'ok';
+};
+
 // 把征兵栏第 h 格的卡放到格子 c 上。
 Board.prototype.doPlace = function (battle, h, c) {
   var it = this.bench[h], r, cur;
   if (!it) return 'none';
   if (!this.mine(c)) return 'cell';
+  if (this.isLocked(c)) return 'cell';
   if (it.kind === 'shovel') {
     r = this.dig(battle, c);
     if (r === 'ok') this.bench[h] = null;
@@ -1735,10 +6056,13 @@ Board.prototype.doPlace = function (battle, h, c) {
   }
   cur = this.cellUnit[c];
   if (cur && cur.kind === 'hero') {
-    // 武将格：只有名字字能换进去（换掉武将里的一个字），别的卡一律放不下
-    if (it.kind !== 'char') return 'cell';
-    this.bench[h] = null;
-    return this.replaceHeroChar(battle, cur, c, it.ch, 'bench', h);
+    // 武将格：名字字走换字/同字吃字；兵种卡只和武将“那一个字”的格子互换（武将拆成剩余散字，不是整张武将搬走）
+    if (it.kind === 'char') {
+      this.bench[h] = null;
+      return this.replaceHeroChar(battle, cur, c, it.ch, 'bench', h);
+    }
+    if (it.kind === 'troop') return this.swapHeroCharWithBenchCard(battle, cur, c, it, h);
+    return 'cell';
   }
   if (cur && !this.canStack(it, cur, c)) return this.swapWithBench(battle, h, c);
   r = this.putDown(battle, it, c);
@@ -1746,16 +6070,36 @@ Board.prototype.doPlace = function (battle, h, c) {
   return r;
 };
 
-// 名字字换掉武将里的一个字（原版实测：黄忠 5 级把"忠"换成 1 级"盖"→ 当场重组黄盖，盖直接到黄盖的满级 3 级）。
-// 做法：旧武将先拆回它原来的字（等级 = 武将等级，不超过普通上限），被换下来的字回征兵栏/原位，
-// 新字放到目标格，再把拆出来的这几格逐格试一次拼名字——拼成了（黄+盖）就是新武将，拼不成（黄+马）就是两个散字。
-// 新武将的等级由 tryFormHero 按品质封顶：金 5 级、紫 3 级（所以 5 级黄忠换出来的黄盖是 3 级）。
+// 名字字放到武将格上（原版实测 + 用户 2026-12-22 口述）：
+// 1. 同字吃字：拖进来的字是武将名字里的姓或名（newCh 在 def.chars 里，不管落在哪一格）：
+//    - 未满级（L < 品质上限：金 5 / 紫 3）→ 武将升 1 级，拖进来的字被消耗；
+//    - 已满级（L >= 品质上限，含毛笔/神兵符突破到上限以上的既有武将）→ 武将等级不变、绝不降级，
+//      拖进来的"替换文字"升成与武将同级，回征兵栏原格 / 留在拖出前的位置。
+// 2. 异字换字：拖进来的字不在名字里，才拆回原来的字重新拼名。
+//    旧武将拆回它原来的字（等级 = 武将等级，不超过普通上限），被换下来的字回征兵栏/原位，
+//    新字放到目标格，再把拆出来的这几格逐格试一次拼名字——拼成了（黄+盖）就是新武将，拼不成（黄+马）就是两个散字。
+//    新武将的等级由 tryFormHero 按品质封顶：金 5 级、紫 3 级（所以 5 级黄忠换出来的黄盖是 3 级）。
 Board.prototype.replaceHeroChar = function (battle, u, c, newCh, src, h) {
   var cols = this.map.cols, def = this.cfg.units.HEROES[u.hero], cells = unitCells(u, cols);
-  var k, idx = -1, lv = Math.min(u.level, this.cfg.eco.maxLevel), oldCh;
+  var k, idx = -1, lv = Math.min(u.level, this.cfg.eco.maxLevel), oldCh, cap;
   for (k = 0; k < cells.length; k++) if (cells[k] === c) idx = k;
   if (idx < 0) return 'cell';
   oldCh = def.chars[idx];
+  // 同字吃字快路径：不拆武将、不调 tryFormHero，避免品质封顶把已有武将压级
+  if (def.chars.indexOf(newCh) >= 0) {
+    cap = this.cfg.units.heroMaxLevel[def.quality] || this.cfg.eco.maxLevel;
+    if (u.level < cap) {
+      u.level += 1;
+      clearDebuffs(u);
+      battle.emit({ t: 'levelup', b: this.idx, c: u.cell, hero: u.hero, level: u.level });
+      return 'ok';
+    }
+    // 满级：武将保持原等级，把拖进来的替换文字升到同级退还
+    if (src === 'bench') this.bench[h] = { kind: 'char', ch: newCh, level: lv };
+    else this.addUnit({ kind: 'char', ch: newCh, cell: h, level: lv });
+    battle.emit({ t: 'swap', b: this.idx, f: c, h: src === 'bench' ? h : -1, feed: 'max' });
+    return 'ok';
+  }
   this.removeUnit(u);
   for (k = 0; k < cells.length; k++) {
     if (k === idx) continue;
@@ -1769,6 +6113,52 @@ Board.prototype.replaceHeroChar = function (battle, u, c, newCh, src, h) {
     if (this.cellUnit[cells[k]] && this.cellUnit[cells[k]].kind === 'char') this.tryFormHero(battle, cells[k]);
   }
   if (src !== 'bench' && this.cellUnit[h] && this.cellUnit[h].kind === 'char') this.tryFormHero(battle, h);
+  return 'ok';
+};
+
+// 2026-12-22 用户实测：拖兵种卡（如骑兵「骑」）到武将某一格，只把武将的那一个字和这张兵种卡换位置：
+// 武将拆开、其余字留在原格变成散字；被换下来的那个字回到兵种卡原来的征兵栏位置。
+Board.prototype.swapHeroCharWithBenchCard = function (battle, u, c, card, h) {
+  var cols = this.map.cols, def = this.cfg.units.HEROES[u.hero], cells = unitCells(u, cols);
+  var k, idx = -1, lv = Math.min(u.level, this.cfg.eco.maxLevel), oldCh;
+  for (k = 0; k < cells.length; k++) if (cells[k] === c) idx = k;
+  if (idx < 0) return 'cell';
+  oldCh = def.chars[idx];
+  this.removeUnit(u);
+  for (k = 0; k < cells.length; k++) {
+    if (k !== idx) this.addUnit({ kind: 'char', ch: def.chars[k], cell: cells[k], level: lv });
+  }
+  this.bench[h] = { kind: 'char', ch: oldCh, level: lv };
+  this.placeNew(battle, card, c);
+  for (k = 0; k < cells.length; k++) {
+    if (k !== idx && this.cellUnit[cells[k]] && this.cellUnit[cells[k]].kind === 'char') this.tryFormHero(battle, cells[k]);
+  }
+  battle.emit({ t: 'swap', b: this.idx, f: c, h: h });
+  return 'ok';
+};
+
+// 2026-12-22 用户实测：场上拖兵种单位到武将某一格，只把该字格与兵种单位互换；
+// 武将拆成其余散字留在原格，旧字落到兵种单位原来的格子。
+Board.prototype.swapHeroCharWithBoardUnit = function (battle, u, c, moving, f) {
+  var cols = this.map.cols, def = this.cfg.units.HEROES[u.hero], cells = unitCells(u, cols);
+  var k, idx = -1, lv = Math.min(u.level, this.cfg.eco.maxLevel), oldCh;
+  for (k = 0; k < cells.length; k++) if (cells[k] === c) idx = k;
+  if (idx < 0) return 'cell';
+  oldCh = def.chars[idx];
+  this.removeUnit(u);
+  for (k = 0; k < cells.length; k++) {
+    if (k !== idx) this.addUnit({ kind: 'char', ch: def.chars[k], cell: cells[k], level: lv });
+  }
+  this.cellUnit[f] = null;
+  this.cellUnit[c] = moving;
+  moving.cell = c;
+  this.addUnit({ kind: 'char', ch: oldCh, cell: f, level: lv });
+  this.whiten([c]);
+  for (k = 0; k < cells.length; k++) {
+    if (k !== idx && this.cellUnit[cells[k]] && this.cellUnit[cells[k]].kind === 'char') this.tryFormHero(battle, cells[k]);
+  }
+  if (this.cellUnit[f] && this.cellUnit[f].kind === 'char') this.tryFormHero(battle, f);
+  battle.emit({ t: 'move', b: this.idx, f: f, c: c, swap: true });
   return 'ok';
 };
 
@@ -1792,10 +6182,30 @@ Board.prototype.dig = function (battle, c) {
   return 'ok';
 };
 
+// 看广告得的铲子（2026-12-21 用户第 9 条）：n 把铲子先填征兵栏空位；
+// 栏里装不下的，用本方 rng 从己方荒地里随机挑一格直接挖开。整条链路只用 this.rng，
+// 同一 seed 重放结果完全一致（不依赖时间或系统随机源）。返回实际处理的把数。
+Board.prototype.grantAdShovels = function (battle, n) {
+  var i, c, waste, done = 0, shovelCard = { kind: 'shovel', level: 1 };
+  for (i = 0; i < this.bench.length && done < n; i++) {
+    if (!this.bench[i]) { this.bench[i] = { kind: 'shovel', level: 1 }; done++; }
+  }
+  while (done < n) {
+    waste = this.wasteCells();
+    if (!waste.length) break;
+    c = waste[this.rng.int(waste.length)];
+    this.dig(battle, c);
+    done++;
+  }
+  battle.emit({ t: 'adShovel', b: this.idx, n: done });
+  return done;
+};
+
 Board.prototype.mergeInto = function (battle, u, c) {
   var keep = this.cellUnit[c];
   this.removeUnit(u);
   keep.level += 1;
+  clearDebuffs(keep);
   battle.emit({ t: 'merge', b: this.idx, c: c, level: keep.level, kind: keep.kind });
 };
 
@@ -1805,18 +6215,21 @@ Board.prototype.putDown = function (battle, card, c) {
   if (cur) {
     if (stackable(card, cur, maxLv)) {
       cur.level += 1;
+      clearDebuffs(cur);
       battle.emit({ t: 'merge', b: this.idx, c: c, level: cur.level, kind: cur.kind });
       return 'ok';
     }
     return 'cell';
   }
-  if (this.cells[c] < 2) return 'cell';
+  if (!openCell(this.cells[c])) return 'cell';
   return this.placeNew(battle, card, c);
 };
 
 Board.prototype.placeNew = function (battle, card, c) {
+  var tw = card.kind === 'troop' ? this.troopWeapons[card.type] : null;
   var u = this.addUnit({ kind: card.kind, cell: c, level: card.level,
     type: card.kind === 'troop' ? card.type : undefined,
+    weapon: tw ? tw.d : undefined, weaponQuality: tw ? tw.q : 'white',
     ch: card.kind === 'char' ? card.ch : undefined,
     hero: card.kind === 'hero' ? card.hero : undefined });
   battle.emit({ t: 'place', b: this.idx, c: c, kind: card.kind });
@@ -1824,24 +6237,41 @@ Board.prototype.placeNew = function (battle, card, c) {
   return 'ok';
 };
 
+// 2026-12-26 用户裁决：武将不再整张宽牌搬动。从武将任意一格拖出时，先把武将拆成单个名字字，
+// 只把被拖的那一个字挪走/换位/被替换；拆出的其余字留在原格变成散字，可在新位置重新相邻拼回武将。
+// 拆字等级沿用既有换字规则：散字等级 = min(武将等级, 普通上限 5)，重新拼成武将时再按品质封顶。
+Board.prototype.splitHeroChars = function (u) {
+  var cols = this.map.cols, def = this.cfg.units.HEROES[u.hero], cells = unitCells(u, cols);
+  var k, lv = Math.min(u.level, this.cfg.eco.maxLevel);
+  this.removeUnit(u);
+  for (k = 0; k < cells.length; k++) {
+    this.addUnit({ kind: 'char', ch: def.chars[k], cell: cells[k], level: lv });
+  }
+};
+
 // 把格子 f 上的单位挪到格子 c。
 Board.prototype.doMove = function (battle, f, c) {
-  var u = this.cellUnit[f], cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
-  var cols = this.map.cols, cells, i;
+  var u = this.cellUnit[f], cols = this.map.cols, heroCells = null, r, k;
   if (!u || f === c) return 'none';
-  if (!this.mine(c)) return 'cell';
+  if (!this.mine(c) || !openCell(this.cells[c]) || this.isLocked(c)) return 'cell';
   if (u.kind === 'hero') {
-    if (!this.footprintOk(u, c)) return 'cell';
-    cells = unitCells(u, cols);
-    for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = null;
-    u.cell = c;
-    cells = unitCells(u, cols);
-    for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
-    this.whiten(cells);
-    battle.emit({ t: 'move', b: this.idx, f: f, c: c });
-    return 'ok';
+    heroCells = unitCells(u, cols);
+    this.splitHeroChars(u);
   }
-  if (this.cells[c] < 2) return 'cell';
+  r = this.moveOne(battle, f, c);
+  // 武将拆开后，除了操作涉及的两格，其余留在原格的字也可能和旁边已有的散字拼成武将
+  if (r === 'ok' && heroCells) {
+    for (k = 0; k < heroCells.length; k++) {
+      if (heroCells[k] === f || heroCells[k] === c) continue;
+      if (this.cellUnit[heroCells[k]] && this.cellUnit[heroCells[k]].kind === 'char') this.tryFormHero(battle, heroCells[k]);
+    }
+  }
+  return r;
+};
+
+// 单个单位（或从武将拆出来的一个名字字）的移动、换位、替换与合成。
+Board.prototype.moveOne = function (battle, f, c) {
+  var u = this.cellUnit[f], cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
   if (!cur) {
     this.cellUnit[f] = null;
     this.cellUnit[c] = u;
@@ -1851,11 +6281,14 @@ Board.prototype.doMove = function (battle, f, c) {
     if (u.kind === 'char') this.tryFormHero(battle, c);
     return 'ok';
   }
-  // 目标格是武将宽牌的一部分：名字字能换掉其中一个字（重组），别的不能叠、不能换。
+  // 目标格是武将宽牌的一部分：名字字能换掉其中一个字；兵种单位只和该字格互换（武将拆开）；其他单位不能半换。
   if (cur.kind === 'hero') {
-    if (u.kind !== 'char') return 'cell';
-    this.removeUnit(u);
-    return this.replaceHeroChar(battle, cur, c, u.ch, 'board', f);
+    if (u.kind === 'char') {
+      this.removeUnit(u);
+      return this.replaceHeroChar(battle, cur, c, u.ch, 'board', f);
+    }
+    if (u.kind === 'troop') return this.swapHeroCharWithBoardUnit(battle, cur, c, u, f);
+    return 'cell';
   }
   if (stackable(u, cur, maxLv)) {
     this.mergeInto(battle, u, c);
@@ -1870,15 +6303,18 @@ Board.prototype.doMove = function (battle, f, c) {
   return 'ok';
 };
 
+// 把场上的单位拖回征兵栏。2026-12-26 用户裁决：武将也按单个字处理——
+// 从武将某一格拖进征兵栏，只把这一个字收进栏里（栏里有牌就互换，那张牌落到这一格），
+// 其余字留在原格变成散字；不再整张武将拒收。
 Board.prototype.doBack = function (battle, f, h) {
   var u = this.cellUnit[f], it;
   if (!u) return 'none';
-  if (u.kind === 'hero') return 'kind';
   if (h < 0 || h >= this.bench.length) return 'cell';
   it = this.bench[h];
+  if (it && it.kind === 'shovel') return 'cell';
+  if (it && it.kind === 'hero') return 'kind';
+  if (u.kind === 'hero') return this.backHeroChar(battle, u, f, h);
   if (it) {
-    if (it.kind === 'shovel') return 'cell';
-    if (it.kind === 'hero') return 'kind';
     this.bench[h] = toCard(u);
     this.removeUnit(u);
     this.placeNew(battle, it, f);
@@ -1888,6 +6324,31 @@ Board.prototype.doBack = function (battle, f, h) {
   this.removeUnit(u);
   this.bench[h] = toCard(u);
   battle.emit({ t: 'back', b: this.idx, f: f, h: h });
+  return 'ok';
+};
+
+Board.prototype.backHeroChar = function (battle, u, f, h) {
+  var cols = this.map.cols, def = this.cfg.units.HEROES[u.hero], cells = unitCells(u, cols);
+  var k, idx = -1, lv = Math.min(u.level, this.cfg.eco.maxLevel), oldCh, it = this.bench[h];
+  for (k = 0; k < cells.length; k++) if (cells[k] === f) idx = k;
+  if (idx < 0) return 'cell';
+  oldCh = def.chars[idx];
+  this.removeUnit(u);
+  for (k = 0; k < cells.length; k++) {
+    if (k !== idx) this.addUnit({ kind: 'char', ch: def.chars[k], cell: cells[k], level: lv });
+  }
+  this.bench[h] = { kind: 'char', ch: oldCh, level: lv };
+  if (it) {
+    this.placeNew(battle, it, f);
+    battle.emit({ t: 'swap', b: this.idx, f: f, h: h });
+  } else {
+    battle.emit({ t: 'back', b: this.idx, f: f, h: h });
+  }
+  // 留在原格的其余字、以及落下来的那张牌，都可能和旁边的字重新拼成武将
+  for (k = 0; k < cells.length; k++) {
+    if (k === idx) continue;
+    if (this.cellUnit[cells[k]] && this.cellUnit[cells[k]].kind === 'char') this.tryFormHero(battle, cells[k]);
+  }
   return 'ok';
 };
 
@@ -1909,10 +6370,14 @@ Board.prototype.doTrain = function (battle) {
   for (i = 0; i < this.units.length; i++) {
     u = this.units[i];
     if (u.kind !== 'troop' || u.level >= maxLv) continue;
+    // 2026-12-27：被「封印」的小兵不能升级（只能拖回兵营）；
+    // 混乱/眩晕的小兵不能合成，但营地练兵可以把它升 1 级并立即解除状态（设计：升级该格单位立即解除）。
+    if (u.seal) continue;
     if (!best || u.level < best.level) best = u;
   }
   if (!best) return 'cell';
   best.level += 1;
+  clearDebuffs(best);
   this.trainLeft--;
   battle.emit({ t: 'train', b: this.idx, c: best.cell, level: best.level });
   return 'ok';
@@ -1934,8 +6399,8 @@ Board.prototype.whatIf = function (card, c) {
   var cur = this.cellUnit[c], maxLv = this.cfg.eco.maxLevel;
   if (!this.mine(c)) return '';
   if (card.kind === 'shovel') return this.cells[c] === 1 ? 'dig' : '';
-  if (!cur) return this.cells[c] >= 2 ? 'place' : '';
-  if (cur.kind === 'hero') return card.kind === 'char' ? 'herochar' : '';
+  if (!cur) return openCell(this.cells[c]) ? 'place' : '';
+  if (cur.kind === 'hero') return card.kind === 'char' ? 'herochar' : (card.kind === 'troop' ? 'swap' : '');
   if (stackable(cur, card, maxLv)) return 'merge';
   if (card.kind === 'char' && cur.kind === 'char') return 'char';
   return 'swap';
@@ -2021,7 +6486,7 @@ var Battle = require('./battle.js').Battle;
 
 // replay 的结构见 Battle.prototype.getReplay。onTick 每推进一帧被调用一次。
 function runReplay(replay, onTick) {
-  var battle = new Battle(cfg, { seed: replay.seed, mapId: replay.mapId, controllers: replay.controllers, loadouts: replay.loadouts, replayMeta: replay.replayMeta });
+  var battle = new Battle(cfg, { seed: replay.seed, mapId: replay.mapId, minLevel: replay.minLevel, controllers: replay.controllers, loadouts: replay.loadouts, skills: replay.skills, replayMeta: replay.replayMeta });
   var next = 0, cmds = replay.cmds;
   while (!battle.ended && battle.tick < 40000) {
     while (next < cmds.length && cmds[next][0] <= battle.tick + 1) {
@@ -2068,14 +6533,32 @@ __m["src/game.js"] = function (module, exports, require) {
 // 我方是 boards[0]（棋盘下半），对手是 boards[1]（棋盘上半）。
 var cfg = require('./config/index.js');
 var metaCfg = require('./config/meta.js');
+var animCfg = require('./config/anim.js');
 var Battle = require('./core/battle.js').Battle;
+var normalizeSkillLoad = require('./core/battle.js').normalizeSkillLoad;
 var layout = require('./render/layout.js');
 var Draw = require('./render/draw.js').Draw;
+var rigs = require('./render/stroke-rigs.js');
+var strokeGeom = require('./render/stroke-geom.js');
+var strokeV3 = require('./render/v3-skills.js');
 var hints = require('./hints.js');
 var save = require('./save.js');
 var meta = require('./meta.js');
 
 var MAX_FX = 80;
+// v0.6.23 方案 A：技能独立分镜（与 draw.js 的 HERO_SKILL_KINDS 保持一致），命中事件按它还原落点特效。
+var HERO_SKILL_KINDS = {
+  qiji: 1, roar: 1, leapslash: 1, rocket: 1, holy: 1, swordrain: 1,
+  slowAll: 1, warlordKill: 1, whirlLine: 1, skySpears: 1, skyScatter: 1, executeCombo: 1, cavalry: 1,
+  hammerRain: 1, feiRoar: 1, thunderSnake: 1, qiangchurulong: 1, guanjian: 1,
+  // 2026-12-26 v3 新技能（画法在 render/v3-skills.js）
+  wushuang: 1, baiyi: 1, changqu: 1, kurou: 1, yanren: 1, qiaobian: 1, pojun: 1, huxiao: 1, gongxin: 1, jianyu: 1, lianzhu: 1,
+  tiaoshuai: 1, langhao: 1, swordart: 1, lihua: 1, dugu: 1, firevolley: 1, feiqiang: 1, eagle: 1, firedragon: 1,
+  ricochet: 1, meteor: 1, hutou: 1, gouliao: 1, goldHit: 1, heavy: 1, pierceBack: 1, bladeWave: 1
+};
+// 2026-12-26 v3 新技能：每个目标一笔，按节奏错开（毫秒）；最大笔数（避免全场几十个敌人时刷屏）
+var V3_DELAY = { baiyi: 60, changqu: 30, jianyu: 60, feiqiang: 60, dugu: 60, firevolley: 45, lihua: 55, eagle: 230, ricochet: 180, meteor: 40 };
+var V3_MAX = { wushuang: 12, feiqiang: 12, dugu: 12, lihua: 8, eagle: 6, firevolley: 6 };
 var MATCH_MS = 1700;
 var INTRO_MS = 2600; // 开局横幅要停得住（VS 横幅滑入 600ms + 停留 + 滑出 500ms）
 
@@ -2095,6 +6578,12 @@ function Game(platform) {
   this.battle = null;
   this.match = null;
   this.matchAt = 0;
+  this.matchToken = 0;
+  this.duelInvite = null;       // 好友分享链接带进来的约战码（解析后）
+  this.launch = platform.getLaunchQuery ? platform.getLaunchQuery() : {};
+  this.skillReplace = null;     // 技能槽满时待替换：{ idx, id, type }
+  this.duelLast = null;         // 本局是好友约战时的结果
+  this.duelResultPayload = '';
   this.result = null;
   this.resultAt = 0;
   this.resultShown = false;
@@ -2112,14 +6601,25 @@ function Game(platform) {
   this.pre = [{}, {}];
   this.poses = [{}, {}];
   this.fx = [];
+  this.casts = [];       // 2026-12-26 v3 名字施法：主动技能出手时名字卡上的反馈计时（{b,c,heroId,tier,t,dur}）
+  this.anims = [];         // v0.6.12：笔画幻化武器动画记录（字身变形/飞笔层），与 fx（次要特效）分开
   this.toastMsg = null;
   this.toastAt = 0;
   this.banner = null;
   this.bannerAt = 0;
+  this.bannerDur = 0;
+  this.waveHudAt = 0;      // 2026-12-28：顶部波次名牌换波脉冲结束时间
+  this.bossHint = null;    // 2026-12-28 WD-176：守关将登场提示（谁 + 技能 + 效果），3 秒自动关闭
   this.introT = 0;
+  this.benchReveal = null;  // 2026-12-27 征兵刷新：新补的牌按 slots 顺序逐个出现（{ at, slots }）
   this.metaPage = 0;
+  this.metaShardPage = 0;
   this.metaSel = 0;
+  this.pickupTap = false;    // 本次按下已经点中碎片：抬手时不再触发棋盘点击
   this.rankTab = 'total';
+  this.talentTab = 'dao';
+  this.talentSel = null;
+  this.metaHero = null;
   this.resetAsk = false;
   this.farmerMode = false;
   var self = this;
@@ -2145,11 +6645,34 @@ Game.prototype.start = function () {
   var self = this;
   if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
   if (this.p.expose) this.p.expose(this);
+  this.handleLaunch();
   // 调试：网页版地址里加 play=1 就直接开一局，方便截图和复现（微信里没有这个开关）
   var dbg = this.p.debugOptions ? this.p.debugOptions() : null;
   if (dbg && dbg.play) this.startMatch();
   function frame() { self.p.requestFrame(frame); self.frame(); }
   this.p.requestFrame(frame);
+};
+
+// 好友从分享卡片进来：duel=约战码（弹窗让我应战）/ duelres=好友应战结果（记一条记录）
+function safeDecode(text) {
+  if (typeof text !== 'string') return '';
+  try { return decodeURIComponent(text); } catch (e) { return text; }
+}
+Game.prototype.handleLaunch = function () {
+  var q = this.launch || {}, d, rr;
+  if (q.duel) {
+    d = meta.parseDuelPayload(safeDecode(q.duel));
+    if (d) { this.duelInvite = d; this.overlay = 'duelInvite'; }
+    else this.toast('约战链接已失效', 1800);
+  }
+  if (q.duelres) {
+    rr = meta.parseDuelResult(safeDecode(q.duelres));
+    if (rr) {
+      meta.addDuelRecord(this.data, rr, this.p.now());
+      this.persist();
+      this.toast('好友应战结果：' + (rr.win ? '好友获胜' : '好友落败') + '（第 ' + rr.wave + ' 波）', 2400);
+    }
+  }
 };
 
 // 声音：第一次点屏幕时再初始化，绕开浏览器的自动播放限制
@@ -2170,8 +6693,14 @@ Game.prototype.syncMusic = function () {
 
 Game.prototype.resize = function () {
   var st = this.p.stage(), s = layout.W / st.width;
-  this.canvas.width = Math.round(st.width * st.pixelRatio);
-  this.canvas.height = Math.round(st.height * st.pixelRatio);
+  // 2026-12-28 WD-178：流畅模式（低配手机）压低内部渲染分辨率：
+  // 设计宽固定 750，画布内部宽超过 750 后继续加像素肉眼看不出差别，却会让绘制耗时翻倍；
+  // 开启流畅模式时把内部宽封顶在 750（390 宽手机约 1.92 倍物理像素，仍清晰），关闭时按设备原始像素比。
+  var pr = st.pixelRatio || 1;
+  var smooth = !!(this.data && this.data.settings && this.data.settings.smooth);
+  if (smooth && st.width * pr > layout.W) pr = layout.W / st.width;
+  this.canvas.width = Math.round(st.width * pr);
+  this.canvas.height = Math.round(st.height * pr);
   if (this.p.fit) this.p.fit(this.canvas, st);
   this.k = this.canvas.width / layout.W;
   this.sx = s;
@@ -2189,15 +6718,28 @@ Game.prototype.frame = function () {
   // 每次回到首页都重放入场动画（覆盖所有返回路径）
   if (this.screen === 'home' && this._lastScreen !== 'home') this.homeAt = this.time;
   this._lastScreen = this.screen;
-  if (this.screen === 'match' && now >= this.matchAt) {
-    this.screen = 'battle';
-    this.overlay = 'intro';
-    this.introT = 0;
+  if (this.screen === 'match' && this.match) {
+    if (this.match.state === 'queue') {
+      // 匹配等待 5 秒仍没有对手：落到同地图、同段位电脑镜像（短提示不写来源标签；帮助/公告已明示对手是电脑镜像，2026-12-28 审查 E2）
+      if (now >= this.match.until) {
+        this.matchToken++;
+        this.setupMirrorOpp();
+        this.match.state = 'reveal';
+        this.match.readyAt = now + metaCfg.META_MATCH.revealMs;
+      }
+    } else if (this.match.state === 'reveal' && now >= this.match.readyAt) {
+      this.match.state = 'battle';
+      this.beginBattle();
+    }
   }
   if (this.overlay === 'intro') {
     this.introT += dt;
     if (this.introT >= INTRO_MS) this.overlay = null;
   }
+  // 征兵逐个出现的动画约 0.43 秒，结束后清掉记录，避免一直做无用的判定
+  if (this.benchReveal && this.time - this.benchReveal.at > 600) this.benchReveal = null;
+  // 2026-12-28 WD-176：守关将登场提示到点自动关闭（3 秒）；离开战斗也清掉
+  if (this.bossHint && (this.screen !== 'battle' || this.time >= this.bossHint.until)) this.bossHint = null;
   if (this.screen === 'battle' && this.overlay === null && !this.hidden && this.battle && !this.battle.ended) {
     this.acc += dt;
     while (this.acc >= cfg.eco.tickMs && n < 5) { this.acc -= cfg.eco.tickMs; this.step(); n++; }
@@ -2230,6 +6772,9 @@ Game.prototype.poseOf = function (b, c) { return this.poses[b][c] || null; };
 
 Game.prototype.render = function (alpha) {
   var ctx = this.ctx;
+  this.draw.overlayPanel = null;
+  // 2026-12-28 WD-178：流畅模式真正接入画面层（之前设置里的勾选只存了值、没有生效）
+  this.draw.smooth = !!(this.data && this.data.settings && this.data.settings.smooth);
   ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
   this.draw.background(ctx, this.L, this.screen === 'home' ? 'home' : this.screen === 'weapons' ? 'green' : this.screen === 'match' ? 'blue' : 'paper', (this.time - (this.homeAt || 0)) / 1000);
   this.draw.capture = [];
@@ -2242,22 +6787,279 @@ Game.prototype.render = function (alpha) {
   else if (this.screen === 'notice') this.buttons = this.draw.notice(ctx, this.L, this);
   else if (this.screen === 'stamina') this.buttons = this.draw.stamina(ctx, this.L, this);
   else if (this.screen === 'taoyuan') this.buttons = this.draw.taoyuan(ctx, this.L, this);
+  else if (this.screen === 'skills') this.buttons = this.draw.skills(ctx, this.L, this);
+  else if (this.screen === 'talents') this.buttons = this.draw.talents(ctx, this.L, this);
   this.visibleText = this.draw.capture.join('|');
   if (this.screen === 'home') this.homeText = this.visibleText;
 };
 
 // ---------- 画面效果 ----------
 Game.prototype.addFx = function (f) {
-  f.t = 0;
+  // v0.6.20：支持 delay（多目标错开生效）；负数 t 时绘制跳过，由 updateFx 逐帧推进
+  f.t = -(f.delay || 0);
   var q = this.data && this.data.settings ? this.data.settings.quality : 'auto';
   var cap = q === 'low' ? 26 : q === 'medium' ? 48 : MAX_FX;
+  // 流畅模式同步收紧同屏特效数量上限，低配手机不会被满屏飞射/飘字拖慢
+  if (this.data && this.data.settings && this.data.settings.smooth && cap > 32) cap = 32;
   if (this.fx.length >= cap) this.fx.shift();
   this.fx.push(f);
 };
+// 2026-12-21 v0.6.11：普通攻击与武器技能共用的"飞射武器"特效工厂（只决定画什么，不改规则）。
+// 依据原版视频 74.5–115.7s 抽帧：弓=黑色毛笔箭；枪=金色叶形枪头 + 深蓝枪杆；刀=墨色弯月刃；
+// 剑=飞剑（金色为武将）；锤/矛/骑原版未抽到出手帧，按类别区分（推断，见 45 号文档）。
+function weaponFx(cls, x1, y1, x2, y2, o) {
+  o = o || {};
+  if (!cls) cls = 'dao';   // 与 attackStyle 的默认一致：缺武器信息按刀系墨刃兜底
+  var f = { x1: x1, y1: y1, x2: x2, y2: y2, dur: o.dur || 300, big: !!o.big, gold: !!o.gold, delay: o.delay || 0 };
+  if (cls === 'gong') f.k = 'proj';
+  else if (cls === 'jian') { f.k = 'swordfly'; f.gold = o.gold !== undefined ? !!o.gold : true; }
+  else if (cls === 'dao') f.k = 'slash';
+  else if (cls === 'chui') { f.k = 'smash'; f.dur = o.dur || 360; }
+  else if (cls === 'qi') { f.k = 'charge'; f.dur = o.dur || 360; }
+  else if (cls === 'mao') { f.k = 'thrust'; f.heavy = true; }
+  else { f.k = 'thrust'; f.spear = true; }
+  return f;
+}
+Game.prototype.addWeaponFx = function (cls, x1, y1, x2, y2, o) {
+  var f = weaponFx(cls, x1, y1, x2, y2, o);
+  this.addFx(f);
+  if (f.delay) f.t = -f.delay;   // 多支飞射物错开出手（t 为负时绘制先跳过）
+  return f;
+};
+// 2026-12-23 v0.6.21：把事件解析成武将 id。顺序：武将名 → 事件自带 heroId → 专属武器 id。
+// 武将名优先，是因为历史测试/旧事件里武器字段可能与武将本人不一致（如测试故意给黄盖轩辕剑），
+// 但「谁在出手」必须由武将本人决定，否则会套错动画分镜。
+function heroIdOfEvent(ev) {
+  var i, id, h;
+  if (ev.hero) {
+    for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
+      id = cfg.units.HERO_ORDER[i];
+      h = cfg.units.HEROES[id];
+      if (h && h.name === ev.hero) return id;
+    }
+  }
+  if (ev.heroId && cfg.units.HEROES[ev.heroId]) return ev.heroId;
+  if (ev.weapon) {
+    for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
+      id = cfg.units.HERO_ORDER[i];
+      if (cfg.units.HEROES[id].weapon === ev.weapon) return id;
+    }
+  }
+  return '';
+}
+// 2026-12-21 v0.6.12：攻击来源 → 笔画骨架与兵器轮廓模板。
+// 规则只给事件（谁打谁、什么武器、目标在哪），这里决定「从哪一笔/哪个神兵位出来、变成什么形状」。
+// 2026-12-23 v0.6.21：武将普攻改用逐将 kind='ha_<id>'（16 将各自分镜）；技能仍走 seed/独立分镜。
+function tierOfEvent(ev, hid) {
+  var id = hid || (ev && ev.heroId) || '', h, i;
+  if (!id && ev && ev.hero) {
+    for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
+      h = cfg.units.HEROES[cfg.units.HERO_ORDER[i]];
+      if (h && h.name === ev.hero) { id = cfg.units.HERO_ORDER[i]; break; }
+    }
+  }
+  h = id && cfg.units.HEROES ? cfg.units.HEROES[id] : null;
+  return h && h.quality ? h.quality : '';
+}
+function sourceInfo(ev) {
+  var isHero = ev.unitKind === 'hero' || (!!ev.hero && ev.unitKind !== 'troop');
+  var style = attackStyle(ev), hid, ha, tier = '';
+  if (isHero) {
+    if (ev.t === 'shoot') {
+      hid = heroIdOfEvent(ev);
+      ha = hid ? animCfg.heroAtk[hid] : null;
+      tier = tierOfEvent(ev, hid);
+      if (ha) {
+        // 2026-12-23 v0.6.22：动作分镜仍用该武将自己的 motion（ha_<id> 不变）；
+        // 兵器外观 shape 改由玩家实际装备的武器 look 决定（缺省再退回专属武器/分镜默认）。
+        var wlook = '';
+        if (ev.weapon && cfg.units.WEAPONS[ev.weapon]) wlook = cfg.units.WEAPONS[ev.weapon].look || '';
+        if (!wlook && hid && cfg.units.HEROES[hid]) {
+          var dw = cfg.units.WEAPONS[cfg.units.HEROES[hid].weapon];
+          wlook = (dw && dw.look) || '';
+        }
+        return { isHero: true, rig: 'hero', kind: 'ha_' + hid, cls: style, heroId: hid, shape: wlook || ha.shape, tier: tier };
+      }
+    }
+    return { isHero: true, rig: 'hero', kind: 'seed', cls: style, tier: tierOfEvent(ev, '') };
+  }
+  if (ev.unitType && rigs.hasRig(ev.unitType)) {
+    var tkind = animCfg.troopKind[ev.unitType];
+    // 2026-12-27 弩兵：形态由装备决定——带弩车（nuKind:'heavy'）走 nuHeavy，其余（含无装备/诸葛连弩）走 nuLight
+    if (ev.unitType === 'nu') {
+      var wnu = ev.weapon && cfg.units.WEAPONS[ev.weapon];
+      tkind = (wnu && wnu.nuKind === 'heavy') ? 'nuHeavy' : 'nuLight';
+    }
+    return { isHero: false, rig: ev.unitType, kind: tkind, cls: style };
+  }
+  return null;
+}
+// 兵种字：发射源锚点 = 字骨架里的 anchor（例如枪的木字旁竖画、刀的撇、骑右上「一」）
+function rigAnchor(rig, cx, cy) {
+  var a = rigs.anchorOf(rig), box = animCfg.glyphBox * 1000;
+  return { x: cx + (a[0] - 50) / 100 * box, y: cy + (a[1] - 50) / 100 * box };
+}
+// 武将：发射源锚点 = 卡片右上角神兵位（原版 97.6–103.4s 抽帧：金枪从马超卡片右上长出，不是从邻格枪字）
+function heroAnchor(bt, b, c, fx, fy) {
+  var B = bt && bt.boards ? bt.boards[b] : null, u = (B && c !== undefined && B.cellUnit) ? B.cellUnit[c] : null;
+  var cols = bt && bt.map ? bt.map.cols : 8, col, row, ext = 1, dir = 0;
+  if (c === undefined || c < 0) return { x: fx, y: fy };
+  col = c % cols; row = Math.floor(c / cols);
+  if (u) { ext = u.ext || 1; dir = u.dir || 0; }
+  if (dir === 1) return { x: col * 1000 + animCfg.seed.anchorX * 1000, y: row * 1000 + ext * 1000 * animCfg.seed.anchorY };
+  return { x: col * 1000 + ext * 1000 * animCfg.seed.anchorX, y: row * 1000 + animCfg.seed.anchorY * 1000 };
+}
+// 武将整组牌面的几何中心（毫格）：逐将普攻的弓弦/字身受力方向以牌面中心为基准，比卡片右缘锚点更自然。
+function heroCellCenter(bt, b, c, fx, fy) {
+  var B = bt && bt.boards ? bt.boards[b] : null, u = (B && c !== undefined && B.cellUnit) ? B.cellUnit[c] : null;
+  var cols = bt && bt.map ? bt.map.cols : 8, col, row, ext = 1, dir = 0;
+  if (c === undefined || c < 0) return { x: fx, y: fy };
+  col = c % cols; row = Math.floor(c / cols);
+  if (u) { ext = u.ext || 1; dir = u.dir || 0; }
+  if (dir === 1) return { x: col * 1000 + 500, y: row * 1000 + ext * 500 };
+  return { x: col * 1000 + ext * 500, y: row * 1000 + 500 };
+}
+// 2026-12-26 v3「出手必达」：武将牌占几格、横放还是竖放（v3Reach 据此算牌左下角的握点）
+function heroCardShape(bt, b, c) {
+  var B = bt && bt.boards ? bt.boards[b] : null, u = (B && c !== undefined && B.cellUnit) ? B.cellUnit[c] : null;
+  return u ? { ext: u.ext || 1, dir: u.dir || 0 } : { ext: 1, dir: 0 };
+}
+Game.prototype.spawnStroke = function (o) {
+  var tl = strokeGeom.timelineOf(o.kind), an;
+  if (!tl) return null;
+  // 2026-12-23 v0.6.22：未显式指定 shape 时，按本次装备武器 look 决定外观
+  var shp = o.shape || '';
+  if (!shp && o.weapon && cfg.units.WEAPONS[o.weapon]) shp = cfg.units.WEAPONS[o.weapon].look || '';
+  // v0.6.23 方案 A：动画总时长超过攻击间隔时按比例加速播放（只影响播放速度，不改规则数值）
+  var rate = o.rate || 1;
+  if (o.interval && tl.total > o.interval) rate = tl.total / o.interval;
+  an = {
+    k: 'stroke', kind: o.kind, rig: o.rig, cls: o.cls, b: o.b || 0, c: o.c, t: 0,
+    delay: o.delay || 0, dur: tl.total, hitAt: (o.delay || 0) + tl.hitAt, hit: false, rate: rate,
+    x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2,
+    cx: o.cx, cy: o.cy,
+    targets: o.targets || null,
+    // 2026-12-24 新技能只读字段：雷蛇路径（毫格折线）/敌人落点快照（供绘制层画沿路雷蛇与爆闪）
+    path: o.path || null, pts: o.pts || null,
+    mode: o.mode || '', heroId: o.heroId || '', shape: shp, tier: o.tier || '',
+    gold: !!o.gold, big: !!o.big, hitBig: !!o.hitBig, skill: !!o.skill, hero: !!o.hero, weapon: o.weapon || '',
+    // v0.6.23 方案 A：同步动画由核心命中事件触发反馈；eids 让飞行物在命中前跟随目标当前位置
+    fx: o.fx || 0, eids: o.eids || null, seg: o.seg === undefined ? -1 : o.seg,
+    synced: !!o.synced,
+    // 2026-12-25 马超·漫天长矛设计图落点/时序（只读表现层字段，由 stroke-geom.skySpearLayout 预排）
+    spAng: o.spAng, spDelay: o.spDelay, spBack: o.spBack, spLen: o.spLen, spMain: !!o.spMain, spTier: o.spTier,
+    // 2026-12-26 v3「出手必达」只读字段：牌宽 / 方向 / 横扫命中顺序
+    ext: o.ext || 1, dir: o.dir || 0, order: o.order || null,
+    // 2026-12-27 弩兵：发射瞬间锁定射线角（重弩木桩直线贯穿、弩身朝向不随目标移动/被击退而摆动）
+    dirAng: typeof o.dirAng === 'number' ? o.dirAng : undefined
+  };
+  if (this.anims.length >= animCfg.maxAnims) this.anims.shift();
+  this.anims.push(an);
+  return an;
+};
+// 核心事件生成的同步动画：带 fx 编号与目标 id，命中反馈由 impact 事件在命中帧统一触发。
+Game.prototype.spawnEventStroke = function (ev, o) {
+  o.fx = ev.fx || 0;
+  // 雷蛇不走逐目标命中事件（毁灭在触发帧一次结算），但同样不能触发通用落点墨溅
+  o.synced = !!(ev.fx !== undefined && ((ev.ids && ev.ids.length) || ev.k === 'thunderSnake'));
+  return this.spawnStroke(o);
+};
+// 给带 id 的响特效绑定目标，使其落点跟随目标当前坐标（目标已死则停在最后位置）。
+Game.prototype.addFxEvent = function (ev, idx, f) {
+  if (ev && ev.ids && ev.ids[idx] !== undefined) { f.b = ev.b || 0; f.eid = ev.ids[idx]; }
+  this.addFx(f);
+};
+Game.prototype.livePos = function (b, eid) {
+  var B = this.battle && this.battle.boards ? this.battle.boards[b] : null, i, e;
+  if (!B || !B.enemies) return null;
+  for (i = 0; i < B.enemies.length; i++) {
+    e = B.enemies[i];
+    if (e.id === eid && e.hp > 0 && !e.gone) return e;
+  }
+  return null;
+};
+// 2026-12-22 v0.6.16：飞笔/月牙/神兵抵达时的命中反馈（墨溅/金爆/锤冲击环/马超技能插地烟星）。
+Game.prototype.animHit = function (an) {
+  var i;
+  // 2026-12-25 用户确认设计图落地：马超普攻/漫天长矛的命中反馈由设计图专用画法自己画（放射金环 / 地面椭圆地波），
+  // 这里不再叠通用墨溅/金爆/品阶环，避免和设计图不同步或叠两层。
+  if (an.kind === 'skySpears' || an.kind === 'ha_machao') return;
+  var tier = an.tier && cfg.units.HERO_TIER_COLORS ? cfg.units.HERO_TIER_COLORS[an.tier] : null;
+  this.addFx({ k: 'ink', x2: an.x2, y2: an.y2, dur: 340, small: an.kind !== 'hammer' });
+  // 2026-12-27 弩兵命中（80 号设计 HTML）：轻弩＝小墨溅+少量暖星芒；重弩＝木屑飞散+小墨溅
+  if (an.kind === 'nuLight') this.addFx({ k: 'nuWarm', x2: an.x2, y2: an.y2, dur: 280 });
+  if (an.kind === 'nuHeavy') this.addFx({ k: 'nuWood', x2: an.x2, y2: an.y2, dur: 420, seed: (an.eids && an.eids[0]) || 0 });
+  if (an.gold || an.big || an.skill || an.hitBig) {
+    this.addFx({ k: 'hitburst', x2: an.x2, y2: an.y2, big: !!(an.big || an.hitBig), dur: 340 });
+  }
+  // 2026-12-23：普攻命中环按武将品阶色（5★金 / 4★青菁 / 3★紫），只有 5★ 主将出金色
+  if (tier && an.kind && an.kind.indexOf('ha_') === 0 && an.kind !== 'ha_liubei') {
+    this.addFx({ k: 'ring', x2: an.x2, y2: an.y2, color: tier.ring, dur: 360 });
+  }
+  if (an.kind === 'hammer') this.addFx({ k: 'ring', x2: an.x2, y2: an.y2, color: 'rgba(90,72,50,0.8)', dur: 320 });
+  if (an.kind === 'ha_liubei') {
+    // 2026-12-23 刘备专项：剑击落点环 + 碎光（按品阶色：5★金色；换 4★/3★ 剑将走各自品阶色）
+    var lbRing = tier ? tier.ring : 'rgba(255,214,74,0.95)';
+    var lbSpark = tier ? tier.spark : 'rgba(255,236,150,0.95)';
+    this.addFx({ k: 'ring', x2: an.x2, y2: an.y2, color: lbRing, dur: 380 });
+    this.addFx({ k: 'spark', x2: an.x2, y2: an.y2, color: lbSpark, dur: 300 });
+    // 范围普攻：主目标以外的溅射目标也补一圈淡环，动画上能看出「打到一片」。
+    if (an.targets) {
+      for (i = 0; i < an.targets.length; i++) {
+        if (an.targets[i][0] === an.x2 && an.targets[i][1] === an.y2) continue;
+        this.addFx({ k: 'ring', x2: an.targets[i][0], y2: an.targets[i][1], color: lbRing, dur: 320 });
+      }
+    }
+  }
+  if (an.kind === 'seed' && an.skill) {
+    // 马超虎头湛金枪技能一手帧：枪尖插地后白烟团 + 黄星（碎土/尘点由 strokeShots 的 drawImpact 画）
+    this.addFx({ k: 'smoke', x2: an.x2, y2: an.y2, dur: 380 });
+    this.addFx({ k: 'star', x2: an.x2, y2: an.y2, dur: 440 });
+  }
+};
+// 某格单位当前有没有正在播放的笔画动画（v0.6.17：供字身层读取 bodyState/glyphState，做整字动作/缺笔裁切）
+Game.prototype.glyphAnim = function (b, cell) {
+  var list = this.anims, i, an;
+  for (i = list.length - 1; i >= 0; i--) {
+    an = list[i];
+    if (an.b === b && an.c === cell && an.delay === 0 && an.t >= 0 && an.t < an.dur) return an;
+  }
+  return null;
+};
 Game.prototype.updateFx = function (dt) {
-  var fx = this.fx, keep = [], i, b, c, pose;
-  for (i = 0; i < fx.length; i++) { fx[i].t += dt; if (fx[i].t < fx[i].dur) keep.push(fx[i]); }
+  var fx = this.fx, keep = [], i, b, c, pose, anims = this.anims, keepA = [], an, fp;
+  for (i = 0; i < fx.length; i++) {
+    // v0.6.23 方案 A：带目标的延迟特效跟随目标当前坐标，不再停在开火瞬间的旧位置
+    if (fx[i].eid !== undefined) {
+      fp = this.livePos(fx[i].b || 0, fx[i].eid);
+      if (fp) { fx[i].x2 = fp.x; fx[i].y2 = fp.y; }
+    }
+    fx[i].t += dt;
+    if (fx[i].t < fx[i].dur) keep.push(fx[i]);
+  }
   this.fx = keep;
+  // 2026-12-26 v3 名字施法计时（只给 13 位 v3 武将；播完 640ms 自动移除）
+  if (this.casts && this.casts.length) {
+    var castKeep = [], ci;
+    for (ci = 0; ci < this.casts.length; ci++) {
+      this.casts[ci].t += dt;
+      if (this.casts[ci].t < this.casts[ci].dur) castKeep.push(this.casts[ci]);
+    }
+    this.casts = castKeep;
+  }
+  for (i = 0; i < anims.length; i++) {
+    an = anims[i];
+    // 飞行中的笔画跟随锁定目标；目标已死则停在最后位置
+    if (an.eids) this.syncAnimTarget(an);
+    an.t += dt * (an.rate || 1);
+    if (!an.hit && an.t >= an.hitAt) {
+      an.hit = true;
+      // 同步动画的命中反馈由核心 impact 事件触发，避免和伤害结算错帧/重复
+      if (!an.synced) this.animHit(an);
+    }
+    if (an.t < an.delay + an.dur) keepA.push(an);
+  }
+  this.anims = keepA;
   for (b = 0; b < 2; b++) {
     for (c in this.poses[b]) {
       pose = this.poses[b][c];
@@ -2266,46 +7068,479 @@ Game.prototype.updateFx = function (dt) {
     }
   }
 };
+// 2026-12-26 v3 名字施法：记录 / 查询某一格武将的施法反馈（同一格重复施法从头计时）
+Game.prototype.addCast = function (b, c, heroId, tier) {
+  var i, list = this.casts || (this.casts = []);
+  for (i = 0; i < list.length; i++) if (list[i].b === b && list[i].c === c) { list.splice(i, 1); break; }
+  list.push({ b: b || 0, c: c, heroId: heroId, tier: tier || '', t: 0, dur: 640 });
+};
+Game.prototype.castFxOf = function (b, c) {
+  var i, list = this.casts;
+  if (!list) return null;
+  for (i = 0; i < list.length; i++) if (list[i].b === b && list[i].c === c && list[i].t < list[i].dur) return list[i];
+  return null;
+};
+Game.prototype.syncAnimTarget = function (an) {
+  var i, p;
+  if (!an.eids) return;
+  for (i = 0; i < an.eids.length; i++) {
+    p = this.livePos(an.b, an.eids[i]);
+    if (!p) continue;
+    if (i === 0) { an.x2 = p.x; an.y2 = p.y; }
+    if (an.targets && an.targets[i]) { an.targets[i][0] = p.x; an.targets[i][1] = p.y; }
+  }
+};
+// v0.6.23 方案 A：核心在命中帧发 impact，画面在这一帧按目标当前坐标播命中反馈并推进对应动画到命中相位。
+Game.prototype.impactFx = function (ev) {
+  var i, an, list = this.anims, found = null, seg = ev.seg === undefined ? -1 : ev.seg;
+  for (i = list.length - 1; i >= 0; i--) {
+    an = list[i];
+    if (!an.synced || an.fx !== ev.fx || an.b !== ev.b) continue;
+    if (seg >= 0) { if (an.seg !== seg) continue; }
+    else if (an.seg >= 0 || !an.eids || an.eids.indexOf(ev.eid) < 0) continue;
+    if (!found) found = an;
+    if (!an.hit) { found = an; break; }
+  }
+  if (found) {
+    found.x2 = ev.x; found.y2 = ev.y;
+    if (found.targets && ev.idx !== undefined && found.targets[ev.idx]) {
+      found.targets[ev.idx][0] = ev.x; found.targets[ev.idx][1] = ev.y;
+    }
+    if (!found.hit) {
+      found.hit = true;
+      if (found.t < found.hitAt) found.t = found.hitAt;
+    }
+  }
+  // 按事件来源还原落点反馈（墨溅/金爆/品阶环/武将特效），保证每个被命中的目标都在自己身上炸
+  var isHero = ev.unitKind === 'hero' || (!!ev.hero && ev.unitKind !== 'troop');
+  var tier = tierOfEvent(ev, ev.heroId), kind = '', skKind;
+  if (ev.src === 'shoot') {
+    if (isHero && ev.heroId) kind = 'ha_' + ev.heroId;
+    else if (!isHero && ev.unitType) {
+      kind = animCfg.troopKind[ev.unitType] || '';
+      if (ev.unitType === 'nu') {
+        var wnuI = ev.weapon && cfg.units.WEAPONS[ev.weapon];
+        kind = (wnuI && wnuI.nuKind === 'heavy') ? 'nuHeavy' : 'nuLight';
+      }
+    }
+  } else if (isHero) {
+    skKind = ev.sk === 'roarLine' ? 'whirlLine' : (ev.sk || '');
+    kind = HERO_SKILL_KINDS[skKind] ? skKind : 'seed';
+  } else {
+    kind = (ev.unitType && animCfg.troopKind[ev.unitType]) || 'seed';
+  }
+  var fake = {
+    kind: kind, tier: tier, gold: isHero, big: !!ev.big, hitBig: !!ev.big,
+    skill: ev.src === 'skill', x2: ev.x, y2: ev.y, weapon: ev.weapon || '', heroId: ev.heroId || ''
+  };
+  this.animHit(fake);
+};
 
 function attackStyle(ev) {
   var w = ev.weapon && cfg.units.WEAPONS[ev.weapon];
   if (w) return w.cls;
   if (ev.unitType === 'qiang') return 'qiang';
-  if (ev.unitType === 'qi') return 'qi';
+  if (ev.unitType === 'chui') return 'chui';
+  // 矛兵无武器时用撇笔直线穿刺轮廓（maopie）；武将/装武器仍按 w.cls 走（丈八蛇矛=mao）
+  if (ev.unitType === 'mao') return 'maopie';
   if (ev.unitType === 'gong') return 'gong';
+  if (ev.unitType === 'qi') return 'qi';
+  if (ev.unitType === 'nu') return 'nu';
   return 'dao';
 }
 
+// 2026-12-22 原版 12 将独立分镜（见 60 号 §5.4）：按技能语义而非武器类别发射笔画动画。
+// 返回 true 表示已由本方法处理，跳过通用武器模板；所有尺寸遵守 config/anim.js bounds。
+Game.prototype.heroSkillFx = function (ev, anc, pts, src) {
+  var k = ev.k, first = pts.length ? pts[0] : [ev.x, ev.y], i, n, p;
+  if (strokeV3.KINDS[k]) {
+    // 2026-12-26 v3 新技能（13 将主动 + 武器技能）：分镜画法在 render/v3-skills.js（按 s.clock 毫秒分阶段）。
+    // 每个目标一笔、按技能节奏错开（V3_DELAY 毫秒）；落点锁定目标（eids），目标被打退 / 倒退 / 击飞时武器跟着走。
+    if (k === 'firedragon') {
+      // 铁胎弓·火龙：路径上的火由 firezone 事件 → draw.fx 的 firepath 画，这里只在卡面闪一圈淡红环
+      this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: '#e8503a', dur: 380 });
+      return true;
+    }
+    n = Math.min(pts.length, V3_MAX[k] || 8);
+    var vdMs = V3_DELAY[k] || 0;
+    for (i = 0; i < n; i++) {
+      this.spawnEventStroke(ev, { kind: k, rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+        x1: anc.x, y1: anc.y, x2: pts[i][0], y2: pts[i][1], delay: i * vdMs,
+        gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, mode: ev.mode || '',
+        eids: ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null, seg: i });
+    }
+    if (!n) this.spawnEventStroke(ev, { kind: k, rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: ev.x, y2: ev.y, gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, mode: ev.mode || '' });
+    // 狼嚎 / 虎啸：200ms 起周围友军格子各闪一圈金边（自己的持续攻速加成由 draw.unitTile 按 buffTicks 画淡边）
+    if (k === 'langhao' && ev.ally && ev.ally.length) {
+      for (i = 0; i < ev.ally.length && i < 12; i++) {
+        this.addFx({ k: 'ring', x2: ev.ally[i][0], y2: ev.ally[i][1], color: GOLD, dur: 620, delay: 200 });
+      }
+    }
+    return true;
+  }
+
+  if (k === 'qiji') {
+    // 赵云·七进七出（2026-12-23 新设计）：2 秒内 14 段幻象突进交替往返，每段延迟 120ms
+    // 去程跟随主目标移动；回落源格的那几段不绑目标，保持回位位置
+    for (i = 0; i < 14; i++) {
+      p = (i % 2 === 0) ? first : [anc.x, anc.y];
+      this.spawnEventStroke(ev, { kind: 'qiji', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+        x1: anc.x, y1: anc.y, x2: p[0], y2: p[1], delay: i * 120,
+        gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon,
+        eids: (i % 2 === 0 && ev.ids) ? [ev.ids[0]] : null, seg: i });
+    }
+    return true;
+  }
+  if (k === 'slowAll') {
+    // 刘备·仁德：蓝色仁德波从源格扩散（新分镜 slowAll）+ 全场地面染色 + 目标减速环
+    var slDelay = strokeGeom.hitAt('slowAll');
+    this.spawnEventStroke(ev, { kind: 'slowAll', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: '#4a7fb5', dur: 620 });
+    this.addFx({ k: 'area', x2: anc.x, y2: anc.y, color: 'rgba(74,127,181,0.16)', dur: 620 });
+    // 2026-12-23 刘备专项：真正的全场蓝色地面波纹（棋盘矩形内低透明度蓝染 + 从源格扩散到全场的波纹），
+    // 让「所有敌方移速 -80%」在画面上看得出是全场效果，而不是源格旁边一个小圆。
+    this.addFx({ k: 'slowField', x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], dur: 1250 });
+    for (i = 0; i < pts.length && i < 12; i++) this.addFxEvent(ev, i, { k: 'ring', x2: pts[i][0], y2: pts[i][1], color: '#4a7fb5', dur: 520, delay: slDelay + i * 30 });
+    return true;
+  }
+  if (k === 'warlordKill') {
+    // 2026-12-24 关羽「单骑」技能：特效从关羽卡面（不是屏幕正中）发出——
+    // 寒光/僵直波 + 关字出鞘 → 关字带刀直取武将 → 回马偃月斩 + 斩印（分镜见 stroke-draw.drawHeroSkill）
+    var wkDelay = strokeGeom.hitAt('warlordKill');
+    var wkCtr = heroCellCenter(this.battle, ev.b, ev.c, ev.x, ev.y);
+    this.spawnEventStroke(ev, { kind: 'warlordKill', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: wkCtr.x, y1: wkCtr.y, x2: first[0], y2: first[1], cx: wkCtr.x, cy: wkCtr.y,
+      gold: true, hero: true, skill: true, tier: src.tier, big: true, weapon: ev.weapon, eids: ev.ids || null });
+    this.addFxEvent(ev, 0, { k: 'ring', x2: first[0], y2: first[1], color: '#5fd38a', dur: 460, delay: wkDelay });
+    this.addFxEvent(ev, 0, { k: 'hitburst', x2: first[0], y2: first[1], big: true, dur: 440, delay: wkDelay });
+    return true;
+  }
+  if (k === 'qiangchurulong') {
+    // 2026-12-24 赵云专武·枪出如龙：形态短暂变化 + 枪尖变红 + 赵字刺出 + 枪身变大 + 火龙环绕，
+    // 600ms 路径龙焰命中；所有几何由 draw.js 的 drawQiangchuLong 按真实敌军点位绘制（从赵云卡面发出）。
+    var qcCtr = heroCellCenter(this.battle, ev.b, ev.c, ev.x, ev.y);
+    this.spawnEventStroke(ev, { kind: 'qiangchurulong', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: qcCtr.x, y1: qcCtr.y, x2: first[0], y2: first[1], pts: ev.pts || null,
+      gold: true, hero: true, skill: true, tier: src.tier, big: true, weapon: ev.weapon, eids: ev.ids || null });
+    return true;
+  }
+  if (k === 'feiRoar') {
+    // 2026-12-24 张飞·怒吼：声波环与「吼」字都从张飞卡面发出（分镜见 stroke-draw.drawHeroSkill）；
+    // 命中后目标头顶只留满天星（由 draw.enemies 按 e.stun 画），不再有「晕」字/倒计时徽章
+    var frCtr = heroCellCenter(this.battle, ev.b, ev.c, ev.x, ev.y);
+    this.spawnEventStroke(ev, { kind: 'feiRoar', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: frCtr.x, y1: frCtr.y, x2: first[0], y2: first[1], cx: frCtr.x, cy: frCtr.y,
+      gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    return true;
+  }
+  if (k === 'thunderSnake') {
+    // 2026-12-24 张飞 Lv5 雷蛇：从张飞卡面/蛇矛劈向路径入口，沿路径扫过毁灭所有敌人（draw.js drawThunderSnake）
+    var tsCtr = heroCellCenter(this.battle, ev.b, ev.c, ev.x, ev.y);
+    var tsPath = ev.path || [], tsEnd = tsPath.length ? tsPath[tsPath.length - 1] : [first[0], first[1]];
+    this.spawnEventStroke(ev, { kind: 'thunderSnake', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: tsCtr.x, y1: tsCtr.y, x2: tsEnd[0], y2: tsEnd[1], cx: tsCtr.x, cy: tsCtr.y,
+      gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon,
+      path: tsPath, pts: ev.pts || null });
+    return true;
+  }
+  if (k === 'roarLine') {
+    // 张飞·怒吼 + 直线旋风穿刺：三环震波 + 旋风枪刃分镜 whirlLine + 目标眩晕星（命中帧出现）
+    var rlDelay = strokeGeom.hitAt('whirlLine');
+    this.spawnEventStroke(ev, { kind: 'whirlLine', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    for (i = 0; i < 3; i++) this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: i === 1 ? GOLD : '#241c15', dur: 320 + i * 110, delay: i * 60 });
+    for (i = 0; i < pts.length; i++) this.addFxEvent(ev, i, { k: 'dizzy', x2: pts[i][0], y2: pts[i][1], dur: 640, delay: rlDelay });
+    return true;
+  }
+  if (k === 'skySpears') {
+    // 2026-12-25 用户确认设计图落地（规则不变：显示数量仍 = 事件 count，前 topN 名大金枪，命中帧 420ms）：
+    //   用 stroke-geom.skySpearLayout 预排落点：主矛 1 支/敌军精确锁格心；其余伴飞枪按垂直投影错开 0.29 格平行斜插。
+    //   命中后的金色椭圆地波 + 放射金环由 drawHeroSkill 自己画；这里只保留命中帧的 3 颗小星星（低调眩晕，无文字徽章）。
+    var spN = pts.length;
+    var spTotal = ev.count || Math.min(12, Math.max(spN, 8));
+    if (spTotal < 1) spTotal = 1;
+    var spTopN = ev.topN || 3;
+    var spHitAt = strokeGeom.hitAt('skySpears');
+    var spList = strokeGeom.skySpearLayout(pts, spTotal, spTopN);
+    for (i = 0; i < spList.length; i++) {
+      var spl = spList[i];
+      var spx = spN ? spl.x : first[0], spy = spN ? spl.y : first[1];
+      this.spawnEventStroke(ev, { kind: 'skySpears', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+        x1: anc.x, y1: anc.y, x2: spx, y2: spy, delay: 0, seg: i,
+        gold: true, hero: true, skill: true, tier: src.tier, big: spl.big, weapon: ev.weapon,
+        spAng: spl.ang, spDelay: spl.delay, spBack: spl.backDist, spLen: spl.len, spMain: spl.main, spTier: spl.tier,
+        eids: spN && spl.main && ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null });
+    }
+    for (i = 0; i < spN && i < 16; i++) {
+      this.addFxEvent(ev, i, { k: 'dizzy', x2: pts[i][0], y2: pts[i][1], dur: 640, delay: spHitAt });
+    }
+    if (!spN) this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: GOLD, dur: 420 });
+    return true;
+  }
+  if (k === 'skyScatter') {
+    // 2026-12-25 用户确认 74 号方案 / 设计图：每个敌人 3 支火箭（同批 45ms 递进一组，共 18 支），
+    // 卡左缘金弓上举引金箭气上天，再自上方右斜落至真实路径敌军（橙焰爆 + 低调小火苗，不刷屏）。
+    n = Math.min(pts.length, 12);
+    for (i = 0; i < n; i++) {
+      var scD = strokeGeom.hitAt('skyScatter') + i * 45;
+      for (var sj = 0; sj < 3; sj++) {
+        this.spawnEventStroke(ev, { kind: 'skyScatter', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+          x1: anc.x, y1: anc.y, x2: pts[i][0], y2: pts[i][1], delay: i * 45,
+          gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon,
+          eids: ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null, seg: i * 3 + sj });
+      }
+      this.addFxEvent(ev, i, { k: 'hitburst', x2: pts[i][0], y2: pts[i][1], dur: 360, delay: scD });
+    }
+    if (!n) this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: GOLD, dur: 420 });
+    return true;
+  }
+  if (k === 'guanjian') {
+    // 2026-12-25 用户确认 74 号方案 / 设计图：0-450ms 拉满蓄力（仅弓身外沿淡金光晕），
+    // 450-620ms 粗大金色巨箭沿主方向贯穿至射程末端 3000，620-900ms 金线淡出 + 各命中点橙爆。
+    var gjDirX = ev.dirX || -1, gjDirY = ev.dirY || 0, gjRange = ev.range || 3000;
+    var gjCx = ev.x, gjCy = ev.y; // castSkill 的 x/y 即黄忠两字卡中心，与 74 号设计图一致
+    var gjHit = strokeGeom.hitAt('guanjian');
+    this.spawnEventStroke(ev, { kind: 'guanjian', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: gjCx, y1: gjCy, x2: gjCx + gjDirX * gjRange, y2: gjCy + gjDirY * gjRange,
+      delay: 0, gold: true, hero: true, skill: true, big: true, tier: src.tier, weapon: ev.weapon,
+      pts: ev.pts || null, eids: ev.ids || null });
+    for (var gi = 0; gi < pts.length && gi < 12; gi++) {
+      this.addFxEvent(ev, gi, { k: 'hitburst', x2: pts[gi][0], y2: pts[gi][1], big: true, dur: 380, delay: gjHit });
+    }
+    return true;
+  }
+  if (k === 'executeCombo') {
+    // 吕布·连招：多段戟击突进（新分镜 executeCombo）+ 命中帧红色斩杀环与命中爆点
+    var ecD = strokeGeom.hitAt('executeCombo');
+    this.spawnEventStroke(ev, { kind: 'executeCombo', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, big: true, weapon: ev.weapon, eids: ev.ids || null });
+    for (i = 0; i < pts.length && i < 8; i++) {
+      this.addFxEvent(ev, i, { k: 'ring', x2: pts[i][0], y2: pts[i][1], color: '#c9302c', dur: 420, delay: ecD + i * 35 });
+      this.addFxEvent(ev, i, { k: 'hitburst', x2: pts[i][0], y2: pts[i][1], big: true, dur: 380, delay: ecD + i * 35 + 60 });
+    }
+    return true;
+  }
+  if (k === 'cavalry') {
+    // 张辽·骑兵虚影冲锋：冲锋分镜 cavalry + 命中帧直线目标钩线击退 + 眩晕
+    var cvD = strokeGeom.hitAt('cavalry');
+    this.spawnEventStroke(ev, { kind: 'cavalry', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, big: true, weapon: ev.weapon, eids: ev.ids || null });
+    for (i = 0; i < pts.length; i++) {
+      this.addFxEvent(ev, i, { k: 'hook', x1: anc.x, y1: anc.y, x2: pts[i][0], y2: pts[i][1], dur: 320, delay: cvD });
+      this.addFxEvent(ev, i, { k: 'dizzy', x2: pts[i][0], y2: pts[i][1], dur: 560, delay: cvD });
+    }
+    return true;
+  }
+  if (k === 'hammerRain') {
+    // 典韦·大铁锤从天而降：范围内每个目标一柄放大铁锤自上方砸落（新分镜 hammerRain）+ 命中帧冲击环/尘烟
+    var hrTier = (cfg.units.HERO_TIER_COLORS && cfg.units.HERO_TIER_COLORS[src.tier]) || null;
+    var hrColor = hrTier ? hrTier.ring : GOLD;
+    n = Math.min(pts.length, 8);
+    for (i = 0; i < n; i++) {
+      var hrD = strokeGeom.hitAt('hammerRain') + i * 70;
+      this.spawnEventStroke(ev, { kind: 'hammerRain', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+        x1: anc.x, y1: anc.y, x2: pts[i][0], y2: pts[i][1], delay: i * 70,
+        gold: true, hero: true, skill: true, big: true, tier: src.tier, weapon: ev.weapon,
+        eids: ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null, seg: i });
+      this.addFxEvent(ev, i, { k: 'hitburst', x2: pts[i][0], y2: pts[i][1], big: true, dur: 420, delay: hrD });
+      this.addFxEvent(ev, i, { k: 'ring', x2: pts[i][0], y2: pts[i][1], color: hrColor, dur: 460, delay: hrD });
+      this.addFxEvent(ev, i, { k: 'smoke', x2: pts[i][0], y2: pts[i][1], dur: 460, delay: hrD + 50 });
+    }
+    if (!n) this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: hrColor, dur: 420 });
+    return true;
+  }
+  if (k === 'roar') {
+    // 张飞/关平·大喝：字身前震 + 三道同心震圈 + 命中帧目标晕星（不附带攻击特效）
+    var roD = strokeGeom.hitAt('roar');
+    this.spawnEventStroke(ev, { kind: 'roar', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    for (i = 0; i < 3; i++) {
+      this.addFx({ k: 'ring', x2: anc.x, y2: anc.y, color: i === 1 ? GOLD : '#241c15', dur: 320 + i * 110, delay: i * 60 });
+    }
+    for (i = 0; i < pts.length; i++) this.addFxEvent(ev, i, { k: 'dizzy', x2: pts[i][0], y2: pts[i][1], dur: 640, delay: roD });
+    return true;
+  }
+  if (k === 'leapslash') {
+    // 关羽/张翼·跳斩：跃起→重劈→扇形刀气 + 命中帧击退视觉
+    var lpD = strokeGeom.hitAt('leapslash');
+    this.spawnEventStroke(ev, { kind: 'leapslash', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    // 击退钩线从“朝目标一侧”的卡边起画：目标在左侧时用卡左缘，避免线穿过整张字卡
+    var hkX = anc.x, hkY = anc.y;
+    if (ev.c !== undefined && first[0] < anc.x) {
+      var hkB = this.battle && this.battle.boards ? this.battle.boards[ev.b] : null;
+      var hkU = hkB && hkB.cellUnit ? hkB.cellUnit[ev.c] : null;
+      hkX -= (hkU && hkU.ext ? hkU.ext : 1) * 1000;
+      hkY -= 30;
+    }
+    for (i = 0; i < pts.length; i++) this.addFxEvent(ev, i, { k: 'hook', x1: hkX, y1: hkY, x2: pts[i][0], y2: pts[i][1], dur: 300, delay: lpD });
+    return true;
+  }
+  if (k === 'rocket') {
+    // 黄忠·火箭烈：多波火箭自上方落下 + 命中帧火焰 + 击退
+    n = Math.min(pts.length, 6);
+    for (i = 0; i < n; i++) {
+      var rkD = strokeGeom.hitAt('rocket') + i * 80;
+      this.spawnEventStroke(ev, { kind: 'rocket', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+        x1: anc.x, y1: anc.y, x2: pts[i][0], y2: pts[i][1], delay: i * 80,
+        gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon,
+        eids: ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null, seg: i });
+      this.addFxEvent(ev, i, { k: 'flame', x2: pts[i][0], y2: pts[i][1], dur: 620, delay: rkD });
+    }
+    if (!n) this.spawnEventStroke(ev, { kind: 'rocket', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    return true;
+  }
+  if (k === 'holy') {
+    // 刘备·圣剑：天降金剑 + 命中帧十字光裂 + 击倒晕星
+    var hoD = strokeGeom.hitAt('holy');
+    this.spawnEventStroke(ev, { kind: 'holy', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    this.addFxEvent(ev, 0, { k: 'ring', x2: first[0], y2: first[1], color: GOLD, dur: 460, delay: hoD });
+    for (i = 0; i < pts.length; i++) this.addFxEvent(ev, i, { k: 'dizzy', x2: pts[i][0], y2: pts[i][1], dur: 620, delay: hoD });
+    return true;
+  }
+  if (k === 'swordrain') {
+    // 黄祖·箭雨：数波密集细箭，无火无击退
+    n = Math.min(pts.length, 5);
+    for (i = 0; i < n; i++) {
+      this.spawnEventStroke(ev, { kind: 'swordrain', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+        x1: anc.x, y1: anc.y, x2: pts[i][0], y2: pts[i][1], delay: i * 90,
+        gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon,
+        eids: ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null, seg: i });
+    }
+    if (!n) this.spawnEventStroke(ev, { kind: 'swordrain', rig: src.rig, cls: src.cls, b: ev.b, c: ev.c,
+      x1: anc.x, y1: anc.y, x2: first[0], y2: first[1], gold: true, hero: true, skill: true, tier: src.tier, weapon: ev.weapon, eids: ev.ids || null });
+    return true;
+  }
+  return false;
+};
+
 Game.prototype.onEvent = function (ev) {
-  var b = ev.b, name, hero, style, dx, dy, len, pose, i;
+  var b = ev.b, name, style, dx, dy, len, pose, i, pts, first, n;
   if (ev.t === 'shoot') {
     style = attackStyle(ev);
     dx = ev.x2 - ev.x1; dy = ev.y2 - ev.y1;
     len = Math.sqrt(dx * dx + dy * dy) || 1;
-    pose = { t: 0, dur: ev.hero ? 280 : 200, ux: dx / len, uy: dy / len };
+    // 2026-12-21 第 8 条：姿势时长 280~340ms，带"蓄力→前冲→回位"；远程标 ranged 走后仰。
+    pose = { t: 0, dur: ev.hero ? 340 : 300, ux: dx / len, uy: dy / len, ranged: style === 'gong' || style === 'nu' || ev.unitType === 'nu' };
     this.poses[b][ev.c] = pose;
-    if (style === 'gong') {
-      this.addFx({ k: 'proj', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 220 });
-    } else if (style === 'dao' || style === 'qi') {
-      // 原版近战：黑色长剑飞向目标 + 灰墨旋涡拖尾（32 文档事实 16）
-      this.addFx({ k: 'swordfly', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 240, big: style === 'qi' });
-    } else {
-      this.addFx({ k: 'thrust', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: 200 });
+    // v0.6.12：主路径 = 文字笔画幻化武器（字身层由 draw.unitTile 读 glyphAnim；飞笔层由 draw.strokeShots 画）。
+    // 旧版「独立武器贴图」只在事件没有任何兵种/武将来源信息时作兜底。
+    var src0 = sourceInfo(ev), anc0 = null, ctr0 = null, hs0 = null, od0 = null, swHa0 = null, swI0 = 0;
+    if (src0) {
+      // v0.6.19：ring 范围普攻（张飞/关平/关兴身边一圈）在源格画扩散圈作为范围反馈
+      if (ev.mode === 'ring') this.addFx({ k: 'ring', x2: ev.x1, y2: ev.y1, color: ev.hero ? GOLD : '#8a2a20', dur: 320 });
+      anc0 = src0.isHero ? heroAnchor(this.battle, b, ev.c, ev.x1, ev.y1) : rigAnchor(src0.rig, ev.x1, ev.y1);
+      if (src0.isHero) {
+        ctr0 = heroCellCenter(this.battle, b, ev.c, ev.x1, ev.y1);
+        hs0 = heroCardShape(this.battle, b, ev.c);
+        // 2026-12-26 v3 吕布横扫（配置了 stagger 的武将）：按「离武将由近到远」排出命中顺序，
+        // 与 core/battle.js 的 sweepOrder 同一规则（距离相同按敌人 id），只给画面层按顺序扫过去用
+        swHa0 = animCfg.heroAtk[src0.heroId];
+        if (swHa0 && swHa0.stagger && ev.targets && ev.targets.length > 1 && ev.ids) {
+          od0 = [];
+          for (swI0 = 0; swI0 < ev.targets.length; swI0++) od0.push(swI0);
+          od0.sort(function (oa, ob) {
+            var dax = ev.targets[oa][0] - ctr0.x, day = ev.targets[oa][1] - ctr0.y, dbx = ev.targets[ob][0] - ctr0.x, dby = ev.targets[ob][1] - ctr0.y;
+            var da0 = dax * dax + day * day, db0 = dbx * dbx + dby * dby;
+            return da0 === db0 ? ev.ids[oa] - ev.ids[ob] : da0 - db0;
+          });
+        }
+      }
+      // 2026-12-24 关羽普攻：绕卡旋转刀扫 + 命中一圈很淡柔边墨烟环（无黑色波浪条纹）
+      if (src0.isHero && ev.heroId === 'guanyu') {
+        this.addFx({ k: 'smokeRing', x2: ctr0.x, y2: ctr0.y, dur: 360, delay: 200, r0: 0.60, r1: 1.72, maxA: 0.22 });
+      }
+      if (!this.spawnEventStroke(ev, {
+        kind: src0.kind, rig: src0.rig, cls: src0.cls, b: b, c: ev.c,
+        x1: anc0.x, y1: anc0.y, x2: ev.x2, y2: ev.y2,
+        cx: src0.isHero ? ctr0.x : ev.x1, cy: src0.isHero ? ctr0.y : ev.y1,
+        targets: ev.targets || null, mode: ev.mode || '',
+        heroId: src0.heroId || '', shape: src0.shape || '',
+        gold: src0.isHero, hero: src0.isHero, weapon: ev.weapon,
+        eids: ev.ids || null, interval: ev.interval || 0,
+        // 2026-12-26 v3「出手必达」：握点在牌左下角，要知道这张牌占几格、横放还是竖放；横扫要知道命中顺序
+        ext: hs0 ? hs0.ext : 1, dir: hs0 ? hs0.dir : 0, order: od0,
+        dirAng: src0.rig === 'nu' ? Math.atan2(dy, dx) : undefined
+      })) src0 = null;
     }
-    this.addFx({ k: 'spark', x2: ev.x2, y2: ev.y2, dur: 170 });
+    if (!src0) {
+      this.addWeaponFx(style, ev.x1, ev.y1, ev.x2, ev.y2, { gold: !!ev.hero, dur: style === 'chui' || style === 'qi' ? 360 : 300 });
+      this.addFx({ k: 'spark', x2: ev.x2, y2: ev.y2, dur: 220 });
+    }
+  } else if (ev.t === 'impact') {
+    // v0.6.23 方案 A：命中帧由规则层直接通知，画面在这里弹命中反馈，和扣血/死亡同一帧
+    this.impactFx(ev);
   } else if (ev.t === 'damage') {
     if (this.data.settings.damage) this.addFx({ k: 'dmg', x2: ev.x, y2: ev.y, n: ev.n, seed: (ev.n + ev.x) % 3 - 1, size: ev.n >= 8 ? 24 : 18, dur: 560 });
-    // 命中处一小团黑墨溅
-    this.addFx({ k: 'ink', x2: ev.x, y2: ev.y, dur: 380, small: true });
+    // v0.6.12：命中墨溅改由飞笔抵达时的 animHit 触发（避免数字先跳、武器后到的割裂）
   } else if (ev.t === 'death') {
     // 死亡：大团墨溅 + 掉馒头 +1（原版样式，32 文档事实 17）
     this.addFx({ k: 'ink', x2: ev.x, y2: ev.y, dur: 620 });
     this.addFx({ k: 'bun', x2: ev.x, y2: ev.y, n: ev.g || 1, dur: 900 });
+  } else if (ev.t === 'drop') {
+    // v0.6.26：敌将掉武器碎片（战场上的实体由 draw.drops 画）。只给我方掉落弹提示，对手掉落看得到但捡不了。
+    var wd0 = cfg.units.WEAPONS[ev.d];
+    if (b === 0) {
+      this.toast('敌将掉落「' + (wd0 ? wd0.name : '武器') + '」碎片，点击拾取（不捡会消失）', 2200);
+      this.playSound('coin');
+    }
+  } else if (ev.t === 'danqi') {
+    // 2026-12-24 关羽「单骑」触发：武器/卡面红光亮起（持续状态由 draw.unitTile 按 danqiTicks 画）
+    var dqCtr = heroCellCenter(this.battle, b, ev.c, 0, 0);
+    this.addFx({ k: 'spark', x2: dqCtr.x, y2: dqCtr.y, color: 'rgba(240,96,60,0.95)', dur: 320 });
+    if (b === 0) this.playSound('hero');
+  } else if (ev.t === 'judi') {
+    // 2026-12-25 用户确认设计图落地：召唤动画（阵地淡金双环 + 破土尘点 + 三枪升起）全部由 draw.spearArrays 按规则状态画，
+    // 这里不再叠通用金环/火星（设计图没有），只保留音效。
+    if (b === 0) this.playSound('hero');
+  } else if (ev.t === 'judiStab') {
+    // 2026-12-25 用户确认设计图落地：枪阵合击命中 → 每个目标处设计图同款放射金环爆点（280ms，自管透明度），
+    // 不再在阵位叠通用淡金环，保持画面干净（无文字、无显眼徽章）。
+    var jpts = ev.pts || [], ji;
+    for (ji = 0; ji < jpts.length && ji < 8; ji++) this.addFx({ k: 'mcBurst', x2: jpts[ji][0], y2: jpts[ji][1], scale: 0.78, dur: 280 });
+  } else if (ev.t === 'pickup') {
+    // 点击拾取成功：立刻入账并保存；满 10 个自动合成 1 把武器（meta.addShard 负责）。
+    var prw = meta.addShard(this.data, ev.d, 1), wd1 = cfg.units.WEAPONS[ev.d];
+    if (prw.ok) {
+      this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 30, text: '+1 ' + (wd1 ? wd1.name : '') + '碎片', color: '#f0d080', dur: 900 });
+      if (prw.crafted && prw.crafted.length) {
+        var cw0 = prw.crafted[0], cwd0 = cfg.units.WEAPONS[cw0.d];
+        var qn0 = metaCfg.QUALITIES[cw0.q] ? metaCfg.QUALITIES[cw0.q].name : '';
+        this.toast('「' + (wd1 ? wd1.name : '') + '」碎片集齐，合成 ' + qn0 + '·' + (cwd0 ? cwd0.name : '') + '！', 2200);
+        this.playSound('hero');
+      } else {
+        this.toast('拾取「' + (wd1 ? wd1.name : '') + '」碎片 ' + prw.count + '/' + metaCfg.SHARDS.perCraft, 1500);
+        this.playSound('coin');
+      }
+      this.persist();
+    }
+  } else if (ev.t === 'dropExpire') {
+    if (b === 0) {
+      var wd2 = cfg.units.WEAPONS[ev.d];
+      this.toast('没捡的「' + (wd2 ? wd2.name : '武器') + '」碎片消失了', 1400);
+    }
   } else if (ev.t === 'merge') {
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: metaCfg.QUALITIES.purple.color, dur: 320 });
+    // 2026-12-21 第 10 条：兵种同名同级合成升 1 级也要有清楚的升级动画（光柱 + 放射光 + 紫环）
+    this.addFx({ k: 'levelup', b: b, c: ev.c, dur: 620 });
+    this.addFx({ k: 'rays', b: b, c: ev.c, dur: 460 });
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: metaCfg.QUALITIES.purple.color, dur: 360 });
+    if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '升级', color: metaCfg.QUALITIES.purple.color, dur: 760 });
     this.playSound('merge');
   } else if (ev.t === 'shovel') {
+    // 铲子挖荒地：扩散环 + 新增铁锹入土/土块飞溅动画（dig）
     this.addFx({ k: 'ring', b: b, c: ev.c, color: '#8a9a6a', dur: 320 });
+    this.addFx({ k: 'dig', b: b, c: ev.c, dur: 760 });
+  } else if (ev.t === 'summon') {
+    // 2026-12-27 用户要求：征兵刷新时新补的文字按从左到右一个个出现，总时长控制在 0.5 秒内（纯画面层）
+    if (b === 0) this.benchReveal = { at: this.time, slots: ev.slots || [] };
+  } else if (ev.t === 'benchMerge') {
+    // 征兵栏内合成：播放合成音效并提示，棋盘上没有格子动画
+    if (b === 0) this.toast('兵营合成：' + (cfg.units.TROOPS[ev.kind] ? cfg.units.TROOPS[ev.kind].name : ev.kind) + ' 升到 ' + ev.level + ' 级', 1200);
+    this.playSound('merge');
   } else if (ev.t === 'hero') {
     name = cfg.units.HEROES[ev.hero].name;
     // 原版合成武将动画：黄底高亮 + 深环收拢 + 金毛笔飞过 + 黄字大标（32 文档事实 11–14，33 文档事实 6）
@@ -2319,19 +7554,117 @@ Game.prototype.onEvent = function (ev) {
       if (this.data.settings.vibrate) this.p.vibrate();
     } else this.toast('对手合成了「' + name + '」', 1400);
   } else if (ev.t === 'skill') {
-    hero = heroByName(ev.hero);
-    if (ev.k === 'stun' || ev.k === 'burst' || ev.k === 'spears') {
-      this.addFx({ k: 'area', x2: ev.x, y2: ev.y, color: 'rgba(184,120,40,0.20)', dur: 380 });
-    } else {
-      this.addFx({ k: 'ring', b: b, x2: ev.x, y2: ev.y, color: GOLD, dur: 340 });
+    // v0.6.12：武器技能也走「笔画幻化」引擎——
+    //   武将从卡片右上角神兵位长出神兵（seed）；小兵从自己字里的兵器笔脱出（peel/extend/emit/warp/hammer）。
+    //   武器轮廓按武器类别模板（qiang/mao/gong/qi/dao/jian/chui）。
+    //   状态类技能（震晕/灼烧/拖拽）继续配 ring/dizzy/flame/hook 次要特效。
+    // 旧版「统一金剑 + 技能字」已在 v0.6.11 废弃；这里只对完全没有来源信息的旧事件保留旧飞射物兜底。
+    style = attackStyle(ev);
+    pts = ev.pts || [];
+    first = pts.length ? pts[0] : [ev.x, ev.y];
+    var src2 = sourceInfo(ev), anc2 = null, made = false;
+    // 2026-12-26 v3 名字施法（77 号文档 3.1）：13 位 v3 武将放主动技能（非武器技能）时，名字卡亮品阶色 / 框闪 / 外扩环 / 指定字动作
+    if (src2 && src2.isHero && !ev.wp && ev.heroId && cfg.units.V3_HEROES && cfg.units.V3_HEROES.indexOf(ev.heroId) >= 0 && ev.c !== undefined) {
+      this.addCast(b, ev.c, ev.heroId, src2.tier);
     }
-    // 主技能触发：金色剑光从武将位置飞向目标（32 文档第三节）
-    if (ev.pts && ev.pts.length) {
-      this.addFx({ k: 'swordfly', x1: ev.x, y1: ev.y, x2: ev.pts[0][0], y2: ev.pts[0][1], dur: 300, gold: true });
+    if (src2) {
+      if (src2.isHero) {
+        anc2 = ev.c !== undefined && ev.c !== null ? heroAnchor(this.battle, b, ev.c, ev.x, ev.y) : { x: ev.x, y: ev.y };
+      } else anc2 = rigAnchor(src2.rig, ev.x, ev.y);
     }
-    this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 30, text: hero && hero.skill ? hero.skill.name : '技能', color: GOLD, dur: 760 });
+    if (src2 && this.heroSkillFx(ev, anc2, pts, src2)) made = true;
+    else if (src2) {
+      var gHit = strokeGeom.hitAt(src2.kind);
+      if (ev.k === 'spears') {
+        // 飞枪阵 / 剑阵 / 连珠箭：每个目标 1 支、最多 8 支、间隔 70ms 依次长出/脱出
+        // 马超虎头湛金枪一手帧可见 2 支齐射：枪系神兵按每 2 支一组同时出手（与目标顺序一致）
+        n = Math.min(pts.length, animCfg.maxMulti);
+        var pair = src2.isHero && src2.cls === 'qiang';
+        for (i = 0; i < n; i++) {
+          this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: pts[i][0], y2: pts[i][1], delay: (pair ? Math.floor(i / 2) : i) * animCfg.staggerMs, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, gold: src2.isHero, hero: src2.isHero, tier: src2.tier, skill: true, hitBig: n > 1, weapon: ev.weapon, eids: ev.ids && ev.ids[i] !== undefined ? [ev.ids[i]] : null });
+        }
+        if (!n) this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: first[0], y2: first[1], gold: src2.isHero, hero: src2.isHero, tier: src2.tier, skill: true, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, weapon: ev.weapon, eids: ev.ids || null });
+        made = true;
+      } else if (ev.k === 'burst') {
+        this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: first[0], y2: first[1], gold: src2.isHero, hero: src2.isHero, tier: src2.tier, big: true, skill: true, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, weapon: ev.weapon, eids: ev.ids || null });
+        made = true;
+      } else if (ev.k === 'stun' || ev.k === 'stunOne') {
+        this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: first[0], y2: first[1], gold: src2.isHero, hero: src2.isHero, tier: src2.tier, skill: true, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, weapon: ev.weapon, eids: ev.ids || null });
+        this.addFxEvent(ev, 0, { k: 'ring', x2: first[0], y2: first[1], color: GOLD, dur: 380, delay: gHit });
+        this.addFxEvent(ev, 0, { k: 'dizzy', x2: first[0], y2: first[1], dur: 560, delay: gHit });
+        if (ev.k === 'stun') this.addFxEvent(ev, 0, { k: 'area', x2: first[0], y2: first[1], color: 'rgba(217,166,60,0.18)', dur: 420, delay: gHit });
+        made = true;
+      } else if (ev.k === 'burn') {
+        this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: first[0], y2: first[1], gold: src2.isHero, hero: src2.isHero, tier: src2.tier, skill: true, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, weapon: ev.weapon, eids: ev.ids || null });
+        this.addFxEvent(ev, 0, { k: 'flame', x2: first[0], y2: first[1], dur: 620, delay: gHit });
+        made = true;
+      } else if (ev.k === 'knock') {
+        this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: first[0], y2: first[1], gold: src2.isHero, hero: src2.isHero, tier: src2.tier, skill: true, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, weapon: ev.weapon, eids: ev.ids || null });
+        this.addFxEvent(ev, 0, { k: 'hook', x1: ev.x, y1: ev.y, x2: first[0], y2: first[1], dur: 360, delay: gHit });
+        this.addFxEvent(ev, 0, { k: 'ring', x2: first[0], y2: first[1], color: GOLD, dur: 340, delay: gHit });
+        made = true;
+      } else {
+        if (pts.length) {
+          this.spawnEventStroke(ev, { kind: src2.kind, rig: src2.rig, cls: src2.cls, b: b, c: ev.c, x1: anc2.x, y1: anc2.y, x2: first[0], y2: first[1], gold: src2.isHero, hero: src2.isHero, tier: src2.tier, skill: true, cx: src2.isHero ? undefined : ev.x, cy: src2.isHero ? undefined : ev.y, weapon: ev.weapon, eids: ev.ids || null });
+          made = true;
+        }
+        this.addFx({ k: 'ring', x2: ev.x, y2: ev.y, color: GOLD, dur: 340 });
+      }
+    }
+    if (!made && !src2) {
+      // 兜底（无兵种/武将来源的旧事件）：保留 v0.6.11 的独立飞射物
+      if (ev.k === 'spears') {
+        n = Math.min(pts.length, animCfg.maxMulti);
+        for (i = 0; i < n; i++) this.addWeaponFx(style, ev.x, ev.y, pts[i][0], pts[i][1], { gold: true, delay: i * animCfg.staggerMs, dur: 300 });
+        if (!n) this.addWeaponFx(style, ev.x, ev.y, first[0], first[1], { gold: true, dur: 300 });
+        this.addFx({ k: 'hitburst', x2: first[0], y2: first[1], big: n > 1, dur: 340 });
+      } else if (ev.k === 'burst') {
+        this.addWeaponFx(style, ev.x, ev.y, first[0], first[1], { gold: true, big: true, dur: 340 });
+        this.addFx({ k: 'hitburst', x2: first[0], y2: first[1], big: true, dur: 380 });
+      } else if (ev.k === 'stun' || ev.k === 'stunOne') {
+        this.addWeaponFx(style, ev.x, ev.y, first[0], first[1], { gold: true, dur: 300 });
+        this.addFx({ k: 'ring', x2: first[0], y2: first[1], color: GOLD, dur: 380 });
+        this.addFx({ k: 'dizzy', x2: first[0], y2: first[1], dur: 560 });
+        if (ev.k === 'stun') this.addFx({ k: 'area', x2: first[0], y2: first[1], color: 'rgba(217,166,60,0.18)', dur: 420 });
+      } else if (ev.k === 'burn') {
+        this.addWeaponFx(style, ev.x, ev.y, first[0], first[1], { gold: true, dur: 300 });
+        this.addFx({ k: 'flame', x2: first[0], y2: first[1], dur: 620 });
+      } else if (ev.k === 'knock') {
+        this.addFx({ k: 'hook', x1: ev.x, y1: ev.y, x2: first[0], y2: first[1], dur: 360 });
+        this.addFx({ k: 'ring', x2: first[0], y2: first[1], color: GOLD, dur: 340 });
+      } else {
+        if (pts.length) this.addWeaponFx(style, ev.x, ev.y, first[0], first[1], { gold: true, dur: 300 });
+        this.addFx({ k: 'ring', x2: ev.x, y2: ev.y, color: GOLD, dur: 340 });
+      }
+    }
+  } else if (ev.t === 'firezone') {
+    // 2026-12-26 v3 铁胎弓·火龙：路径上留一段火（每秒灼烧由规则层结算，画面只画低干扰火苗，不写文字）
+    this.addFx({ k: 'firepath', x1: ev.x1, y1: ev.y1, x2: ev.x2, y2: ev.y2, dur: ev.dur || 3000 });
+  } else if (ev.t === 'moonmark') {
+    // 落月弓·月光笼罩：目标头顶淡蓝月光环（低干扰）
+    this.addFx({ k: 'ring', x2: ev.x, y2: ev.y, color: 'rgba(200,220,255,0.9)', dur: 460 });
+  } else if (ev.t === 'moonslash') {
+    // 月光到点落下：目标处一闪淡蓝光 + 细环
+    this.addFx({ k: 'spark', x2: ev.x, y2: ev.y, color: 'rgba(200,220,255,0.95)', dur: 320 });
+    this.addFx({ k: 'ring', x2: ev.x, y2: ev.y, color: 'rgba(200,220,255,0.85)', dur: 360 });
+  } else if (ev.t === 'activeSkill') {
+    this.addFx({ k: 'ring', b: b, x2: ev.x, y2: ev.y, color: GOLD, dur: 520 });
+    this.addFx({ k: 'area', x2: ev.x, y2: ev.y, color: 'rgba(217,166,60,0.22)', dur: 460 });
+    if (ev.pts && ev.pts.length) this.addFx({ k: 'swordfly', x1: ev.x, y1: ev.y, x2: ev.pts[0][0], y2: ev.pts[0][1], dur: 320, gold: true });
+    if (b === 0) {
+      this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 40, text: ev.name || '技能', color: GOLD, dur: 900 });
+      this.toast('释放「' + (ev.name || '技能') + '」', 1400);
+    }
+    this.playSound('hero');
+  } else if (ev.t === 'heal') {
+    if (b === 0) {
+      this.addFx({ k: 'text', x2: 3500, y2: 2300, text: '回春 +' + ev.n, color: GREEN, dur: 900 });
+      this.toast('回春：阿斗回复 ' + ev.n + ' 颗心', 1500);
+    }
   } else if (ev.t === 'levelup') {
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: GREEN, dur: 340 });
+    // 第 10 条：升级加金色上升光柱 + 绿环，比旧版只有一环更明显
+    this.addFx({ k: 'levelup', b: b, c: ev.c, dur: 620 });
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: GREEN, dur: 420 });
     if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '升级', color: GREEN, dur: 760 });
   } else if (ev.t === 'bun') {
     if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '+1', color: '#8a6a20', dur: 700 });
@@ -2341,10 +7674,57 @@ Game.prototype.onEvent = function (ev) {
     if (b === 0) this.toast('阿斗被打到了！补 ' + cfg.eco.hitGold + ' 个馒头', 1600);
     else this.toast('对手的阿斗被打到了', 1200);
   } else if (ev.t === 'wave') {
+    // 2026-12-28：顶部波次名牌脉冲 + 中央波次横幅同时触发，持续 2 秒更醒目
+    if (b === 0) this.waveHudAt = this.time + 1200;
     if (ev.n === 1) return;
-    if (b === 0) this.showBanner(ev.n % cfg.enemies.WAVES.bossEvery === 0 ? '第 ' + ev.n + ' 波 · 敌将来袭' : '第 ' + ev.n + ' 波', 1400);
+    if (b === 0) {
+      // 2026-12-28 WD-177：守关将波次不能只写「敌将来袭」，要写明主将名和技能名（规则层 wave 事件已带出）
+      var wTxt = '第 ' + ev.n + ' 波';
+      if (ev.n % cfg.enemies.WAVES.bossEvery === 0) {
+        if (ev.bossName) {
+          wTxt += ' · 敌将' + ev.bossName + (ev.bossSkillName ? '「' + ev.bossSkillName + '」' : '') + '来袭';
+        } else {
+          wTxt += ' · 敌将来袭';
+        }
+      }
+      this.showBanner(wTxt, 2000);
+    }
+  } else if (ev.t === 'bossSpawn') {
+    // 2026-12-27 守关将登场：地点红金墨环 + 我方半场提示名字与技能（不抢横幅）
+    // 2026-12-28 WD-176：提示改为「第 X 波 · 敌将 + 技能 + 效果」卡片，3 秒自动关闭
+    this.addFx({ k: 'enemyFx', kind: 'spawn', x2: ev.x, y2: ev.y, dur: 640 });
+    if (b === 0) {
+      this.showBossHint(ev, b);
+      this.playSound('hit');
+    }
+  } else if (ev.t === 'enemySkillWarn') {
+    // 2026-12-27 预警读条：敌将头顶/法阵由 draw 常驻画，这里在我方半场补一条技能名浮字
+    if (b === 0) this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 46, text: (ev.boss || '敌将') + ' · ' + (ev.skillName || '技能'), color: '#8a2a20', dur: Math.max(700, (ev.ticks || 20) * cfg.eco.tickMs) });
+  } else if (ev.t === 'enemySkillLaunch') {
+    // 2026-12-28 WD-175：预警结束、技能弹道起飞（只画飞行轨迹，规则还没结算）
+    this.playEnemyLaunchFx(ev, b);
+  } else if (ev.t === 'enemySkill') {
+    // 2026-12-28 WD-175：弹道落地并结算——在目标处画命中特效 + 我方单位被击中后的变化
+    this.playEnemySkillFx(ev, b);
+  } else if (ev.t === 'enemyRegen') {
+    // 黄天每秒自愈：敌将身边绿色 +N
+    this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 36, text: '+' + ev.n, color: '#6d9a4a', dur: 620 });
+  } else if (ev.t === 'shieldHit') {
+    this.addFx({ k: 'spark', x2: ev.x, y2: ev.y, color: 'rgba(240,204,110,0.95)', dur: 220 });
+  } else if (ev.t === 'shieldBreak') {
+    this.addFx({ k: 'ring', x2: ev.x, y2: ev.y, color: '#dcb45a', dur: 380 });
+    this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 30, text: '破盾', color: '#b8862a', dur: 620 });
+  } else if (ev.t === 'unlock') {
+    if (ev.c !== undefined && ev.c >= 0) {
+      var uc = heroCellCenter(this.battle, b, ev.c, 0, 0);
+      this.addFx({ k: 'ring', x2: uc.x, y2: uc.y, color: '#8fa4b8', dur: 340 });
+    }
   } else if (ev.t === 'train') {
-    this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 360 });
+    // 2026-12-21 第 10 条：营帐练兵的兵种升级也要有上升光柱 + 放射光 + 金字提示
+    this.addFx({ k: 'levelup', b: b, c: ev.c, dur: 620 });
+    this.addFx({ k: 'rays', b: b, c: ev.c, dur: 460 });
+    this.addFx({ k: 'ring', b: b, c: ev.c, color: GOLD, dur: 400 });
+    if (b === 0) this.addFx({ k: 'text', b: b, c: ev.c, text: '升级', color: GOLD, dur: 760 });
     this.playSound('coin');
   } else if (ev.t === 'sell') {
     this.addFx({ k: 'text', b: b, c: ev.c, text: '+' + ev.g, color: '#8a6a20', dur: 700 });
@@ -2352,6 +7732,52 @@ Game.prototype.onEvent = function (ev) {
   }
 };
 var GOLD = '#d9a63c', GREEN = '#3f9a52';
+
+// 2026-12-28（WD-175）守关将技能拆成两段画面，与规则结算严格对齐：
+//   ① enemySkillLaunch：预警结束、弹道起飞 → 只画飞行弹头（时长 = lag 帧 × 50ms）
+//   ② enemySkill：弹道落地、规则生效 → 在落点画命中特效 + 我方单位的受击/变形/转化效果
+//   自身/全场不飞的技能只有 ②（原地展开）。
+var ENEMY_FX_PLAN = {
+  meihuo: { dur: 850 }, shibing: { dur: 800 }, hunluan: { dur: 760 }, xuanyun: { dur: 820 },
+  fengyin: { dur: 780 }, suoge: { dur: 760 }, fuhuo: { dur: 800 }, yaji: { dur: 850 },
+  qixi: { dur: 760 }, huoqong: { dur: 780 },
+  huangtian: { dur: 900 }, jiangyu: { dur: 1000 }, duanliang: { dur: 900 }, jushou: { dur: 950 }, tieji: { dur: 900 }
+};
+var ENEMY_SELF_FX = { huangtian: 1, jiangyu: 1, duanliang: 1, jushou: 1, tieji: 1 };
+var ENEMY_FX_EXTRA = ['oldCh', 'oldLevel', 'oldType', 'corpseCh', 'corpse', 'fromCh', 'toCh', 'fromType', 'toType', 'fromLevel', 'toLevel'];
+function fxExtras(ev, dst) {
+  var i;
+  for (i = 0; i < ENEMY_FX_EXTRA.length; i++) if (ev[ENEMY_FX_EXTRA[i]] !== undefined) dst[ENEMY_FX_EXTRA[i]] = ev[ENEMY_FX_EXTRA[i]];
+  return dst;
+}
+Game.prototype.playEnemyLaunchFx = function (ev, b) {
+  var pts = ev.pts || [], i, f, travel = Math.max(100, (ev.travelTicks || 12) * 50);
+  for (i = 0; i < pts.length && i < 8; i++) {
+    if (Math.abs(pts[i][0] - ev.x) < 1 && Math.abs(pts[i][1] - ev.y) < 1) continue;
+    f = { k: 'enemyFx', kind: ev.skill, x1: ev.x, y1: ev.y, x2: pts[i][0], y2: pts[i][1], dur: travel, flight: 1 };
+    if (ev.skill === 'qixi' && i > 0) f.delay = i * 70;
+    this.addFx(f);
+  }
+};
+Game.prototype.playEnemySkillFx = function (ev, b) {
+  var plan = ENEMY_FX_PLAN[ev.skill] || { dur: 760 };
+  var pts = ev.pts || [], i, added = 0, px, py, selfFx = !!ENEMY_SELF_FX[ev.skill] || !pts.length;
+  if (selfFx) {
+    this.addFx(fxExtras(ev, { k: 'enemyFx', kind: ev.skill, x1: ev.x, y1: ev.y, x2: ev.x, y2: ev.y, dur: plan.dur, flight: 0 }));
+  }
+  for (i = 0; i < pts.length && i < 8; i++) {
+    px = pts[i][0]; py = pts[i][1];
+    if (Math.abs(px - ev.x) < 1 && Math.abs(py - ev.y) < 1) continue;
+    this.addFx(fxExtras(ev, {
+      k: 'enemyFx', kind: ev.skill, x1: ev.x, y1: ev.y, x2: px, y2: py,
+      dur: plan.dur, flight: 0, delay: added * 90
+    }));
+    added++;
+  }
+  if (ev.heal > 0) this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 38, text: '+' + ev.heal, color: '#6d9a4a', dur: 760 });
+  if (ev.interrupted) this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 42, text: '被打断', color: '#8a6a3a', dur: 760 });
+  if (b === 0) this.playSound('hit');
+};
 
 function heroByName(name) {
   var i;
@@ -2361,41 +7787,82 @@ function heroByName(name) {
 
 Game.prototype.tipText = function () { return ''; };
 Game.prototype.toast = function (msg, ms) { this.toastMsg = msg; this.toastAt = this.time + (ms || 1600); };
-Game.prototype.showBanner = function (msg, ms) { this.banner = msg; this.bannerAt = this.time + (ms || 1500); };
+// 2026-12-28 WD-176：守关将登场提示（只在 b=0 我方半场弹出）。若提示已配置技能效果则一并显示；
+//   默认 3 秒自动关闭（config enemies.BOSS_CAST.hintMs，只影响展示，不写规则）。
+Game.prototype.showBossHint = function (ev, b) {
+  var sk = cfg.enemies.BOSS_SKILLS[ev.skill] || {}, ms = (cfg.enemies.BOSS_CAST && cfg.enemies.BOSS_CAST.hintMs) || 3000;
+  var B = this.battle && this.battle.boards ? this.battle.boards[b] : null;
+  var wave = ev.wave || (B && B.wave) || 0;
+  this.bossHint = {
+    wave: wave, name: ev.name || '敌将', skill: ev.skill || '',
+    skillName: ev.skillName || sk.name || '',
+    text: sk.hint || sk.name || '未知效果',
+    at: this.time, until: this.time + ms
+  };
+};
+Game.prototype.showBanner = function (msg, ms) {
+  var dur = ms || 1500;
+  this.banner = msg; this.bannerDur = dur; this.bannerAt = this.time + dur;
+};
 
 // ---------- 开局与结算 ----------
-Game.prototype.startMatch = function () {
-  var now = this.p.now(), st = meta.spendStamina(this.data, now), dbg = (this.p.debugOptions ? this.p.debugOptions() : null) || {}, i;
+// 开局流程：扣体力 → 生成对手信息 → 匹配页（校尉以上先进真人匹配队列 5 秒，超时落镜像）
+//          → 展示横幅 revealMs → 真正建 Battle 进入战斗。
+Game.prototype.startMatch = function (opts) {
+  opts = opts || {};
+  var now = this.p.now(), dbg = (this.p.debugOptions ? this.p.debugOptions() : null) || {};
+  var duel = opts.duel || null, st = meta.spendStamina(this.data, now), i;
   if (!st.ok) {
-    this.toast(st.error === 'time_rollback' ? '设备时间异常，暂时不能开局' : '体力不够了，等一会儿或看广告…本原型没有广告，只能等');
-    return;
+    this.toast(st.error === 'time_rollback' ? '设备时间异常，暂时不能开局' : '体力不够了，每天 0 点自动回满');
+    return false;
   }
   this.persist();
   var seed = ((Math.floor(now) % 1000000007) * 31 + this.data.plays * 7 + Math.floor((now % 1) * 1000)) >>> 0;
   if (!seed) seed = 1;
-  var mapId = cfg.MAP_ORDER[seed % cfg.MAP_ORDER.length];
+  // 每日地图轮换：按本地日期在后台启用的地图顺序里轮转，0 点后换下一张、相邻两天不同（duel 用好友地图覆盖）
+  var adminMapCfg = this.p.getMapRotationConfig ? this.p.getMapRotationConfig() : null;
+  var mapId = meta.dailyMapId(now, adminMapCfg);
+  if (duel) {
+    seed = duel.seed;
+    mapId = duel.mapId;
+  }
   if (dbg.seed) seed = dbg.seed >>> 0;
   if (dbg.map && cfg.MAPS[dbg.map]) mapId = dbg.map;
-  var mine = dbg.auto ? { difficulty: 'normal' } : null;
+  var myRank = meta.rankOf(this.data);
   this.match = {
     seed: seed, mapId: mapId, id: String(now) + '-' + this.data.plays,
-    oppStars: 200 + (seed % 260),
-    oppRate: (50 + (seed % 45)) + '.' + (seed % 10),
-    oppRank: meta.rankOf({ stars: 200 + (seed % 260) }).name
+    minLevel: this.data.minLevel,
+    duel: duel, state: 'reveal', readyAt: 0, until: 0,
+    mySkills: meta.skillLoadOf(this.data),
+    oppStars: 0, oppRate: '50.0', oppRank: '', oppRankName: '', oppSkills: null
   };
-  var enemyWeapons = {}, heroId;
-  for (i = 0; i < 12; i++) {
-    heroId = cfg.units.HERO_ORDER[i];
-    enemyWeapons[heroId] = { d: cfg.units.HEROES[heroId].weapon, q: 'white' };
+  if (duel) {
+    // 好友约战：对手是好友分享出来的镜像（同地图、同种子、好友的段位与技能）
+    this.match.oppStars = Math.max(0, Math.min(metaCfg.MAX_STARS, duel.stars));
+    this.match.oppRankName = meta.rankLabelFor(this.match.oppStars);
+    this.match.oppRank = meta.rankLabelFor(this.match.oppStars).split(' ')[0];
+    this.match.oppRate = (50 + (seed % 25)) + '.' + (seed % 10);
+    this.match.oppSkills = normalizeSkillLoad(duel.skills, cfg);
+    this.match.readyAt = now + MATCH_MS;   // 约战也先亮一下双方横幅再开打
+  } else if (myRank.index < metaCfg.META_MATCH.realMinRankIndex || !this.p.findRealMatch) {
+    this.setupMirrorOpp();
+    this.match.readyAt = now + MATCH_MS;
+  } else {
+    // 校尉及以上：进入匹配（5 秒无对手落同图同段位电脑镜像；帮助/公告已明示不是真人）
+    this.match.state = 'queue';
+    this.match.until = now + metaCfg.META_MATCH.waitMs;
+    var self = this, token = ++this.matchToken;
+    this.p.findRealMatch({ mapId: mapId, rankIndex: myRank.index, stars: this.data.stars, timeoutMs: metaCfg.META_MATCH.waitMs }, function (opp) {
+      if (self.matchToken !== token || !self.match || self.screen !== 'match' || self.match.state !== 'queue') return;
+      if (opp && typeof opp === 'object') self.applyRealOpp(opp);
+      else self.setupMirrorOpp();
+      self.match.state = 'reveal';
+      self.match.readyAt = self.p.now() + metaCfg.META_MATCH.revealMs;
+    });
   }
-  this.battle = new Battle(cfg, { seed: seed, mapId: mapId, controllers: [mine, { difficulty: 'normal' }], loadouts: [this.makeLoadout(), { weapons: enemyWeapons, unlocked: null }] });
-  var self = this;
-  this.battle.onCommandResult = function (bi, cmd, ok, reason) {
-    if (bi === 0 && !ok && !self.quiet) self.toast(self.reasonText(reason));
-  };
   this.screen = 'match';
   this.overlay = null;
-  this.matchAt = now + MATCH_MS;
+  this.matchAt = this.match.readyAt;
   this.acc = 0;
   this.result = null;
   this.resultShown = false;
@@ -2406,8 +7873,62 @@ Game.prototype.startMatch = function () {
   this.drag = null;
   this.selected = null;
   this.farmerMode = false;
+  this.skillReplace = null;
   this.toastMsg = null;
   this.banner = null;
+  this.bannerDur = 0;
+  this.waveHudAt = 0;
+  this.bossHint = null;
+  return true;
+};
+
+// 同地图、同段位镜像：星级在同段位区间内按种子取一个，胜率也由种子稳定决定。
+Game.prototype.setupMirrorOpp = function () {
+  var m = this.match, myRank = meta.rankOf(this.data), span = metaCfg.STARS_PER_RANK;
+  var oppStars = myRank.minStars + (m.seed % span);
+  if (oppStars > metaCfg.MAX_STARS) oppStars = metaCfg.MAX_STARS;
+  m.oppStars = oppStars;
+  m.oppRankName = meta.rankLabelFor(oppStars);
+  m.oppRank = m.oppRankName.split(' ')[0];
+  m.oppRate = (48 + (m.seed % 25)) + '.' + (m.seed % 10);
+  m.oppSkills = normalizeSkillLoad(m.mySkills, cfg);
+};
+// 真人匹配钩子拿到真实对手数据时的接入点（以后接服务端用）
+Game.prototype.applyRealOpp = function (opp) {
+  var m = this.match, stars = typeof opp.stars === 'number' ? opp.stars : this.data.stars;
+  stars = Math.max(0, Math.min(metaCfg.MAX_STARS, Math.floor(stars)));
+  m.oppStars = stars;
+  m.oppRankName = meta.rankLabelFor(stars);
+  m.oppRank = m.oppRankName.split(' ')[0];
+  m.oppRate = typeof opp.rate === 'string' && opp.rate ? opp.rate : (50 + (m.seed % 20)) + '.0';
+  m.oppSkills = opp.skills ? normalizeSkillLoad(opp.skills, cfg) : normalizeSkillLoad(m.mySkills, cfg);
+};
+
+Game.prototype.beginBattle = function () {
+  var m = this.match, dbg = (this.p.debugOptions ? this.p.debugOptions() : null) || {}, i, heroId;
+  var enemyWeapons = {}, mine = dbg.auto ? { difficulty: 'normal' } : null;
+  for (i = 0; i < 12; i++) {
+    heroId = cfg.units.HERO_ORDER[i];
+    enemyWeapons[heroId] = { d: cfg.units.HEROES[heroId].weapon, q: 'white' };
+  }
+  this.battle = new Battle(cfg, {
+    seed: m.seed, mapId: m.mapId, minLevel: this.data.minLevel,
+    controllers: [mine, { difficulty: 'normal' }],
+    loadouts: [this.makeLoadout(), { weapons: enemyWeapons, unlocked: null }],
+    skills: [m.mySkills, m.oppSkills],
+    // 天赋树暂不开放（2026-12-20 需求第 9 条）：未开放时开局不带任何存档天赋，避免旧档偷跑
+    talents: [cfg.talents.OPEN ? this.data.talents : {}, null]
+  });
+  var self = this;
+  this.battle.onCommandResult = function (bi, cmd, ok, reason) {
+    if (bi === 0 && !ok && !self.quiet) self.toast(self.reasonText(reason));
+  };
+  this.screen = 'battle';
+  this.overlay = 'intro';
+  this.introT = 0;
+  this.waveHudAt = this.time + 1400;   // 开局第 1 波名牌也做一次入场脉冲
+  this.bossHint = null;
+  this.acc = 0;
   this.data.seenHelp = true;
   this.data.plays++;
   this.persist();
@@ -2432,15 +7953,24 @@ Game.prototype.makeLoadout = function () {
 
 Game.prototype.finish = function () {
   if (this.result) return;
-  var bt = this.battle, r = bt.result, B = bt.boards[0], heroes = [], i;
+  var bt = this.battle, r = bt.result, B = bt.boards[0], heroes = [], i, now = this.p.now();
   for (i = 0; i < B.units.length; i++) if (B.units[i].kind === 'hero') heroes.push(B.units[i].hero);
   r.heroes = heroes;
   r.metaReward = meta.settleMatch(this.data, {
-    matchId: this.match.id, started: true, win: r.winner === 0, tick: r.tick,
+    matchId: this.match.id, started: true, win: r.winner === 0, draw: r.winner === -1, tick: r.tick,
     wave: B.wave, heroes: heroes, kills: B.kills, summons: B.summons
-  }, this.p.now());
+  }, now);
+  if (this.match && this.match.duel) {
+    var d = this.match.duel, winDuel = r.winner === 0;
+    meta.addDuelRecord(this.data, {
+      kind: 'result', uid: d.uid, stars: d.stars, mapId: this.match.mapId, seed: this.match.seed,
+      win: winDuel ? 1 : 0, wave: B.wave
+    }, now);
+    this.duelLast = { uid: d.uid, win: winDuel, wave: B.wave };
+    this.duelResultPayload = meta.makeDuelResultPayload(d.uid, d.stars, this.match.mapId, this.match.seed, winDuel, B.wave);
+  }
   this.result = r;
-  this.resultAt = this.p.now() + 1400;
+  this.resultAt = now + 1400;
   this.playSound(r.winner === 0 ? 'win' : 'lose');
   this.drag = null;
   this.selected = null;
@@ -2454,6 +7984,9 @@ Game.prototype.goHome = function () {
   this.battle = null;
   this.match = null;
   this.result = null;
+  this.duelLast = null;
+  this.skillReplace = null;
+  this.talentSel = null;
   this.fx.length = 0;
   this.drag = null;
   this.selected = null;
@@ -2504,6 +8037,16 @@ Game.prototype.weaponStacks = function () {
   for (i = 0; i < order.length; i++) out.push(order[i]);
   return out;
 };
+// v0.6.26：未合成的武器碎片列表（按武器表顺序），给武器页“武器碎片”区展示每种碎片数量。
+Game.prototype.shardList = function () {
+  var raw = this.data.shards || {}, out = [], order = cfg.units.WEAPON_ORDER, i, id, n;
+  for (i = 0; i < order.length; i++) {
+    id = order[i];
+    n = raw[id] || 0;
+    if (n > 0 && cfg.units.WEAPONS[id]) out.push({ d: id, count: n, max: metaCfg.SHARDS.perCraft });
+  }
+  return out;
+};
 Game.prototype.weaponEquippedTo = function (instId) {
   var heroId;
   for (heroId in this.data.equipped) if (this.data.equipped[heroId] === instId) return heroId;
@@ -2518,11 +8061,77 @@ Game.prototype.myRankRow = function (tab) {
   return null;
 };
 Game.prototype.salaryInfo = function () { return meta.salaryInfo(this.data, this.p.now()); };
-Game.prototype.oppRankName = function () { return this.match ? this.match.oppRank : '大帝'; };
+Game.prototype.skillState = function () { return meta.skillState(this.data, this.p.now()); };
+Game.prototype.oppRankName = function () { return this.match && this.match.oppRankName ? this.match.oppRankName : meta.rankLabelFor(this.data.stars); };
+Game.prototype.duelRecords = function () { return this.data.duels || []; };
 Game.prototype.myRate = function () {
   var plays = this.data.plays, wins = this.data.wins;
   if (!plays) return '0.0';
   return (wins / plays * 100).toFixed(1);
+};
+
+Game.prototype.mySkillInfo = function (id) { return meta.skillInfo(id, 1); };
+Game.prototype.skillName = function (id) { var s = meta.skillInfo(id, 1); return s ? s.name : id; };
+Game.prototype.applySkillDraw = function (r) {
+  if (!r || !r.ok) { this.toast(this.drawErrText(r && r.error), 1600); return; }
+  this.skillReplace = null;
+  this.playSound('coin');
+  this.toast('抽到 3 个技能，选 1 个装上线', 1600);
+  this.persist();
+};
+Game.prototype.drawErrText = function (err) {
+  if (err === 'coins') return '刀币不够（抽一次 ' + cfg.skills.DRAW.cost + ' 刀币）';
+  if (err === 'offer_pending') return '先选完这次抽到的技能';
+  if (err === 'no_draw') return '没有待用的抽奖次数了（每打完一局 +1）';
+  if (err === 'share_limit') return '今天分享抽奖次数用完了';
+  if (err === 'ad_limit') return '今天看广告抽奖次数用完了';
+  if (err === 'time_rollback') return '设备时间异常，暂时不能抽奖';
+  return '现在不能抽奖';
+};
+Game.prototype.doSkillDraw = function (id) {
+  var now = this.p.now(), r, self = this;
+  var source = id === 'skillDrawFree' ? 'free' : id === 'skillDrawCoin' ? 'coin' : id === 'skillDrawShare' ? 'share' : 'ad';
+  if (this.data.skillOffer) { this.toast('先选完这次抽到的技能', 1400); return; }
+  if (source === 'share') {
+    if (meta.skillState(this.data, now).shareLeft <= 0) { this.toast('今天分享抽奖次数用完了', 1500); return; }
+    if (!this.p.share || !this.p.share('赵云与阿斗：今天又守住了阿斗，分享给你')) { this.toast('分享未完成', 1500); return; }
+    r = meta.drawSkill(this.data, 'share', now);
+  } else if (source === 'ad') {
+    if (!this.p || !this.p.adReady) { this.toast('原型未接真实广告，广告抽奖暂未开放', 1500); return; }
+    if (meta.skillState(this.data, now).adLeft <= 0) { this.toast('今天看广告抽奖次数用完了', 1500); return; }
+    if (this.p.showAd) {
+      this.p.showAd(function (ok) {
+        if (!ok) { self.toast('广告没看完，这次不算', 1500); return; }
+        self.applySkillDraw(meta.drawSkill(self.data, 'ad', self.p.now()));
+      });
+      return;
+    }
+    r = meta.drawSkill(this.data, 'ad', now);
+  } else {
+    r = meta.drawSkill(this.data, source, now);
+  }
+  this.applySkillDraw(r);
+};
+Game.prototype.doSkillChoose = function (idx) {
+  var now = this.p.now(), st = meta.skillState(this.data, now), r;
+  if (!st.offer) { this.toast('现在没有待选的技能', 1400); return; }
+  r = meta.chooseSkill(this.data, idx, null, now);
+  if (!r.ok) {
+    if (r.error === 'slots_full') {
+      this.skillReplace = { idx: idx, id: st.offer.ids[idx], type: r.need };
+      this.toast((r.need === 'active' ? '主动' : '被动') + '技能槽满了，点一个要替换的技能', 1800);
+      return;
+    }
+    if (r.error === 'skill_max') { this.toast('这个技能已经满级了，换一个候选吧', 1600); return; }
+    this.toast(this.drawErrText(r.error), 1500);
+    return;
+  }
+  this.skillReplace = null;
+  if (r.action === 'levelup') this.toast('「' + this.skillName(r.id) + '」升到 ' + r.level + ' 级', 1600);
+  else if (r.action === 'replaced') this.toast('已用「' + this.skillName(r.id) + '」替换「' + this.skillName(r.replaced) + '」', 1800);
+  else this.toast('已装备「' + this.skillName(r.id) + '」', 1600);
+  this.playSound('hero');
+  this.persist();
 };
 
 // ---------- 触屏 ----------
@@ -2531,6 +8140,8 @@ Game.prototype.isPicked = function (from, idx) {
 };
 Game.prototype.hintsFor = function (pick) {
   if (!pick || !this.battle) return null;
+  // 2026-12-21 用户问题 1：点选棋盘兵种只显示说明/选中框，不再把空格标成可移动目标（移动靠拖动）
+  if (pick.from === 'board' && !(this.drag && this.drag.moved)) return null;
   var key = pick.from + ':' + pick.idx + '@' + this.battle.tick;
   if (this.hintCache.key !== key) this.hintCache = { key: key, val: hints.targets(this.battle, pick) };
   return this.hintCache.val;
@@ -2561,6 +8172,20 @@ Game.prototype.touchStart = function (pt) {
   if (this.screen !== 'battle' || this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help') return;
   var L = this.L, bt = this.battle, B = bt.boards[0], i, c;
   if (!bt || bt.ended) return;
+  this.pickupTap = false;
+  // v0.6.26：先看有没有点中战场上的武器碎片（我方掉落才能捡，对手掉落只提示捡不了）
+  var dr0 = this.dropAtScreen(x, y);
+  if (dr0) {
+    this.pickupTap = true;
+    if (dr0.b !== 0) {
+      this.toast('这是对手掉落的碎片，捡不了', 1400);
+    } else {
+      var pwhy = bt.would(0, { t: 'pickup', id: dr0.id });
+      if (pwhy === 'ok') bt.addCommand(0, { t: 'pickup', id: dr0.id });
+      else this.toast('这个碎片已经被捡走或消失了', 1200);
+    }
+    return;
+  }
   for (i = 0; i < L.hand.length; i++) {
     if (B.bench[i] && layout.hitRect(L.hand[i], x, y)) {
       this.drag = { from: 'bench', idx: i, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 };
@@ -2569,6 +8194,21 @@ Game.prototype.touchStart = function (pt) {
   }
   c = layout.hitCell(L.board, x, y);
   if (c >= 0 && B.cellUnit[c]) this.drag = { from: 'board', idx: c, x: x, y: y, sx: x, sy: y, moved: false, cell: -1 };
+};
+
+// 屏幕坐标命中最近的未拾取碎片（半径取 SHARDS.pickupRadiusPx，逻辑像素）。
+Game.prototype.dropAtScreen = function (x, y) {
+  var bt = this.battle, L = this.L, R = L && L.board, r = metaCfg.SHARDS.pickupRadiusPx, i, dr, dx, dy, d2, best = null, bd = r * r + 1;
+  if (!bt || !R) return null;
+  for (i = 0; i < bt.drops.length; i++) {
+    dr = bt.drops[i];
+    if (dr.picked) continue;
+    dx = layout.px(R, dr.x) - x;
+    dy = layout.py(R, dr.y) - y;
+    d2 = dx * dx + dy * dy;
+    if (d2 <= bd) { best = dr; bd = d2; }
+  }
+  return best;
 };
 
 Game.prototype.touchMove = function (pt) {
@@ -2596,32 +8236,40 @@ Game.prototype.touchEnd = function (pt) {
   this.touchId = null;
   if (this.screen === 'weapons') {
     if (md && md.moved) { this.dropWeaponOnHero(md, x, y); return; }
-    // 弹窗打开时只让弹窗按钮响应，防止大叉位置正好压在底层武器签上。
-    if (this.overlay !== null) {
-      all = this.buttons;
-      from = all.overlayStart || 0;
-      this.buttons = all.slice(from);
-      this.tap(px, py);
-      this.buttons = all;
-      return;
-    }
-    // 没拖动就是普通点按；用起点判定，避免手指微移后点空。
+    // 弹窗打开/普通点按都交给 tap：tap 会只响应弹窗按钮，点背景板则关闭弹窗。
     this.tap(px, py);
     return;
   }
   if (this.screen !== 'battle') { this.tap(x, y); return; }
   if (this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help' || this.overlay === 'camp') { this.tap(x, y); return; }
   if (!bt || bt.ended) return;
+  if (this.pickupTap) { this.pickupTap = false; return; }
   if (d) {
     if (!d.moved) {
+      // 2026-12-27：征兵栏先点一张牌、再点另一格（空位或另一张牌）＝移动 / 交换 / 同种同级合成（与拖动等价）
+      if (d.from === 'bench' && this.selected && this.selected.from === 'bench' && this.selected.idx !== d.idx) {
+        this.tryBenchDrop(this.selected.idx, d.idx);
+        this.selected = null;
+        this.unitInfoPick = null;
+        return;
+      }
+      // 2026-12-21 用户第 12 条：点一下兵种/武将（无拖动）显示它的基础说明卡。
+      // 用非阻塞浮卡（不做模态），这样"选中→营帐练兵/撤兵"的原流程不受影响。
       this.selected = this.isPicked(d.from, d.idx) ? null : { from: d.from, idx: d.idx };
+      this.unitInfoPick = this.selected;
       return;
     }
     this.selected = null;
+    this.unitInfoPick = null;
     c = layout.hitCell(this.L.board, x, y);
     if (c >= 0) { this.tryDrop(d, c); return; }
     if (d.from === 'board') {
       for (i = 0; i < this.L.hand.length; i++) if (layout.hitRect(this.L.hand[i], x, y)) { this.tryBack(d.idx, i); return; }
+    }
+    if (d.from === 'bench') {
+      for (i = 0; i < this.L.hand.length; i++) {
+        if (i !== d.idx && layout.hitRect(this.L.hand[i], x, y)) { this.tryBenchDrop(d.idx, i); return; }
+      }
     }
     return;
   }
@@ -2630,30 +8278,62 @@ Game.prototype.touchEnd = function (pt) {
 
 // 局外武器页：把武器标签拖到武将格上完成换装。规则统一走 meta.equipWeapon，
 // 这里只负责找目标、选一件没被别人占用的实例，以及给出可读的失败原因。
+// 把武器标签拖到武将格（hero:<id>）或基础兵种格（troop:<type>）上。
+// 武将：有专属武器的只收专属；3 级将没有专属武器，收同类（枪/剑/弓）里的任何一件（2026-12-26 工作默认）；
+// 基础兵种按类别收（如刀兵可装刀/剑，独孤九剑因此能拖给刀兵）。
 Game.prototype.dropWeaponOnHero = function (md, x, y) {
-  var bs = this.buttons, i, b, hid = null, st = md.stack, def, used = {}, ids, instId = '', r, k;
+  var bs = this.buttons, i, b, targetId = null, st = md.stack, def, used = {}, ids, instId = '', r, k;
   for (i = 0; i < bs.length; i++) {
     b = bs[i];
-    if (b.id.indexOf('hero:') === 0 && layout.hitRect(b, x, y)) { hid = b.id.slice(5); break; }
+    if (b.id.indexOf('hero:') === 0 && layout.hitRect(b, x, y)) { targetId = b.id.slice(5); break; }
+    if (b.id.indexOf('troop:') === 0 && layout.hitRect(b, x, y)) { targetId = b.id; break; }
   }
-  if (!hid) { this.toast('把武器拖到武将身上'); return; }
-  if (!this.data.heroUnlocked[hid]) {
-    this.toast(hid === 'mazhong' ? '马忠需要头像解锁' : (hid === 'diaochan' ? '貂蝉需要收集碎片' : '这位武将尚未解锁'));
-    return;
+  if (!targetId) { this.toast('把武器拖到武将或基础兵种身上'); return; }
+  def = st ? cfg.units.WEAPONS[st.d] : null;
+  if (!def) { this.toast('这件武器不能装备'); return; }
+  if (targetId.indexOf('troop:') === 0) {
+    var type = targetId.slice(6), tdef = cfg.units.TROOPS[type];
+    if (!tdef) { this.toast('没有这个兵种'); return; }
+    if (!cfg.units.troopAcceptsWeapon(type, def.cls, st.d)) {
+      this.toast('「' + def.name + '」不能给' + tdef.name + '装备');
+      return;
+    }
+  } else {
+    var hid = targetId;
+    if (!this.data.heroUnlocked[hid]) {
+      this.toast('这位武将尚未解锁');
+      return;
+    }
+    if (!cfg.units.heroAcceptsWeapon(hid, st.d)) {
+      var owner = meta.weaponOwner(st.d);
+      if (cfg.units.WEAPONS[cfg.units.HEROES[hid].weapon].owner) {
+        if (!owner) {
+          var cls = def.cls, hint = [];
+          for (k = 0; k < cfg.units.TROOP_ORDER.length; k++) if (cfg.units.troopAcceptsWeapon(cfg.units.TROOP_ORDER[k], cls)) hint.push(cfg.units.TROOPS[cfg.units.TROOP_ORDER[k]].name);
+          this.toast('「' + def.name + '」没有专属武将，可拖给' + (hint.length ? hint.join('、') : '基础兵种'));
+        } else this.toast('这不是' + cfg.units.HEROES[hid].name + '的专属武器');
+      } else {
+        // 3 级将：只能换同类武器
+        var CLS_NAME = { dao: '刀', jian: '剑', qiang: '枪', gong: '弓', chui: '锤', mao: '矛' };
+        this.toast(cfg.units.HEROES[hid].name + '没有专属武器，只能换装' + CLS_NAME[cfg.units.WEAPONS[cfg.units.HEROES[hid].weapon].cls] + '类武器');
+      }
+      return;
+    }
   }
-  if (!st) { this.toast('这件武器不能装备'); return; }
-  def = cfg.units.WEAPONS[st.d];
-  if (!def || cfg.units.HEROES[hid].weapon !== st.d) { this.toast('这不是' + cfg.units.HEROES[hid].name + '的专属武器'); return; }
   for (k in this.data.equipped) used[this.data.equipped[k]] = 1;
   ids = st.ids;
   for (k = 0; k < ids.length; k++) {
-    if (!used[ids[k]] || this.data.equipped[hid] === ids[k]) { instId = ids[k]; break; }
+    if (!used[ids[k]] || this.data.equipped[targetId] === ids[k]) { instId = ids[k]; break; }
   }
-  if (!instId) { this.toast('这件武器都已装备在其他武将身上'); return; }
-  r = meta.equipWeapon(this.data, hid, instId);
-  if (!r.ok) { this.toast('装备失败'); return; }
+  if (!instId) { this.toast('这件武器都已装备在其他角色身上'); return; }
+  r = meta.equipWeapon(this.data, targetId, instId);
+  if (!r.ok) {
+    this.toast(r.error === 'in_use' ? '这件武器正在别的角色身上' : r.error === 'wrong_weapon' ? '这件武器不适合这个目标' : '装备失败');
+    return;
+  }
   this.playSound('coin');
-  this.toast('已给' + cfg.units.HEROES[hid].name + '换上' + def.name);
+  var targetName = targetId.indexOf('troop:') === 0 ? cfg.units.TROOPS[targetId.slice(6)].name : cfg.units.HEROES[targetId].name;
+  this.toast('已给' + targetName + '换上' + def.name);
   this.persist();
 };
 
@@ -2665,22 +8345,65 @@ Game.prototype.tryDrop = function (pick, c) {
   bt.addCommand(0, pick.from === 'board' ? { t: 'move', f: pick.idx, c: c } : { t: 'place', h: pick.idx, c: c });
 };
 
+// 2026-12-23 用户反馈：征兵栏内拖动同种同等级兵牌直接合成，不用先放棋盘。
+// 2026-12-27 用户要求：征兵栏里的牌可以自由移动位置（第 5 格拖到第 1 格等）。
+// 统一走核心命令 benchMove：空位移动、同兵种同级仍优先合成、其余占用格交换位置（见 board.js / WD-146）。
+Game.prototype.tryBenchDrop = function (fromH, toH) {
+  var bt = this.battle, cmd = { t: 'benchMove', from: fromH, to: toH };
+  if (fromH === toH) return;
+  if (bt.would(0, cmd) !== 'ok') return;
+  bt.addCommand(0, cmd);
+};
 Game.prototype.tryBack = function (f, h) {
   var bt = this.battle, why = bt.would(0, { t: 'back', f: f, h: h });
   if (why === 'ok') { bt.addCommand(0, { t: 'back', f: f, h: h }); return; }
-  this.toast(why === 'kind' ? '武将不能放回征兵栏' : why === 'none' ? '这里已经空了' : '这个位置放不回去');
+  this.toast(why === 'kind' ? '这里不能放回征兵栏' : why === 'none' ? '这里已经空了' : '这个位置放不回去');
 };
 
 Game.prototype.reasonText = function (reason) {
   if (reason === 'gold') return '馒头不够';
   if (reason === 'charge') return '练兵次数用完了';
   if (reason === 'none') return '这里已经空了';
+  if (reason === 'gone') return '碎片已经被捡走或消失了';
+  if (reason === 'opp') return '这是对手掉落的碎片，捡不了';
   return '这里放不了';
 };
 
 // ---------- 按钮 ----------
+// 弹窗背景板点击关闭：所有弹窗（暂停/战报/营帐/说明/约战/新武器/详情/头像选择）统一走这里。
+Game.prototype.dismissOverlay = function () {
+  var o = this.overlay, now = this.p.now();
+  if (!o) return;
+  if (o === 'pause') { this.overlay = null; this.last = now; }
+  else if (o === 'help') {
+    this.overlay = this.helpBack !== undefined ? this.helpBack : null;
+    if (this.screen === 'battle' && this.battle && this.battle.ended && this.resultShown) this.overlay = 'result';
+  }
+  else if (o === 'camp') { this.overlay = null; }
+  else if (o === 'duelInvite') { this.duelInvite = null; this.overlay = null; }
+  else if (o === 'newWeapons') { this.data.newWeapons = []; this.overlay = null; this.persist(); }
+  else if (o === 'detail' || o === 'heroDetail' || o === 'avatarPick' || o === 'unitInfo') { this.overlay = null; }
+  else if (o === 'result') { this.goHome(); }
+  else if (o === 'intro') { this.overlay = null; this.introT = 0; }
+  else this.overlay = null;
+};
 Game.prototype.tap = function (x, y) {
-  var bs = this.buttons, i, b;
+  var bs = this.buttons, i, b, start;
+  // 开场横幅不是弹窗：点一下直接收起，但这一下仍可落到下层的按钮上（不吞掉征兵等点击）
+  if (this.overlay === 'intro') { this.overlay = null; this.introT = 0; }
+  // 弹窗打开时只响应弹窗层按钮；没点中按钮且点在面板外（背景板）就关闭弹窗
+  if (this.overlay !== null && bs.overlayStart !== undefined) {
+    start = bs.overlayStart;
+    for (i = start; i < bs.length; i++) {
+      b = bs[i];
+      if (b.r !== undefined) {
+        if (layout.hitCircle(b, x, y)) { this.playSound('tap'); this.action(b.id, b, x, y); return; }
+      } else if (layout.hitRect(b, x, y)) { this.playSound('tap'); this.action(b.id, b, x, y); return; }
+    }
+    var panel = this.draw.overlayPanel;
+    if (!panel || !layout.hitRect(panel, x, y)) this.dismissOverlay();
+    return;
+  }
   for (i = 0; i < bs.length; i++) {
     b = bs[i];
     if (b.r !== undefined) {
@@ -2694,8 +8417,56 @@ Game.prototype.action = function (id, b, x, y) {
   if (id === 'start' || id === 'restart') {
     if (this.result) this.goHome();
     this.startMatch();
+  } else if (id === 'skills') {
+    // 从战报或首页进入技能页
+    if (this.screen === 'battle') { this.screen = 'skills'; this.overlay = null; this.battle = null; this.result = null; this.duelLast = null; }
+    else this.screen = 'skills';
+    this.skillReplace = null;
+  } else if (id === 'skillClose') {
+    this.screen = 'home'; this.overlay = null; this.skillReplace = null;
+  } else if (id === 'skillDrawFree' || id === 'skillDrawCoin' || id === 'skillDrawShare' || id === 'skillDrawAd') {
+    this.doSkillDraw(id);
+  } else if (id.indexOf('skillChoose:') === 0) {
+    this.doSkillChoose(+id.slice(12));
+  } else if (id.indexOf('skillReplace:') === 0) {
+    if (!this.skillReplace) return;
+    var slot = +id.slice(13);
+    r = meta.chooseSkill(this.data, this.skillReplace.idx, slot, now);
+    if (!r.ok) { this.toast('这个槽位不能替换'); return; }
+    this.skillReplace = null;
+    this.toast('已换上「' + this.skillName(r.id) + '」', 1600);
+    this.playSound('hero');
+    this.persist();
+  } else if (id === 'skillReplaceCancel') {
+    this.skillReplace = null;
+    this.toast('再选一个别的候选技能吧', 1400);
+  } else if (id === 'skillSkipOffer') {
+    r = meta.skipSkillOffer(this.data);
+    this.skillReplace = null;
+    this.toast(r.ok ? '已放弃这次候选技能' : '现在没有待选的技能', 1500);
+    this.persist();
+  } else if (id === 'duelAccept') {
+    if (!this.duelInvite) { this.overlay = null; return; }
+    var inv = this.duelInvite;
+    this.duelInvite = null;
+    this.overlay = null;
+    this.startMatch({ duel: inv });
+    this.toast('应战中：好友的镜像在等你', 1500);
+  } else if (id === 'duelDecline') {
+    this.duelInvite = null;
+    this.overlay = null;
+    this.toast('已暂不应战，好友可以再邀你', 1500);
+  } else if (id === 'shareDuelResult') {
+    if (!this.duelResultPayload) { this.toast('这局不是好友约战', 1400); return; }
+    var okRes = this.p.share && this.p.share('好友约战结果：' + (this.duelLast && this.duelLast.win ? '我赢了' : '我输了') + '（第 ' + (this.duelLast ? this.duelLast.wave : 0) + ' 波）', 'duelres=' + encodeURIComponent(this.duelResultPayload));
+    this.toast(okRes ? '应战结果已分享给好友' : '分享未完成', 1600);
   } else if (id === 'skipMatch') {
-    if (this.screen === 'match') { this.screen = 'battle'; this.overlay = 'intro'; this.introT = 0; }
+    if (this.screen === 'match' && this.match) {
+      this.matchToken++;
+      if (!this.match.oppRankName) this.setupMirrorOpp();
+      this.match.state = 'battle';
+      this.beginBattle();
+    }
   } else if (id === 'help') { this.helpBack = this.overlay; this.overlay = 'help'; }
   else if (id === 'closeHelp' || id === 'closeHelpBattle') {
     this.overlay = this.helpBack !== undefined ? this.helpBack : null;
@@ -2707,6 +8478,8 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id === 'camp') this.overlay = 'camp';
   else if (id === 'closeCamp') this.overlay = null;
   else if (id === 'campFarm') {
+    // 2026-12-21 农民暂不做（被动技能体系第二版再做）：按钮已不画，这里只留防御
+    if (!cfg.eco.farmerOpen) return;
     this.overlay = null;
     this.farmerMode = true;
     this.toast('点一个空格放农民（' + cfg.eco.farmerCost + ' 馒头）');
@@ -2724,12 +8497,49 @@ Game.prototype.action = function (id, b, x, y) {
       this.overlay = null;
     } else this.toast('先点一下自己的单位，再打开营帐');
   }
-  // 新版首页入口只有齿轮（settings）和底部两个入口；avatar/notice/taoyuan 保留分支但首页已不再出现
-  else if (id === 'settings' || id === 'avatar') { this.screen = 'settings'; this.overlay = null; }
+  // 头像：点首页头像打开「更换头像」弹窗；齿轮打开设置
+  else if (id === 'avatar') { this.overlay = 'avatarPick'; }
+  else if (id.indexOf('pickAvatar:') === 0) {
+    var av = id.slice(11);
+    if (metaCfg.AVATARS.indexOf(av) < 0) { this.toast('没有这个头像'); return; }
+    this.data.avatar = av;
+    this.overlay = null;
+    this.persist();
+    this.toast('已更换头像：' + (metaCfg.AVATAR_NAMES[av] || av), 1500);
+  }
+  else if (id === 'closeAvatar') { this.overlay = null; }
+  else if (id === 'settings') { this.screen = 'settings'; this.overlay = null; }
+  else if (id === 'talents') {
+    // 2026-12-20 按原版玩法取消天赋树体系：首页已不绘制此入口，这里只留可恢复的防御。
+    // 未开放时静默忽略（不再弹「暂未开放」提示）；第二版 cfg.talents.OPEN=true 并放开首页绘制即恢复。
+    if (!cfg.talents.OPEN) return;
+    this.screen = 'talents'; this.overlay = null; this.talentSel = null;
+  }
+  else if (id === 'closeTalentClosed') { this.overlay = null; }
+  else if (id.indexOf('talentTab:') === 0) {
+    var tt = id.slice(10);
+    if (cfg.talents.TABS[tt]) { this.talentTab = tt; this.talentSel = null; }
+  }
+  else if (id.indexOf('talentNode:') === 0) {
+    var tn = +id.slice(11);
+    this.talentSel = this.talentSel === tn ? null : tn;
+  }
+  else if (id === 'talentUpgrade') {
+    if (!cfg.talents.OPEN) { this.toast('天赋序列暂未开放，第二版开放'); return; }
+    if (this.talentSel === null || this.talentSel === undefined) { this.toast('先点一个天赋节点看说明'); return; }
+    r = meta.upgradeTalent(this.data, this.talentTab, this.talentSel);
+    if (!r.ok) {
+      this.toast(r.error === 'points' ? '可用技能点不够（每升一个大段位 +1 点）' : r.error === 'locked' ? '请先点满上一格' : r.error === 'max' ? '这一格已经点满了' : '现在不能升级');
+      return;
+    }
+    this.playSound('hero');
+    this.toast('天赋升级：' + cfg.talents.TABS[this.talentTab].nodes[this.talentSel].name + '（' + r.level + ' 级）', 1500);
+    this.persist();
+  }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'stamina') { this.screen = 'stamina'; this.overlay = null; }
   else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
-  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaSel = 0; this.overlay = this.data.newWeapons.length ? 'newWeapons' : null; }
+  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaShardPage = 0; this.metaSel = 0; this.overlay = this.data.newWeapons.length ? 'newWeapons' : null; }
   else if (id === 'acceptNewWeapons') {
     this.data.newWeapons = [];
     this.overlay = null;
@@ -2738,13 +8548,19 @@ Game.prototype.action = function (id, b, x, y) {
   }
   else if (id === 'taoyuan') { this.screen = 'taoyuan'; }
   else if (id.indexOf('taoyuan:card:') === 0) {
-    this.toast((b && b.label ? b.label : '桃园技能') + ' · 单机原型未开放好友技能');
+    this.toast((b && b.label ? b.label : '桃园') + ' · 分享约战链接给好友就能开打', 1600);
   }
-  else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; }
+  else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; this.skillReplace = null; }
   else if (id === 'noticeRead') { this.screen = 'home'; this.data.noticeRead = true; this.persist(); }
-  else if (id === 'share') {
-    var shared = this.p.share && this.p.share('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
-    this.toast(shared ? '已打开分享' : '分享没有奖励，也不会组队');
+  else if (id === 'share' || id === 'inviteDuel') {
+    // 桃园结义 / 好友约战：生成约战码（我的段位+技能+地图种子），分享给好友点进来应战
+    var dSeed = ((Math.floor(now) % 1000000007) * 17 + 5 + this.data.plays) >>> 0;
+    if (!dSeed) dSeed = 1;
+    var dRot = meta.resolveMapRotation(this.p.getMapRotationConfig ? this.p.getMapRotationConfig() : null);
+    var dMap = dRot[dSeed % dRot.length];
+    var payload = meta.makeDuelPayload(this.data, dMap, dSeed);
+    var okInv = this.p.share && this.p.share('赵云与阿斗：我在' + cfg.MAPS[dMap].name + '等你来战（约战）', 'duel=' + encodeURIComponent(payload));
+    this.toast(okInv ? '分享约战链接已发出，等好友应战' : '分享未完成，没发出约战', 1800);
   }
   else if (id === 'buyStamina') {
     if (this.data.coins < 30) { this.toast('刀币不够'); return; }
@@ -2784,20 +8600,31 @@ Game.prototype.action = function (id, b, x, y) {
     this.persist();
   }
   else if (id.indexOf('w:') === 0) { this.metaSel = +id.slice(2); this.overlay = 'detail'; }
+  else if (id.indexOf('shard:') === 0) {
+    // v0.6.26：点碎片小签只看进度，不参与拖拽装备（满 10 会自动合成）
+    var sd0 = id.slice(6), sdef0 = cfg.units.WEAPONS[sd0], sn0 = (this.data.shards && this.data.shards[sd0]) || 0;
+    this.toast((sdef0 ? sdef0.name : '武器') + ' 碎片 ' + sn0 + '/' + metaCfg.SHARDS.perCraft + '：击败敌方武将掉落，点击拾取，满 ' + metaCfg.SHARDS.perCraft + ' 自动合成 1 把武器', 2000);
+  }
+  else if (id === 'shardPagePrev' || id === 'shardPageNext') {
+    var spTotal = Math.max(1, Math.ceil(this.shardList().length / 10));
+    this.metaShardPage = ((this.metaShardPage || 0) + (id === 'shardPageNext' ? 1 : -1) + spTotal) % spTotal;
+  }
   else if (id.indexOf('hero:') === 0) { this.metaHero = id.slice(5); this.overlay = 'heroDetail'; }
   else if (id === 'closeHeroDetail') this.overlay = null;
+  else if (id === 'closeUnitInfo') { this.overlay = null; this.selected = null; this.unitInfoPick = null; }
   else if (id === 'equipHeroWeapon') {
-    var heroId2 = this.metaHero || cfg.units.HERO_ORDER[0], inst2 = null, used2 = {}, q2 = -1, kk, wDef = cfg.units.HEROES[heroId2].weapon;
+    // 2026-12-26 v3：3 级将没有专属武器，按钮在"同类武器"里挑品质最高的一件；其余武将仍只认自己那一件专属
+    var heroId2 = this.metaHero || cfg.units.HERO_ORDER[0], inst2 = null, used2 = {}, q2 = -1, kk;
     for (kk in this.data.equipped) if (kk !== heroId2) used2[this.data.equipped[kk]] = 1;
     for (kk in this.data.weapons) {
-      if (used2[kk] || this.data.weapons[kk].d !== wDef) continue;
+      if (used2[kk] || !cfg.units.heroAcceptsWeapon(heroId2, this.data.weapons[kk].d)) continue;
       var qr = metaCfg.QUALITY_ORDER.indexOf(this.data.weapons[kk].q);
       if (qr > q2) { q2 = qr; inst2 = kk; }
     }
-    if (!inst2) this.toast('背包里还没有这件专属武器，打几局会掉落');
+    if (!inst2) this.toast(cfg.units.WEAPONS[cfg.units.HEROES[heroId2].weapon].owner ? '背包里还没有这件专属武器，打几局会掉落' : '背包里还没有这类武器，打几局会掉落');
     else {
       r = meta.equipWeapon(this.data, heroId2, inst2);
-      this.toast(r.ok ? '已换上品质最高的' + cfg.units.WEAPONS[wDef].name : '装备失败');
+      this.toast(r.ok ? '已换上品质最高的' + cfg.units.WEAPONS[this.data.weapons[inst2].d].name : '装备失败');
       this.persist();
     }
   }
@@ -2830,7 +8657,11 @@ Game.prototype.action = function (id, b, x, y) {
     this.persist();
   }
   else if (id === 'toggleDamage') { this.data.settings.damage = !this.data.settings.damage; this.persist(); }
-  else if (id === 'toggleSmooth') { this.data.settings.smooth = !this.data.settings.smooth; this.persist(); }
+  else if (id === 'toggleSmooth') {
+    this.data.settings.smooth = !this.data.settings.smooth;
+    this.persist();
+    this.resize();   // 切换后立即重设画布分辨率，不用等下一次开屏/窗口变化
+  }
   else if (id === 'toggleVibrate') { this.data.settings.vibrate = !this.data.settings.vibrate; this.persist(); }
   else if (id === 'musicMinus' || id === 'musicPlus') {
     this.data.settings.music = Math.max(0, Math.min(100, this.data.settings.music + (id === 'musicPlus' ? 10 : -10)));
@@ -2855,8 +8686,35 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id === 'summon') {
     var B = this.battle.boards[0];
     if (this.battle.ended) return;
+    if (B.bench.every(function (c) { return !!c; })) { this.toast('征兵栏满了，先上阵再征兵'); return; }
     if (B.gold < B.summonCost()) { this.toast('馒头不够：征兵要 ' + B.summonCost() + ' 个'); return; }
     this.battle.addCommand(0, { t: 'summon' });
+  }
+  else if (id === 'adShovel') {
+    // 2026-12-21 用户第 9 条：看广告得 2 把铲子。
+    // 2026-12-28 审查 E3：只有平台真正接了广告 SDK（p.adReady=true）才允许走广告入口；
+    // 回调回来校验还是同一局、没结束，才发命令；失败/未看完不发奖励；数量固定 2 把。
+    var self = this, bt = this.battle;
+    if (!bt || bt.ended) return;
+    if (!this.p || !this.p.adReady) { this.toast('原型未接真实广告，广告铲子暂未开放', 1600); return; }
+    if (bt.would(0, { t: 'adShovel' }) !== 'ok') { this.toast('现在没有可开的地'); return; }
+    if (!this.p.showAd) { this.toast('当前环境不支持广告'); return; }
+    this.p.showAd(function (ok) {
+      if (!ok) { self.toast('广告没看完，这次不算', 1500); return; }
+      if (self.battle !== bt || bt.ended) return;
+      bt.addCommand(0, { t: 'adShovel' });
+      self.toast('获得 2 把铲子', 1800);
+    });
+  }
+  else if (id.indexOf('active:') === 0) {
+    if (!this.battle || this.battle.ended) return;
+    var aSlot = +id.slice(7), Bx = this.battle.boards[0];
+    var aSk = Bx.activeSkills && Bx.activeSkills[aSlot];
+    if (!aSk) return;
+    if (aSk.cd > 0) { this.toast('技能冷却中（' + Math.ceil(aSk.cd * cfg.eco.tickMs / 1000) + ' 秒）', 1100); return; }
+    var why = this.battle.would(0, { t: 'active', slot: aSlot });
+    if (why !== 'ok') { this.toast(why === 'cd' ? '技能冷却中' : '现在放不了这个技能', 1200); return; }
+    this.battle.addCommand(0, { t: 'active', slot: aSlot });
   }
   else if (id === 'board') {
     var c = layout.hitCell(this.L.board, x, y), B3 = this.battle.boards[0];
@@ -2867,8 +8725,23 @@ Game.prototype.action = function (id, b, x, y) {
       return;
     }
     if (this.selected) {
-      if (!(this.selected.from === 'board' && c === this.selected.idx)) this.tryDrop(this.selected, c);
+      var sel0 = this.selected;
+      // 2026-12-21 用户问题 1：点选棋盘上的兵种后再点空格子，原版不会把兵移过去（移动必须拖动）。
+      // 这里只有「点征兵栏的牌再点空格」仍可直接放置；点棋盘兵种再点空格只取消选中。
+      if (sel0.from === 'board') {
+        if (c === sel0.idx || !B3.cellUnit[c]) {
+          this.selected = null;
+          this.unitInfoPick = null;
+          return;
+        }
+        this.tryDrop(sel0, c);
+        this.selected = null;
+        this.unitInfoPick = null;
+        return;
+      }
+      this.tryDrop(sel0, c);
       this.selected = null;
+      this.unitInfoPick = null;
       return;
     }
     if (B3.cellUnit[c]) this.selected = { from: 'board', idx: c };
@@ -2876,12 +8749,22 @@ Game.prototype.action = function (id, b, x, y) {
   }
   else if (id.indexOf('bench:') === 0) {
     var hi = +id.slice(6), B4 = this.battle.boards[0];
-    if (!B4.bench[hi]) return;
+    if (hi < 0 || hi >= B4.bench.length) return;
+    // 2026-12-27：先点一张兵营牌，再点另一格（空位或别的牌）＝移动 / 交换 / 同种同级合成（与拖动等价）
+    if (this.selected && this.selected.from === 'bench' && this.selected.idx !== hi) {
+      this.tryBenchDrop(this.selected.idx, hi);
+      this.selected = null;
+      this.unitInfoPick = null;
+      return;
+    }
+    if (!B4.bench[hi]) { this.selected = null; return; }
     this.selected = this.isPicked('bench', hi) ? null : { from: 'bench', idx: hi };
     return;
   }
   else if (id === 'board-cell') { return; }
 };
+
+Game.prototype.talentState = function () { return meta.talentState(this.data); };
 
 module.exports = { Game: Game };
 
@@ -2891,6 +8774,7 @@ __m["src/hints.js"] = function (module, exports, require) {
 // 只读的提示查询：手里拿着的东西能放到哪些格子、放不下去是为什么。
 // 能不能放一律问 core 的预判（battle.would），它是在棋盘副本上用同一份规则代码真做一遍。
 var cfg = require('./config/index.js');
+var battleMod = require('./core/battle.js');
 
 // pick：{ from: 'bench' | 'board', idx }
 // 返回 { soft: {格子:true}, gold: {格子:true}, back: {征兵栏格子:true}, item }
@@ -2903,7 +8787,8 @@ function targets(battle, pick) {
   for (c = 0; c < B.cells.length; c++) {
     if (!B.mine(c)) continue;
     if (battle.would(0, cmdFor(pick, c), out) !== 'ok') continue;
-    if (out.ev && (out.ev.t === 'shovel' || out.ev.t === 'merge' || out.ev.t === 'hero')) gold[c] = true;
+    if (out.ev && (out.ev.t === 'shovel' || out.ev.t === 'merge' || out.ev.t === 'hero' ||
+        out.ev.t === 'levelup' || (out.ev.t === 'swap' && out.ev.feed === 'max'))) gold[c] = true;
     else soft[c] = true;
   }
   if (pick.from === 'board') {
@@ -2928,8 +8813,11 @@ function rejectText(battle, pick, c) {
   if (why === 'ok') return '';
   if (why === 'gold') return '馒头不够';
   if (why === 'none') return '这里已经空了';
-  if (why === 'kind') return '武将不能放回征兵栏';
+  if (why === 'kind') return '这里不能放回征兵栏';
+  if (B.cells[c] === 4) return '这是敌人走的路径格，不能放东西';
+  if (B.cells[c] === 5) return '这是斗的位置，不能放东西';
   if (!B.mine(c)) return '那不是你的地盘';
+  if (B.isLocked && B.isLocked(c)) return '这格被敌将锁住了，等解锁后再放';
   if (item.kind === 'shovel') return '铲子只能用在荒地上';
   cur = B.cellUnit[c];
   if (cur && cur.kind === 'hero') return item.kind === 'char' ? '这个字换不上去' : '武将格上只能放名字字';
@@ -2945,6 +8833,25 @@ function rangeOf(u) {
   return 0;
 }
 
+// 拖动时的攻击范围预览半径（单位：格）。和 core 的命中距离判定同一口径：有效射程 + 半格（REACH）。
+// 所有兵种和武将都按圆形画（含枪/矛的直线穿透，用户 2026-12-20 裁决）；铲子、名字字、空格没有攻击，返回 0。
+function rangeCircle(battle, pick) {
+  if (!battle || !pick) return 0;
+  var B = battle.boards[0];
+  var item = pick.from === 'board' ? B.cellUnit[pick.idx] : B.bench[pick.idx];
+  if (!item || (item.kind !== 'hero' && item.kind !== 'troop')) return 0;
+  // 2026-12-27 弩兵：直线射程由 rangeRays 画十字高亮带；2026-12-28 起无直线目标时 3 格内补射，所以圆也要画（3.5 格）
+  var st = battleMod.unitStats(battle.cfg, item, B.mods, B.talents);
+  return (st.range + battleMod.REACH) / 1000;
+}
+// 只读提示：这个单位要不要画四条直线射程（弩兵=1，其余=0）
+function rangeRays(battle, pick) {
+  if (!battle || !pick) return 0;
+  var B = battle.boards[0];
+  var item = pick.from === 'board' ? B.cellUnit[pick.idx] : B.bench[pick.idx];
+  return (item && item.kind === 'troop' && item.type === 'nu') ? 1 : 0;
+}
+
 // 这个字能和哪些字拼成名字（给征兵栏的提示小字用）
 function partnersOf(ch) {
   var names = cfg.units.NAMES, out = [], name, i;
@@ -2957,7 +8864,7 @@ function partnersOf(ch) {
   return out;
 }
 
-module.exports = { targets: targets, rejectText: rejectText, rangeOf: rangeOf, partnersOf: partnersOf, itemAt: itemAt };
+module.exports = { targets: targets, rejectText: rejectText, rangeOf: rangeOf, rangeCircle: rangeCircle, rangeRays: rangeRays, partnersOf: partnersOf, itemAt: itemAt };
 
 };
 __m["src/main.js"] = function (module, exports, require) {
@@ -2989,17 +8896,32 @@ module.exports = {
 };
 __m["src/meta.js"] = function (module, exports, require) {
 'use strict';
-// 局外存档与经济规则。这里允许使用本地日期和伪随机（按 uid+日期播种），
+// 局外存档与经济规则。这里允许使用本地日期和伪随机（按 uid+序号播种），
 // 严禁被 core/ai 引入，避免把时间或设备随机数带进战斗确定性路径。
 // 返回约定：成功 {ok:true,...}；失败 {ok:false,error:'原因'}。normalize/resetProfile 返回新对象。
+//
+// 2026-12-19 用户裁决后的规则：
+//   段位：士兵→伍长→什长→百户→千户→校尉→都尉→指挥使→总兵→都统→将军→大将军；
+//         每段 5 级、每级 3 星；赢一局 +1 星，输不扣星。显示「伍长 5-3」= 5 级 3 星。
+//   经济：新玩家 0 刀币；体力上限 10，每天 0 点回满，每局扣 1；胜 +10 刀币，负 +0。
+//   技能：每局结束 +1 次免费技能抽奖（最多攒 9 次）；也能花 20 刀币 / 分享(每天1次) / 看广告(每天3次)抽；
+//         每次随机 3 个候选，玩家选 1 个；主动槽 2 个、被动槽 5 个；重复抽到同名技能就升 1 级（最高 3 级）。
+//   匹配：校尉及以上进入匹配（平台层钩子；当前原型无服务端，5 秒超时必落同图同段位电脑镜像），短提示不写来源标签，帮助/公告明示电脑镜像。
+//   好友约战：分享携带「约战码」，好友用同一地图、同一种子、镜像段位应战（无服务端，异步约战）。
 var C = require('./config/meta.js');
+var S = require('./config/skills.js');
 var U = require('./config/units.js');
+var TAL = require('./config/talents.js');
+var EN = require('./config/enemies.js');
+var MAP_CFG = require('./config/maps.js');
+var MAPS = MAP_CFG.MAPS, MAP_ORDER = MAP_CFG.MAP_ORDER;
 
-var SAVE_VERSION = 3;
+var SAVE_VERSION = 4;
 var DAY_MS = 24 * 60 * 60 * 1000;
 var MAX_COINS = 999999999;
 var MAX_TS = 8640000000000000;
-var BASE_HEROES = 12;   // 前 12 名是基础武将，后 4 名是隐藏武将
+var BASE_HEROES = U.HERO_ORDER.length;   // 2026-12-28 审查 B1：19 名武将全部默认解锁，不再有隐藏武将
+var MAX_DUELS = 12;
 
 var hasOwn = Object.prototype.hasOwnProperty;
 
@@ -3043,7 +8965,7 @@ function dateKey(ts) {
 }
 function copy(o) { var k, r = {}; for (k in o) r[k] = o[k]; return r; }
 
-// 用字符串播一个确定性随机源，排行榜、商店这种"看起来随机但每天稳定"的地方用它。
+// 用字符串播一个确定性随机源，排行榜、技能抽奖这种"看起来随机但可复现"的地方用它。
 function hashText(text) {
   var h = 2166136261, i;
   text = String(text || '');
@@ -3060,7 +8982,8 @@ function seeded(text) {
   };
 }
 
-// 武器实例：d 是武器定义 id，q 是品质（white..gold）。
+// ---------- 武器实例 ----------
+// d 是武器定义 id，q 是品质（white..gold）。
 function makeInstance(p, d, q) {
   var id = 'w' + (p.nextWeaponId++);
   p.weapons[id] = { d: d, q: q };
@@ -3084,7 +9007,6 @@ function autoEquipFor(p, instanceId) {
   var inst = p.weapons[instanceId], hero = inst ? weaponOwner(inst.d) : '';
   var cur, curInst, heroId;
   if (!hero || !p.heroUnlocked[hero]) return '';
-  // 同一把武器可能对应多个武将（关平/关兴都是方天画戟），找第一个没装或装得更差的
   for (var i = 0; i < U.HERO_ORDER.length; i++) {
     heroId = U.HERO_ORDER[i];
     if (U.HEROES[heroId].weapon !== inst.d || !p.heroUnlocked[heroId]) continue;
@@ -3116,6 +9038,53 @@ function ensureBasics(p) {
   }
 }
 
+// ---------- 技能槽 ----------
+function emptySkillArray(slots) {
+  var a = [], i;
+  for (i = 0; i < slots; i++) a.push(null);
+  return a;
+}
+function normalizeSkillList(raw, type, slots) {
+  var out = emptySkillArray(slots), table = type === 'active' ? S.ACTIVE : S.PASSIVE;
+  var i, k = 0, it, id, lv, used = {};
+  if (raw && raw.length) {
+    for (i = 0; i < raw.length && k < slots; i++) {
+      it = raw[i];
+      if (!isObject(it)) continue;
+      id = typeof it.id === 'string' ? it.id : '';
+      if (!table[id] || used[id]) continue;
+      lv = intVal(it.level, 1, 1, S.MAX_LEVEL);
+      used[id] = true;
+      out[k++] = { id: id, level: lv };
+    }
+  }
+  return out;
+}
+function freshSkills() {
+  return { active: emptySkillArray(S.SLOTS.active), passive: emptySkillArray(S.SLOTS.passive) };
+}
+function normalizeSkillOffer(raw) {
+  if (!isObject(raw) || !raw.ids || raw.ids.length !== S.DRAW.count) return null;
+  var ids = [], used = {}, i, id;
+  for (i = 0; i < raw.ids.length; i++) {
+    id = typeof raw.ids[i] === 'string' ? raw.ids[i] : '';
+    if (!S.typeOf(id) || used[id]) return null;
+    used[id] = true;
+    ids.push(id);
+  }
+  return { ids: ids, source: safeId(raw.source, 12) || 'free' };
+}
+function copySkills(sk) {
+  var out = { active: [], passive: [] }, keys = ['active', 'passive'], i, j, a;
+  for (i = 0; i < keys.length; i++) {
+    a = sk[keys[i]];
+    for (j = 0; j < a.length; j++) out[keys[i]].push(a[j] ? { id: a[j].id, level: a[j].level } : null);
+  }
+  return out;
+}
+// 把档案里的技能装配转成可序列化的 {active, passive}（给 Battle / 约战码用）
+function skillLoadOf(p) { return copySkills(p.skills || freshSkills()); }
+
 function freshProfile(now) {
   var p = {
     v: SAVE_VERSION,
@@ -3124,6 +9093,7 @@ function freshProfile(now) {
     coins: C.META_ECON.initialCoins,
     stars: 0,
     energy: C.META_ECON.initialStamina,
+    energyDate: dateKey(now),
     energyAt: now,
     lastAt: now,
     timeHigh: now,
@@ -3136,6 +9106,15 @@ function freshProfile(now) {
     nextWeaponId: 1,
     equipped: {},
     heroUnlocked: {},
+    shards: {},                                // 未合成的武器碎片：{ 武器id: 1..9 }
+    minLevel: EN.WAVES.levelBase,              // 敌方波次最小等级：胜 +1、负 -1（1..WAVES.levelMax）
+    skills: freshSkills(),
+    talents: {},
+    skillDraws: 0,
+    drawSeq: 0,
+    skillOffer: null,
+    skillDaily: { date: dateKey(now), share: 0, ad: 0 },
+    duels: [],
     salary: { date: '', claimed: false },
     matchRewards: {},
     newWeapons: [],
@@ -3154,7 +9133,10 @@ function normalizeWeapons(p, raw) {
   if (isObject(raw.weapons)) {
     for (id in raw.weapons) {
       inst = raw.weapons[id];
-      if (!isObject(inst) || !U.WEAPONS[inst.d]) continue;
+      if (!isObject(inst)) continue;
+      // 2026-12-26：旧档里作废的自拟武器（巧变枪/破军枪/虎啸枪/七里剑，原版武器库里没有）换成现在的替代品，不丢玩家的东西
+      if (!U.WEAPONS[inst.d] && U.LEGACY_WEAPONS && U.LEGACY_WEAPONS[inst.d]) inst = { d: U.LEGACY_WEAPONS[inst.d], q: inst.q };
+      if (!U.WEAPONS[inst.d]) continue;
       q = C.QUALITY_ORDER.indexOf(String(inst.q)) >= 0 ? String(inst.q) : 'white';
       if (!/^w\d{1,9}$/.test(id)) continue;
       p.weapons[id] = { d: String(inst.d), q: q };
@@ -3166,26 +9148,209 @@ function normalizeWeapons(p, raw) {
   if (p.nextWeaponId <= maxId) p.nextWeaponId = maxId + 1;
 }
 
+// 未合成武器碎片：只认配置里有的武器，数量限制在 0..perCraft-1（满 10 会当场合成，不会存到 10）。
+function normalizeShards(p, raw) {
+  var id, n, max = C.SHARDS.perCraft - 1;
+  p.shards = {};
+  if (!isObject(raw.shards)) return;
+  for (id in raw.shards) {
+    if (!U.WEAPONS[id] && U.LEGACY_WEAPONS && U.LEGACY_WEAPONS[id]) id = U.LEGACY_WEAPONS[id];
+    if (!U.WEAPONS[id]) continue;
+    n = intVal(raw.shards[id], 0, 0, max);
+    if (n > 0) p.shards[id] = n;
+  }
+}
+
+// 碎片自动合成时的品质：按 DROP.qualityWeights 确定性抽取（用 uid + 实例序号播种，不碰设备随机数）。
+function rollShardQuality(p, seq) {
+  var qw = C.DROP.qualityWeights, keys = C.QUALITY_ORDER, totalW = 0, i, r, acc = 0;
+  for (i = 0; i < keys.length; i++) totalW += qw[keys[i]];
+  if (!(totalW > 0)) return 'white';
+  r = seeded(p.uid + ':shardcraft:' + seq)() * totalW;
+  for (i = 0; i < keys.length; i++) {
+    acc += qw[keys[i]];
+    if (r < acc) return keys[i];
+  }
+  return 'white';
+}
+
+// 拾取/发放武器碎片：同种累计，满 perCraft 个自动合成 1 把武器（品质按权重确定性抽），
+// 合出来的武器继续走 autoEquipFor + newWeapons 提示。返回 { ok, weapon, count, crafted:[...] }。
+function addShard(p, weaponId, n) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (!U.WEAPONS[weaponId]) return { ok: false, error: 'bad_weapon' };
+  n = intVal(n, 1, 0, 99);
+  if (n <= 0) return { ok: false, error: 'bad_count' };
+  if (!isObject(p.shards)) p.shards = {};
+  if (!isObject(p.weapons)) p.weapons = {};
+  if (!isObject(p.equipped)) p.equipped = {};
+  if (!isObject(p.heroUnlocked)) p.heroUnlocked = {};
+  if (!p.newWeapons || typeof p.newWeapons.push !== 'function') p.newWeapons = [];
+  if (!isObject(p.stats)) p.stats = { matches: 0, wins: 0, kills: 0, summons: 0, heroes: 0, drops: 0, bestWave: 0 };
+  p.nextWeaponId = intVal(p.nextWeaponId, 1, 1, 99999999);
+  var per = C.SHARDS.perCraft;
+  var count = intVal(p.shards[weaponId], 0, 0, per - 1) + n;
+  var crafted = [], q, inst, eq;
+  while (count >= per) {
+    count -= per;
+    q = rollShardQuality(p, p.nextWeaponId);
+    inst = makeInstance(p, weaponId, q);
+    eq = autoEquipFor(p, inst.id);
+    crafted.push({ id: inst.id, d: weaponId, q: q, equippedTo: eq });
+    p.newWeapons.push(inst.id);
+    if (p.newWeapons.length > 30) p.newWeapons.shift();
+    p.stats.drops = (p.stats.drops || 0) + 1;
+  }
+  if (count > 0) p.shards[weaponId] = count;
+  else delete p.shards[weaponId];
+  return { ok: true, weapon: weaponId, count: count, crafted: crafted };
+}
+
+function isTroopKey(key) { return typeof key === 'string' && key.indexOf('troop:') === 0; }
 function normalizeEquipped(p, raw) {
-  var heroId, instId;
+  var targetId, instId, used = {}, type, def;
   p.equipped = {};
-  if (isObject(raw.equipped)) {
-    for (heroId in raw.equipped) {
-      instId = raw.equipped[heroId];
-      if (!U.HEROES[heroId] || !p.heroUnlocked[heroId]) continue;
-      if (typeof instId !== 'string' || !p.weapons[instId]) continue;
-      if (U.HEROES[heroId].weapon !== p.weapons[instId].d) continue;
-      p.equipped[heroId] = instId;
+  if (!isObject(raw.equipped)) return;
+  for (targetId in raw.equipped) {
+    instId = raw.equipped[targetId];
+    if (typeof instId !== 'string' || !p.weapons[instId] || used[instId]) continue;
+    if (isTroopKey(targetId)) {
+      type = targetId.slice(6);
+      if (!U.TROOPS[type]) continue;
+      def = U.WEAPONS[p.weapons[instId].d];
+      if (!def || !U.troopAcceptsWeapon(type, def.cls, p.weapons[instId].d)) continue;
+      p.equipped[targetId] = instId;
+      used[instId] = 1;
+      continue;
     }
+    if (!U.HEROES[targetId] || !p.heroUnlocked[targetId]) continue;
+    // 2026-12-26：3 级将没有专属武器，同类（枪/剑/弓）都能装；其余武将仍只能用自己的专属（见 units.heroAcceptsWeapon）
+    if (!U.heroAcceptsWeapon(targetId, p.weapons[instId].d)) continue;
+    p.equipped[targetId] = instId;
+    used[instId] = 1;
+  }
+}
+
+// 天赋序列等级表：只收已知节点、等级 0..max、同一分支必须从上往下满级才能点下一格；
+// 总花费不能超过已获得技能点（每升一个大段位 = 1 点；士兵为 0）。
+function normalizeTalents(raw, stars) {
+  var out = {}, earned = Math.floor(Math.max(0, stars || 0) / C.STARS_PER_RANK), used = 0;
+  var ti, tab, nodes, ni, key, lv, seen = {};
+  if (!isObject(raw)) return out;
+  for (ti = 0; ti < TAL.TAB_ORDER.length; ti++) {
+    tab = TAL.TAB_ORDER[ti]; nodes = TAL.TABS[tab].nodes;
+    for (ni = 0; ni < nodes.length; ni++) {
+      key = tab + ':' + ni;
+      lv = intVal(raw[key], 0, 0, nodes[ni].max);
+      if (used + lv > earned) lv = Math.max(0, earned - used);
+      if (lv > 0) {
+        if (ni > 0 && seen[tab + ':' + (ni - 1)] !== nodes[ni - 1].max) lv = 0;
+        else { out[key] = lv; used += lv; }
+      }
+      if (lv === nodes[ni].max) seen[key] = lv;
+    }
+  }
+  return out;
+}
+
+// 天赋状态：earned = 已晋升的大段位数（RANKS 下标），points = 可用点数。
+function talentState(p) {
+  var earned = rankOf(p).index, used = 0, tabs = [], ti, tab, nodes, levels, ni, lv, key;
+  for (ti = 0; ti < TAL.TAB_ORDER.length; ti++) {
+    tab = TAL.TAB_ORDER[ti]; nodes = TAL.TABS[tab].nodes; levels = [];
+    for (ni = 0; ni < nodes.length; ni++) {
+      key = tab + ':' + ni;
+      lv = intVal(p.talents && p.talents[key], 0, 0, nodes[ni].max);
+      levels.push(lv);
+      used += lv;
+    }
+    tabs.push({ id: tab, name: TAL.TABS[tab].name, levels: levels });
+  }
+  return { earned: earned, used: used, points: Math.max(0, earned - used), tabs: tabs };
+}
+function upgradeTalent(p, tab, idx) {
+  var def = TAL.TABS[tab], i, nodes, st, lv, key;
+  if (!def) return { ok: false, error: 'bad_tab' };
+  nodes = def.nodes;
+  idx = intVal(idx, -1, 0, 99);
+  if (idx < 0 || idx >= nodes.length) return { ok: false, error: 'bad_node' };
+  if (!isObject(p.talents)) p.talents = {};
+  st = talentState(p);
+  key = tab + ':' + idx;
+  lv = intVal(p.talents[key], 0, 0, nodes[idx].max);
+  if (lv >= nodes[idx].max) return { ok: false, error: 'max' };
+  for (i = 0; i < idx; i++) {
+    if (intVal(p.talents[tab + ':' + i], 0, 0, nodes[i].max) < nodes[i].max) return { ok: false, error: 'locked' };
+  }
+  if (st.points <= 0) return { ok: false, error: 'points' };
+  p.talents[key] = lv + 1;
+  return { ok: true, tab: tab, idx: idx, level: lv + 1, points: st.points - 1 };
+}
+
+// 2026-12-27 后台可配置的地图轮换（启停 + 顺序）：
+// 后台下发同结构 JSON（{ order: ['julu', ...], enabled: { julu: false, ... } }，可以是字符串/对象），
+// 未传的字段沿用 config/maps.js 的 MAP_ROTATION 默认值。
+// 规则：只保留 MAPS 里存在的地图、去重、enabled===false 的停用；全部停用/空配置时回落到默认地图 id，保证有图可开。
+function resolveMapRotation(adminCfg) {
+  var raw = adminCfg, def = MAP_CFG.MAP_ROTATION || {}, order, en, out = [], seen = {}, i, id;
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw); } catch (e) { raw = null; }
+  }
+  order = (raw && raw.order && typeof raw.order.length === 'number') ? raw.order : (def.order || MAP_ORDER);
+  en = (raw && isObject(raw.enabled)) ? raw.enabled : (def.enabled || {});
+  for (i = 0; i < order.length; i++) {
+    id = String(order[i] || '');
+    if (!id || !has(MAPS, id) || seen[id]) continue;
+    if (en[id] === false) continue;
+    seen[id] = 1;
+    out.push(id);
+  }
+  if (!out.length) {
+    id = has(MAPS, C.MAPS_DEFAULT_ID) ? C.MAPS_DEFAULT_ID : MAP_ORDER[0];
+    out.push(id);
+  }
+  return out;
+}
+
+// 每日地图轮换：启停/顺序由后台配置决定（默认 12 张依次轮换），按本地日历日序号取模。
+// 本地 0 点后日期序号 +1，自动换到下一张；轮换表去重且长度 >= 2 时，相邻两天一定不同。
+function dailyMapId(now, adminCfg) {
+  var list = resolveMapRotation(adminCfg);
+  var d = new Date(resolveNow(now));
+  var day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+  var n = list.length;
+  return list[((day % n) + n) % n];
+}
+
+function normalizeDuels(p, raw) {
+  p.duels = [];
+  if (!raw.duels || !raw.duels.length) return;
+  var i, r, out;
+  for (i = 0; i < raw.duels.length && p.duels.length < MAX_DUELS; i++) {
+    r = raw.duels[i];
+    if (!isObject(r)) continue;
+    out = {
+      kind: r.kind === 'result' ? 'result' : 'invite',
+      uid: safeId(String(r.uid || ''), 20),
+      stars: intVal(r.stars, 0, 0, C.MAX_STARS),
+      mapId: MAPS[r.mapId] ? String(r.mapId) : C.MAPS_DEFAULT_ID,
+      seed: intVal(r.seed, 1, 1, 4294967295),
+      win: intVal(r.win, -1, -1, 1),
+      wave: intVal(r.wave, 0, 0, 99999),
+      date: safeId(String(r.date || ''), 10)
+    };
+    if (!out.uid) continue;
+    p.duels.push(out);
   }
 }
 
 function normalize(raw, now) {
   now = resolveNow(now);
   raw = isObject(raw) ? raw : {};
-  var p = freshProfile(now), k, id;
+  var p = freshProfile(now), k, id, today = dateKey(now);
   p.coins = intVal(raw.coins, p.coins, 0, MAX_COINS);
-  p.stars = intVal(raw.stars, 0, 0, MAX_COINS);
+  p.stars = intVal(raw.stars, 0, 0, C.MAX_STARS);
+  p.talents = normalizeTalents(raw.talents, p.stars);
   p.plays = intVal(raw.plays, 0, 0, MAX_COINS);
   p.wins = intVal(raw.wins, 0, 0, MAX_COINS);
   p.bestWave = intVal(raw.bestWave, 0, 0, 99999);
@@ -3193,38 +9358,55 @@ function normalize(raw, now) {
   p.noticeRead = boolVal(raw.noticeRead, false);
   p.uid = safeId(raw.uid, 32) || p.uid;
   p.avatar = C.AVATARS.indexOf(raw.avatar) >= 0 ? raw.avatar : 'zhaoyun';
-  p.energy = intVal(raw.energy, C.META_ECON.initialStamina, 0, C.META_ECON.maxStamina);
   p.lastAt = intVal(raw.lastAt, now, 0, MAX_TS);
   p.timeHigh = Math.max(intVal(raw.timeHigh, 0, 0, MAX_TS), intVal(raw.lastAt, 0, 0, MAX_TS));
   // 防御：存档里的"未来时间"超过 7 天，多半是设备时钟不对（或旧版把页面运行时长存了进来）。
-  // 不清掉的话玩家会永远被当成时间回拨，体力一直不恢复。
   var staleFuture = p.timeHigh > now + 7 * DAY_MS;
   if (staleFuture) { p.timeHigh = now; p.lastAt = now; }
+
+  // 体力：每天 0 点（本地日期变化）自动回满；时间回拨不补体力。
+  p.energy = intVal(raw.energy, C.META_ECON.initialStamina, 0, C.META_ECON.maxStamina);
+  var rawDate = typeof raw.energyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.energyDate) ? raw.energyDate : '';
+  if (!rawDate) rawDate = dateKey(intVal(raw.energyAt, now, 0, MAX_TS)) || today;
+  p.energyDate = rawDate;
+  var rollback = now < p.timeHigh;
+  if (!rollback && today !== p.energyDate) {
+    p.energy = C.META_ECON.maxStamina;
+    p.energyDate = today;
+  }
   p.energyAt = staleFuture ? now : intVal(raw.energyAt, p.timeHigh, 0, MAX_TS);
-  // 隐藏武将解锁
+  if (rollback) p.energyAt = now;
+  if (!rollback) { p.timeHigh = Math.max(p.timeHigh, now); p.lastAt = now; } else { p.energyAt = now; p.lastAt = now; }
+
+  // 武将解锁记录（2026-12-28 审查 B1：19 将默认全部解锁，仍保留旧存档兼容）
   p.heroUnlocked = {};
   for (k = 0; k < BASE_HEROES; k++) p.heroUnlocked[U.HERO_ORDER[k]] = true;
   if (isObject(raw.heroUnlocked)) {
     for (id in raw.heroUnlocked) if (U.HEROES[id] && raw.heroUnlocked[id]) p.heroUnlocked[id] = true;
   }
   normalizeWeapons(p, raw);
+  normalizeShards(p, raw);
+  p.minLevel = intVal(raw.minLevel, EN.WAVES.levelBase, 1, EN.WAVES.levelMax);
   ensureBasics(p);
   normalizeEquipped(p, raw);
   ensureBasics(p);
-  // 时间回拨：不补体力，也不清掉回拨标志
-  if (now < p.timeHigh) {
-    p.energyAt = now;
-    p.lastAt = now;
-  } else {
-    var gained = Math.floor((now - p.energyAt) / C.META_ECON.staminaRecoverMs);
-    if (gained > 0) {
-      p.energy = Math.min(C.META_ECON.maxStamina, p.energy + gained);
-      p.energyAt += gained * C.META_ECON.staminaRecoverMs;
-    }
-    if (p.energy >= C.META_ECON.maxStamina) p.energyAt = now;
-    p.timeHigh = now;
-    p.lastAt = now;
+
+  // 局外技能、抽奖状态
+  p.skills = freshSkills();
+  if (isObject(raw.skills)) {
+    p.skills.active = normalizeSkillList(raw.skills.active, 'active', S.SLOTS.active);
+    p.skills.passive = normalizeSkillList(raw.skills.passive, 'passive', S.SLOTS.passive);
   }
+  p.skillDraws = intVal(raw.skillDraws, 0, 0, S.DRAW.pendingCap);
+  p.drawSeq = intVal(raw.drawSeq, 0, 0, MAX_COINS);
+  p.skillOffer = normalizeSkillOffer(raw.skillOffer);
+  p.skillDaily = { date: today, share: 0, ad: 0 };
+  if (isObject(raw.skillDaily) && raw.skillDaily.date === today) {
+    p.skillDaily.share = intVal(raw.skillDaily.share, 0, 0, S.DRAW.sharePerDay);
+    p.skillDaily.ad = intVal(raw.skillDaily.ad, 0, 0, S.DRAW.adPerDay);
+  }
+  normalizeDuels(p, raw);
+
   p.settings = copy(C.SETTINGS);
   if (isObject(raw.settings)) {
     p.settings.vibrate = boolVal(raw.settings.vibrate, p.settings.vibrate);
@@ -3235,10 +9417,17 @@ function normalize(raw, now) {
     p.settings.smooth = boolVal(raw.settings.smooth, true);
   }
   p.salary = { date: typeof raw.salary === 'object' && raw.salary ? safeId(raw.salary.date, 10) : '', claimed: false };
-  if (isObject(raw.salary) && raw.salary.date === dateKey(now) && raw.salary.claimed === true) p.salary.claimed = true;
+  if (isObject(raw.salary) && raw.salary.date === today && raw.salary.claimed === true) p.salary.claimed = true;
   p.matchRewards = {};
   if (isObject(raw.matchRewards)) {
-    for (id in raw.matchRewards) if (/^[\w:.-]{1,160}$/.test(id)) putKey(p.matchRewards, id, { coins: intVal(raw.matchRewards[id].coins, 0, 0, MAX_COINS) });
+    for (id in raw.matchRewards) if (/^[\w:.-]{1,160}$/.test(id)) {
+      putKey(p.matchRewards, id, {
+        coins: intVal(raw.matchRewards[id].coins, 0, 0, MAX_COINS),
+        stars: intVal(raw.matchRewards[id].stars, 0, 0, 99),
+        wave: intVal(raw.matchRewards[id].wave, 0, 0, 99999),
+        draw: intVal(raw.matchRewards[id].draw, 0, 0, 1)
+      });
+    }
   }
   // 还没在武器页"收下"的新武器
   p.newWeapons = [];
@@ -3257,35 +9446,73 @@ function normalize(raw, now) {
     p.stats.drops = intVal(raw.stats.drops, 0, 0, MAX_COINS);
     p.stats.bestWave = intVal(raw.stats.bestWave, 0, 0, 99999);
   }
-  // 达到大帝后解锁隐藏武将（马忠按原版显示"头像解锁"，这里永远保持未解锁）
-  if (p.stars >= C.RANKS[C.RANKS.length - 1].minStars) {
-    for (k = BASE_HEROES; k < U.HERO_ORDER.length - 1; k++) {
-      id = U.HERO_ORDER[k];
-      p.heroUnlocked[id] = true;
-      if (!p.equipped[id]) p.equipped[id] = instanceFor(p, U.HEROES[id].weapon, id);
-    }
-  }
+  // 2026-12-28 审查 B1：19 将全部默认解锁，不再有隐藏武将解锁分支（旧存档照常保留 heroUnlocked）。
   return p;
 }
 
 // ---------- 体力 ----------
+function effectiveEnergy(p, now) {
+  if (now >= (p.timeHigh || 0) && dateKey(now) !== p.energyDate) return C.META_ECON.maxStamina;
+  return p.energy;
+}
 function staminaInfo(p, now) {
   now = resolveNow(now);
-  var full = p.energy >= C.META_ECON.maxStamina;
+  var cur = effectiveEnergy(p, now);
   return {
-    cur: p.energy, max: C.META_ECON.maxStamina, full: full,
-    nextInMs: full ? 0 : Math.max(0, C.META_ECON.staminaRecoverMs - (now - p.energyAt))
+    cur: cur, max: C.META_ECON.maxStamina, full: cur >= C.META_ECON.maxStamina,
+    nextInMs: cur >= C.META_ECON.maxStamina ? 0 : 0,
+    resetDaily: true
   };
 }
 function spendStamina(p, now) {
   now = resolveNow(now);
   if (now < p.timeHigh) return { ok: false, error: 'time_rollback' };
+  var today = dateKey(now);
+  if (today !== p.energyDate) { p.energy = C.META_ECON.maxStamina; p.energyDate = today; }
   if (p.energy < C.META_ECON.matchStaminaCost) return { ok: false, error: 'insufficient_stamina' };
   p.energy -= C.META_ECON.matchStaminaCost;
-  if (p.energyAt > now) p.energyAt = now;
   p.lastAt = now;
   p.timeHigh = Math.max(p.timeHigh, now);
   return { ok: true };
+}
+
+// ---------- 段位 ----------
+// stars = 累计胜场星数（0..179）。每段 15 星（5 级 × 3 星），显示从 1-1 起步。
+// 例：stars=29 → 伍长 5-3（15+11→5级3星）；再赢一场 stars=30 → 什长 1-1。
+function rankOf(p) {
+  var raw = isObject(p) ? p.stars : p;
+  raw = typeof raw === 'number' && isFinite(raw) ? Math.floor(raw) : 0;
+  if (raw < 0) raw = 0;
+  var max = C.MAX_STARS;
+  var total = raw > max ? max : raw;
+  var idx = Math.floor(total / C.STARS_PER_RANK);
+  if (idx >= C.RANKS.length) idx = C.RANKS.length - 1;
+  var r = C.RANKS[idx], pos = total - r.minStars;
+  var level = Math.floor(pos / C.RANK_RULES.starsPerLevel) + 1;
+  var star = pos % C.RANK_RULES.starsPerLevel + 1;
+  var topped = raw >= max;
+  return {
+    name: r.name, index: idx, minStars: r.minStars, salary: r.salary,
+    level: level, star: star, label: r.name + ' ' + level + '-' + star,
+    stars: total, max: max,
+    next: idx + 1 < C.RANKS.length ? C.RANKS[idx + 1] : null,
+    rankIndex: idx
+  };
+}
+function rankLabelFor(stars) { return rankOf(stars).label; }
+function salaryInfo(p, now) {
+  var today = dateKey(resolveNow(now)), rank = rankOf(p);
+  return { available: !(p.salary.date === today && p.salary.claimed), coins: rank.salary, rank: rank.name, rankLabel: rank.label, date: today };
+}
+function claimSalary(p, now) {
+  now = resolveNow(now);
+  if (now < p.timeHigh) return { ok: false, error: 'time_rollback' };
+  var info = salaryInfo(p, now);
+  if (!info.available) return { ok: false, error: 'already_claimed' };
+  p.salary.date = dateKey(now);
+  p.salary.claimed = true;
+  p.coins += info.coins;
+  return { ok: true, coins: info.coins, rank: info.rank, rankLabel: info.rankLabel };
 }
 
 // ---------- 结算 ----------
@@ -3297,7 +9524,9 @@ function settleMatch(p, summary, now) {
   if (!matchId) return { ok: false, error: 'bad_match_id' };
   if (!isObject(p.matchRewards)) p.matchRewards = {};
   if (has(p.matchRewards, matchId)) {
-    return { ok: true, duplicate: true, matchId: matchId, coins: 0, stars: 0, drops: [], firstHeroes: [] };
+    var dupLv = intVal(p.minLevel, EN.WAVES.levelBase, 1, EN.WAVES.levelMax);
+    return { ok: true, duplicate: true, matchId: matchId, coins: 0, stars: 0, draws: 0, drops: [], firstHeroes: [],
+      minLevel: dupLv, minLevelBefore: dupLv, minLevelDelta: 0 };
   }
   var win = summary.win === true || summary.win === 1;
   var wave = intVal(summary.wave, 0, 0, 99999);
@@ -3314,7 +9543,9 @@ function settleMatch(p, summary, now) {
   if (win) p.wins += 1;
   if (wave > p.bestWave) p.bestWave = wave;
   var starGain = win ? 1 : 0;
-  p.stars += starGain;
+  var beforeStars = p.stars;
+  p.stars = Math.min(C.MAX_STARS, p.stars + starGain);
+  starGain = p.stars - beforeStars;
   p.stats.matches += 1;
   if (win) p.stats.wins += 1;
   if (wave > p.stats.bestWave) p.stats.bestWave = wave;
@@ -3322,11 +9553,9 @@ function settleMatch(p, summary, now) {
   p.stats.summons += summons;
   p.stats.heroes += heroes.length;
 
-  var baseCoins = win ? C.META_ECON.winCoins : C.META_ECON.lossCoins;
-  var waveCoins = Math.min(wave, C.META_ECON.waveCoinCap) * C.META_ECON.waveCoins;
-  var totalCoins = baseCoins + waveCoins;
+  var totalCoins = win ? C.META_ECON.winCoins : C.META_ECON.lossCoins;
   var firstHeroes = [], firstCoins = 0, wasLocked;
-  // 图鉴：第一次召唤到的武将发奖励，并解锁图鉴里的记录
+  // 图鉴：第一次召唤到的武将解锁并配专属武器（2026-12-28 审查 B1：19 将开局全解锁，无隐藏将分支）。
   for (i = 0; i < heroes.length; i++) {
     wasLocked = !p.heroUnlocked[heroes[i]];
     if (wasLocked) {
@@ -3336,100 +9565,270 @@ function settleMatch(p, summary, now) {
       firstCoins += C.META_ECON.firstHeroCoins;
     }
   }
-  p.coins += totalCoins + firstCoins;
+  p.coins = Math.min(MAX_COINS, p.coins + totalCoins + firstCoins);
 
-  // 大帝解锁隐藏武将（马忠是"头像解锁"，不在这里放出来）
-  if (p.stars >= C.RANKS[C.RANKS.length - 1].minStars) {
-    for (i = BASE_HEROES; i < U.HERO_ORDER.length - 1; i++) {
-      var hid = U.HERO_ORDER[i];
-      p.heroUnlocked[hid] = true;
-      if (!p.equipped[hid]) p.equipped[hid] = instanceFor(p, U.HEROES[hid].weapon, hid);
-    }
-  }
+  // 每完成一局 +1 次技能抽奖（最多攒 9 次）
+  var drawGain = 0;
+  if (p.skillDraws < S.DRAW.pendingCap) { p.skillDraws += 1; drawGain = 1; }
 
-  // 掉落：每局至少一把武器（见 DROP.baseRate），品质按权重
-  var drops = [], rng = seeded(p.uid + ':' + matchId), qw = C.DROP.qualityWeights;
-  var totalW = 0, r, acc, q = 'white', d, k, keys = C.QUALITY_ORDER;
-  for (i = 0; i < keys.length; i++) totalW += qw[keys[i]];
-  r = rng() * totalW;
-  acc = 0;
-  for (i = 0; i < keys.length; i++) { acc += qw[keys[i]]; if (r < acc) { q = keys[i]; break; } }
-  d = U.WEAPON_ORDER[Math.floor(rng() * U.WEAPON_ORDER.length) % U.WEAPON_ORDER.length];
-  var inst = makeInstance(p, d, q);
-  var equippedTo = autoEquipFor(p, inst.id);
-  drops.push({ id: inst.id, d: d, q: q, equippedTo: equippedTo });
-  p.stats.drops += 1;
-  p.newWeapons.push(inst.id);
-  if (p.newWeapons.length > 30) p.newWeapons.shift();
+  // 2026-12-23 v0.6.26 用户第 3 条：敌方波次最小等级，胜利 +1、失败 -1（平局不变），限制 1..WAVES.levelMax。
+  // 整把武器不再每局结算赠送：改成战场里由敌将掉碎片、玩家点击拾取、满 10 自动合成（见 addShard）。
+  var draw = summary.draw === true || summary.draw === 1;
+  var lvBefore = intVal(p.minLevel, EN.WAVES.levelBase, 1, EN.WAVES.levelMax);
+  var lvAfter = lvBefore;
+  if (win) lvAfter = Math.min(EN.WAVES.levelMax, lvBefore + 1);
+  else if (!draw) lvAfter = Math.max(1, lvBefore - 1);
+  p.minLevel = lvAfter;
 
-  putKey(p.matchRewards, matchId, { coins: totalCoins + firstCoins, stars: starGain, wave: wave });
+  putKey(p.matchRewards, matchId, { coins: totalCoins + firstCoins, stars: starGain, wave: wave, draw: drawGain });
   p.lastAt = now;
   p.timeHigh = Math.max(p.timeHigh, now);
   return {
     ok: true, duplicate: false, matchId: matchId, win: win,
     coins: totalCoins + firstCoins, matchCoins: totalCoins, stars: starGain,
-    starsTotal: p.stars, rank: rankOf(p), drops: drops, firstHeroes: firstHeroes
+    starsTotal: p.stars, rank: rankOf(p), draws: drawGain, skillDraws: p.skillDraws,
+    drops: [], firstHeroes: firstHeroes,
+    minLevel: lvAfter, minLevelBefore: lvBefore, minLevelDelta: lvAfter - lvBefore
   };
 }
 
-// ---------- 军衔、俸禄、排行榜 ----------
-function rankOf(p) {
-  var i, r = C.RANKS[0], next = null;
-  for (i = 0; i < C.RANKS.length; i++) {
-    if (p.stars >= C.RANKS[i].minStars) r = C.RANKS[i];
-    else { next = C.RANKS[i]; break; }
+// ---------- 技能抽奖 ----------
+function ensureSkillDaily(p, now) {
+  var today = dateKey(now);
+  if (!isObject(p.skillDaily) || p.skillDaily.date !== today) {
+    p.skillDaily = { date: today, share: 0, ad: 0 };
   }
-  return { name: r.name, index: r.index, minStars: r.minStars, next: next, salary: r.salary };
+  if (p.skillDaily.share === undefined) p.skillDaily.share = 0;
+  if (p.skillDaily.ad === undefined) p.skillDaily.ad = 0;
 }
-
-function salaryInfo(p, now) {
-  var today = dateKey(now), rank = rankOf(p);
-  return { available: !(p.salary.date === today && p.salary.claimed), coins: rank.salary, rank: rank.name, date: today };
+function skillState(p, now) {
+  now = resolveNow(now);
+  ensureSkillDaily(p, now);
+  return {
+    skills: copySkills(p.skills || freshSkills()),
+    draws: p.skillDraws || 0,
+    offer: p.skillOffer ? { ids: p.skillOffer.ids.slice(), source: p.skillOffer.source } : null,
+    cost: S.DRAW.cost,
+    shareLeft: Math.max(0, S.DRAW.sharePerDay - p.skillDaily.share),
+    adLeft: Math.max(0, S.DRAW.adPerDay - p.skillDaily.ad),
+    maxLevel: S.MAX_LEVEL,
+    slots: S.SLOTS
+  };
 }
-
-function claimSalary(p, now) {
+// 开始一次抽奖：source = 'free'(用攒下的次数) | 'coin' | 'share' | 'ad'
+function drawSkill(p, source, now) {
   now = resolveNow(now);
   if (now < p.timeHigh) return { ok: false, error: 'time_rollback' };
-  var info = salaryInfo(p, now);
-  if (!info.available) return { ok: false, error: 'already_claimed' };
-  p.salary.date = dateKey(now);
-  p.salary.claimed = true;
-  p.coins += info.coins;
-  return { ok: true, coins: info.coins, rank: info.rank };
+  if (!isObject(p.skills)) p.skills = freshSkills();
+  if (p.skillOffer) return { ok: false, error: 'offer_pending' };
+  ensureSkillDaily(p, now);
+  if (source === 'free') {
+    if ((p.skillDraws || 0) <= 0) return { ok: false, error: 'no_draw' };
+    p.skillDraws -= 1;
+  } else if (source === 'coin') {
+    if (p.coins < S.DRAW.cost) return { ok: false, error: 'coins' };
+    p.coins -= S.DRAW.cost;
+  } else if (source === 'share') {
+    if (p.skillDaily.share >= S.DRAW.sharePerDay) return { ok: false, error: 'share_limit' };
+    p.skillDaily.share += 1;
+  } else if (source === 'ad') {
+    if (p.skillDaily.ad >= S.DRAW.adPerDay) return { ok: false, error: 'ad_limit' };
+    p.skillDaily.ad += 1;
+  } else return { ok: false, error: 'bad_source' };
+
+  // 暂未开放（off，如农民未做时的农庄）不进抽奖池，避免抽到死技能。
+  var rng = seeded(p.uid + ':skilldraw:' + p.drawSeq), pool = S.ALL_ORDER.filter(function (id) {
+    var d = S.ACTIVE[id] || S.PASSIVE[id];
+    return !d || !d.off;
+  });
+  var ids = [], i, j, tmp, n = pool.length;
+  p.drawSeq = (p.drawSeq || 0) + 1;
+  for (i = 0; i < S.DRAW.count && i < n; i++) {
+    j = i + Math.floor(rng() * (n - i));
+    if (j >= n) j = n - 1;
+    tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+    ids.push(pool[i]);
+  }
+  p.skillOffer = { ids: ids, source: source };
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh, now);
+  return { ok: true, offer: { ids: ids.slice(), source: source }, coins: p.coins, draws: p.skillDraws };
+}
+// 三选一：idx 是候选下标。槽满又没有传 replaceSlot 时返回 {ok:false,error:'slots_full',need:'active'|'passive'}，
+// 调用方让玩家点一个要替换的槽位后再调一次（技能卡保留）。
+function chooseSkill(p, idx, replaceSlot, now) {
+  now = resolveNow(now);
+  if (!p.skillOffer) return { ok: false, error: 'no_offer' };
+  var ids = p.skillOffer.ids, i = intVal(idx, -1, 0, 99);
+  if (idx === undefined || idx === null || i < 0 || i >= ids.length) return { ok: false, error: 'bad_index' };
+  var id = ids[i], type = S.typeOf(id);
+  if (!type) return { ok: false, error: 'bad_skill' };
+  var arr = p.skills && p.skills[type];
+  if (!arr) return { ok: false, error: 'bad_skill' };
+  var k, found = -1;
+  for (k = 0; k < arr.length; k++) if (arr[k] && arr[k].id === id) { found = k; break; }
+  if (found >= 0) {
+    if (arr[found].level >= S.MAX_LEVEL) return { ok: false, error: 'skill_max' };
+    arr[found].level += 1;
+    p.skillOffer = null;
+    p.lastAt = now;
+    return { ok: true, action: 'levelup', type: type, slot: found, id: id, level: arr[found].level };
+  }
+  var empty = -1;
+  for (k = 0; k < arr.length; k++) if (!arr[k]) { empty = k; break; }
+  if (empty < 0) {
+    if (replaceSlot === undefined || replaceSlot === null) return { ok: false, error: 'slots_full', need: type };
+    var rs = intVal(replaceSlot, -1, 0, 99);
+    if (rs < 0 || rs >= arr.length) return { ok: false, error: 'bad_slot' };
+    var oldId = arr[rs] ? arr[rs].id : '';
+    arr[rs] = { id: id, level: 1 };
+    p.skillOffer = null;
+    p.lastAt = now;
+    return { ok: true, action: 'replaced', type: type, slot: rs, id: id, level: 1, replaced: oldId };
+  }
+  arr[empty] = { id: id, level: 1 };
+  p.skillOffer = null;
+  p.lastAt = now;
+  return { ok: true, action: 'equipped', type: type, slot: empty, id: id, level: 1 };
+}
+function skipSkillOffer(p) {
+  if (!p.skillOffer) return { ok: false, error: 'no_offer' };
+  p.skillOffer = null;
+  return { ok: true };
+}
+function skillInfo(id, level) {
+  var type = S.typeOf(id), def = type === 'active' ? S.ACTIVE[id] : type === 'passive' ? S.PASSIVE[id] : null;
+  if (!def) return null;
+  return { id: id, name: def.name, desc: def.desc, type: type, level: level || 1, maxLevel: S.MAX_LEVEL };
 }
 
-// 排行榜：总榜按星级排序；省榜只显示同省的。自己永远插在正确位置，并标出"我"。
-function leaderboardRows(p, tab, province) {
-  var rows = [], i, item, rank, meRank = rankOf(p);
-  for (i = 0; i < C.LEADERBOARD.length; i++) {
-    item = C.LEADERBOARD[i];
-    rows.push({ name: item.name, province: item.province, stars: item.stars, rankName: rankNameFor(item.stars) });
+// ---------- 好友约战（无服务端：分享携带快照，异步镜像应战） ----------
+function encodeSkillList(arr) {
+  var out = [], i, a;
+  for (i = 0; i < arr.length; i++) {
+    a = arr[i];
+    out.push(a ? a.id + '.' + a.level : '-');
   }
-  rows.push({ name: '我', province: province || '北京', stars: p.stars, rankName: meRank.name, me: true });
-  rows.sort(function (a, b) { return b.stars - a.stars; });
+  return out.join(',');
+}
+function decodeSkillList(text, type, slots) {
+  var out = emptySkillArray(slots), table = type === 'active' ? S.ACTIVE : S.PASSIVE;
+  var parts = String(text || '').split(','), i, seg, dot, id, lv, used = {};
+  // 槽位顺序要保留：'-,qiangbing.1,-,-,-' 里的强兵在被动第 2 格，不能压缩到第 1 格
+  for (i = 0; i < parts.length; i++) {
+    seg = parts[i];
+    if (seg === '-' || seg === '') continue;
+    if (i >= slots) return null;
+    dot = seg.lastIndexOf('.');
+    if (dot <= 0) return null;
+    id = seg.slice(0, dot);
+    lv = intVal(seg.slice(dot + 1), 1, 1, S.MAX_LEVEL);
+    if (!table[id] || used[id]) return null;
+    used[id] = true;
+    out[i] = { id: id, level: lv };
+  }
+  return out;
+}
+// 发起约战：用我的段位/技能作为好友要挑战的镜像
+function makeDuelPayload(p, mapId, seed) {
+  if (!isObject(p) || !MAPS[mapId]) return '';
+  var sk = p.skills || freshSkills();
+  seed = intVal(seed, 1, 1, 4294967295);
+  return ['d1', String(p.uid), String(intVal(p.stars, 0, 0, C.MAX_STARS)), mapId, String(seed),
+    encodeSkillList(sk.active), encodeSkillList(sk.passive)].join('|');
+}
+function parseDuelPayload(text) {
+  try {
+    if (typeof text !== 'string' || text.length < 10 || text.length > 400) return null;
+    var parts = text.split('|');
+    if (parts.length !== 7 || parts[0] !== 'd1') return null;
+    var uid = parts[1], stars = intVal(parts[2], -1, 0, C.MAX_STARS);
+    if (!/^\d{4,20}$/.test(uid) || stars < 0) return null;
+    if (!MAPS[parts[3]]) return null;
+    var seed = intVal(parts[4], -1, 1, 4294967295);
+    if (seed < 1) return null;
+    var active = decodeSkillList(parts[5], 'active', S.SLOTS.active);
+    var passive = decodeSkillList(parts[6], 'passive', S.SLOTS.passive);
+    if (!active || !passive) return null;
+    // 去重：同一个技能不能同时出现在主被动以外的重复里（decode 已按类型去重），再防一次跨位重复
+    return { v: 1, uid: uid, stars: stars, mapId: parts[3], seed: seed, skills: { active: active, passive: passive } };
+  } catch (e) { return null; }
+}
+// 应战结果回传码：r1|uid|stars|mapId|seed|win|wave
+function makeDuelResultPayload(challengerUid, stars, mapId, seed, win, wave) {
+  return ['r1', String(challengerUid), String(intVal(stars, 0, 0, C.MAX_STARS)), MAPS[mapId] ? mapId : C.MAPS_DEFAULT_ID,
+    String(intVal(seed, 1, 1, 4294967295)), win ? '1' : '0', String(intVal(wave, 0, 0, 99999))].join('|');
+}
+function parseDuelResult(text) {
+  try {
+    if (typeof text !== 'string' || text.length > 200) return null;
+    var parts = text.split('|');
+    if (parts.length !== 7 || parts[0] !== 'r1') return null;
+    if (!/^\d{4,20}$/.test(parts[1]) || !MAPS[parts[3]]) return null;
+    var win = parts[5] === '1' ? 1 : parts[5] === '0' ? 0 : -1;
+    if (win < 0) return null;
+    return {
+      kind: 'result', uid: parts[1], stars: intVal(parts[2], 0, 0, C.MAX_STARS),
+      mapId: parts[3], seed: intVal(parts[4], 1, 1, 4294967295), win: win, wave: intVal(parts[6], 0, 0, 99999)
+    };
+  } catch (e) { return null; }
+}
+function addDuelRecord(p, rec, now) {
+  if (!isObject(p) || !isObject(rec)) return { ok: false, error: 'bad_record' };
+  if (!p.duels || typeof p.duels.push !== 'function') p.duels = [];
+  p.duels.unshift({
+    kind: rec.kind === 'result' ? 'result' : 'invite',
+    uid: safeId(String(rec.uid || ''), 20),
+    stars: intVal(rec.stars, 0, 0, C.MAX_STARS),
+    mapId: MAPS[rec.mapId] ? rec.mapId : C.MAPS_DEFAULT_ID,
+    seed: intVal(rec.seed, 1, 1, 4294967295),
+    win: intVal(rec.win, -1, -1, 1),
+    wave: intVal(rec.wave, 0, 0, 99999),
+    date: dateKey(resolveNow(now))
+  });
+  while (p.duels.length > MAX_DUELS) p.duels.pop();
+  return { ok: true, count: p.duels.length };
+}
+
+// ---------- 排行榜 ----------
+// 2026-12-28 审查 E1（落实 WD-30，避免虚假真人昵称）：
+// 当前原型没有服务端排行榜，页面只展示本机玩家的真实战绩，不再混入 16 条固定假玩家；
+// 省榜/总榜只是原版界面保留的切换位，榜单行始终只有本机记录（offline:true 给界面做标注）。
+function leaderboardRows(p, tab, province) {
+  var meRank = rankOf(p);
+  var rows = [{ name: '我', province: province || '北京', stars: meRank.stars, rankName: meRank.label, me: true, offline: true }];
   if (tab === 'province') rows = rows.filter(function (r) { return r.province === (province || '北京'); });
-  for (i = 0; i < rows.length; i++) rows[i].place = i + 1;
-  return rows.slice(0, 20);
+  for (var i = 0; i < rows.length; i++) rows[i].place = i + 1;
+  return rows;
 }
-function rankNameFor(stars) {
-  var i, name = C.RANKS[0].name;
-  for (i = 0; i < C.RANKS.length; i++) if (stars >= C.RANKS[i].minStars) name = C.RANKS[i].name;
-  return name;
-}
+function rankNameFor(stars) { return rankLabelFor(stars); }
 
 // ---------- 武器 ----------
-function equipWeapon(p, heroId, instanceId) {
-  if (!U.HEROES[heroId] || !p.heroUnlocked[heroId]) return { ok: false, error: 'not_unlocked' };
+// 装备武器：targetId 可以是武将 id，也可以是基础兵种键 'troop:<type>'（2026-12-19）。
+// 武将：有专属武器的只能用专属；3 级将没有专属，可以装同类（枪/剑/弓）里的任何武器（2026-12-26 工作默认，units.heroAcceptsWeapon）；
+// 基础兵种按类别匹配（troopAcceptsWeapon）。instId=null 表示卸下。
+function equipWeapon(p, targetId, instanceId) {
+  var type = '', heroId = '', inst, def, k;
+  if (isTroopKey(targetId)) {
+    type = targetId.slice(6);
+    if (!U.TROOPS[type]) return { ok: false, error: 'bad_target' };
+  } else {
+    heroId = targetId;
+    if (!U.HEROES[heroId] || !p.heroUnlocked[heroId]) return { ok: false, error: 'not_unlocked' };
+  }
   if (instanceId === null) {
-    if (p.equipped[heroId]) { delete p.equipped[heroId]; return { ok: true }; }
+    if (p.equipped[targetId]) { delete p.equipped[targetId]; return { ok: true }; }
     return { ok: false, error: 'not_equipped' };
   }
-  var inst = p.weapons[instanceId];
+  inst = p.weapons[instanceId];
   if (!inst) return { ok: false, error: 'bad_weapon' };
-  if (U.HEROES[heroId].weapon !== inst.d) return { ok: false, error: 'wrong_weapon' };
-  var k;
-  for (k in p.equipped) if (p.equipped[k] === instanceId && k !== heroId) return { ok: false, error: 'in_use' };
-  p.equipped[heroId] = instanceId;
+  def = U.WEAPONS[inst.d];
+  if (!def) return { ok: false, error: 'bad_weapon' };
+  if (type) {
+    if (!U.troopAcceptsWeapon(type, def.cls, inst.d)) return { ok: false, error: 'wrong_weapon' };
+  } else if (!U.heroAcceptsWeapon(heroId, inst.d)) return { ok: false, error: 'wrong_weapon' };
+  for (k in p.equipped) if (p.equipped[k] === instanceId && k !== targetId) return { ok: false, error: 'in_use' };
+  p.equipped[targetId] = instanceId;
   return { ok: true };
 }
 
@@ -3455,13 +9854,35 @@ module.exports = {
   spendStamina: spendStamina,
   settleMatch: settleMatch,
   rankOf: rankOf,
+  rankLabelFor: rankLabelFor,
   salaryInfo: salaryInfo,
   claimSalary: claimSalary,
   leaderboardRows: leaderboardRows,
   equipWeapon: equipWeapon,
   recycleWeapons: recycleWeapons,
   weaponOwner: weaponOwner,
-  dateKey: dateKey
+  addShard: addShard,
+  rollShardQuality: rollShardQuality,
+  dateKey: dateKey,
+  // 技能
+  skillState: skillState,
+  drawSkill: drawSkill,
+  chooseSkill: chooseSkill,
+  skipSkillOffer: skipSkillOffer,
+  skillInfo: skillInfo,
+  skillLoadOf: skillLoadOf,
+  // 约战
+  makeDuelPayload: makeDuelPayload,
+  parseDuelPayload: parseDuelPayload,
+  makeDuelResultPayload: makeDuelResultPayload,
+  parseDuelResult: parseDuelResult,
+  addDuelRecord: addDuelRecord,
+  // 天赋序列 / 每日地图
+  talentState: talentState,
+  upgradeTalent: upgradeTalent,
+  normalizeTalents: normalizeTalents,
+  dailyMapId: dailyMapId,
+  resolveMapRotation: resolveMapRotation
 };
 
 };
@@ -3557,9 +9978,54 @@ WebPlatform.prototype.storageSet = function (key, value) {
   try { window.localStorage.setItem(key, value); return true; } catch (e) { return false; }
 };
 
+// 后台地图轮换配置（启停 + 顺序）：原型没有服务端，约定读取本地存储键 zyad_map_rotation 的 JSON；
+// 以后接真实后台时，只需要在这个函数里请求服务端并把返回的 JSON 交给上层（其余代码不用改）。
+WebPlatform.prototype.getMapRotationConfig = function () {
+  try { return window.localStorage.getItem('zyad_map_rotation'); } catch (e) { return null; }
+};
+
 WebPlatform.prototype.vibrate = function () { /* 网页没有震动 */ };
 WebPlatform.prototype.setupShare = function () { /* 网页没有分享 */ };
-WebPlatform.prototype.share = function () { return false; };
+// 网页版把"分享"做成复制带约战参数的链接，方便本地自测好友约战流程。
+WebPlatform.prototype.share = function (title, query) {
+  var url = window.location.href.split('#')[0].split('?')[0], key = '';
+  this.shareQuery = query || '';
+  if (query) {
+    url += '?' + query + '#' + query;
+  }
+  try {
+    if (navigator.clipboard) navigator.clipboard.writeText(url);
+  } catch (e) { /* 忽略 */ }
+  return true;
+};
+WebPlatform.prototype.getLaunchQuery = function () {
+  var out = {}, q = {}, parts, i, kv, search;
+  try { search = window.location.search.replace(/^\?/, ''); } catch (e) { search = ''; }
+  if (search) {
+    parts = search.split('&');
+    for (i = 0; i < parts.length; i++) {
+      kv = parts[i].split('=');
+      if (kv[0]) q[kv[0]] = decodeURIComponent(kv[1] || '');
+    }
+  }
+  if (!q.duel && !q.duelres && window.location.hash.indexOf('duel=') >= 0) {
+    parts = window.location.hash.replace(/^#/, '').split('&');
+    for (i = 0; i < parts.length; i++) {
+      kv = parts[i].split('=');
+      if (kv[0] === 'duel' || kv[0] === 'duelres') q[kv[0]] = decodeURIComponent(kv[1] || '');
+    }
+  }
+  for (i in q) if (Object.prototype.hasOwnProperty.call(q, i)) out[i] = q[i];
+  return out;
+};
+WebPlatform.prototype.findRealMatch = function (opts, cb) {
+  var ms = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0;
+  setTimeout(function () { cb(null); }, ms);
+};
+// 激励视频占位：当前原型未接广告位，直接回调成功；adReady=false 时界面不显示任何广告入口。
+// 2026-12-28 审查 E3：以后真正接广告 SDK 后，再把这个开关置 true 并替换 showAd 实现。
+WebPlatform.prototype.adReady = false;
+WebPlatform.prototype.showAd = function (cb) { if (cb) cb(true); };
 WebPlatform.prototype.copyText = function (text) {
   try {
     if (navigator.clipboard) { navigator.clipboard.writeText(text); return true; }
@@ -3631,8 +10097,15 @@ __m["src/render/draw.js"] = function (module, exports, require) {
 // 这里只读游戏状态、不改规则。所有可点的东西都通过返回值交给 game.js。
 var cfg = require('../config/index.js');
 var metaCfg = require('../config/meta.js');
+var metaLogic = require('../meta.js');
 var Glyphs = require('./glyph.js').Glyphs;
+var StrokeDraw = require('./stroke-draw.js').StrokeDraw;
+var rigs = require('./stroke-rigs.js');
+var strokeGeom = require('./stroke-geom.js');
+var animCfg = require('../config/anim.js');
 var layout = require('./layout.js');
+var hints = require('../hints.js');
+var battleMod = require('../core/battle.js');
 var HOME = require('../config/home-layout.js');
 
 var W = 750;
@@ -3650,6 +10123,12 @@ var WOOD = '#8b6a48';
 var WOOD2 = '#6d4f34';
 var TEAL = '#9fc9b8';
 var TEAL2 = '#8ab8a6';
+// 2026-12-23 v0.6.25：技能释放进度——棋子背景自下而上填充的配色（随武将品阶：5★金 / 4★青 / 3★紫）
+var SKILL_FILL = {
+  gold:   { base: 'rgba(217,166,60,0.44)',  hi: 'rgba(255,224,120,0.78)', glow: '#ffe08a' },
+  purple: { base: 'rgba(47,154,148,0.42)',  hi: 'rgba(120,225,214,0.74)', glow: '#8fe9df' },
+  blue:   { base: 'rgba(138,90,194,0.40)',  hi: 'rgba(196,164,236,0.74)', glow: '#d8bdf5' }
+};
 // ---------- 首页重设计令牌（v3.2）：宣纸 / 墨线 / 朱砂 / 金箔 / 漆器 ----------
 // 原则：一套暖墨线（不用纯黑）、材质靠「漆面 + 金线 + 纸芯」区分、亮底上的文字少用黑描边。
 var T_INK = '#241c15';           // 墨线（暖黑）
@@ -3670,7 +10149,32 @@ var TONES = {
 };
 var WASTE = '#b79f86';
 var WASTE2 = '#a99074';
+// 路径格与斗格底色（原版 8×10 实测：路径格 = 浅粉灰空白格，和荒地/宣纸区分明显；见 37 文档）
+var PATH_FILL = '#d1bdbf';
+var DOU_FILL = '#dcc9c6';
 var TWO_PI = Math.PI * 2;
+// 2026-12-23 v0.6.21：走 drawHeroSkill 独立分镜的技能 kind（原版 6 种 + 新设计 7 种）
+var HERO_SKILL_KINDS = {
+  qiji: 1, roar: 1, leapslash: 1, rocket: 1, holy: 1, swordrain: 1,
+  slowAll: 1, warlordKill: 1, whirlLine: 1, skySpears: 1, skyScatter: 1, executeCombo: 1, cavalry: 1, guanjian: 1,
+  hammerRain: 1, feiRoar: 1, thunderSnake: 1, qiangchurulong: 1,
+  // 2026-12-26 v3 新技能（画法在 render/v3-skills.js）
+  wushuang: 1, baiyi: 1, changqu: 1, kurou: 1, yanren: 1, qiaobian: 1, pojun: 1, huxiao: 1, gongxin: 1, jianyu: 1, lianzhu: 1,
+  tiaoshuai: 1, langhao: 1, swordart: 1, lihua: 1, dugu: 1, firevolley: 1, feiqiang: 1, eagle: 1, firedragon: 1,
+  ricochet: 1, meteor: 1, hutou: 1, gouliao: 1, goldHit: 1, heavy: 1, pierceBack: 1, bladeWave: 1
+};
+// 2026-12-23：武将品阶色（5★金 / 4★青菁 / 3★紫），用于卡框/字色/等级徽章/普攻特效
+function heroTier(quality) {
+  var tc = cfg.units.HERO_TIER_COLORS || {};
+  return tc[quality] || tc.gold || null;
+}
+// 2026-12-23：武将在场上的兵器主色按品阶走（5★金 / 4★青菁 / 3★紫），不再所有武将都金色；
+// 非武将或没有品阶的事件才退回武器自己的 tone。
+function heroStrokeTone(an) {
+  var tier = an.tier && cfg.units.HERO_TIER_COLORS ? cfg.units.HERO_TIER_COLORS[an.tier] : null;
+  if (tier) return tier.glow;
+  return (an.weapon && cfg.units.WEAPONS[an.weapon] && cfg.units.WEAPONS[an.weapon].tone) || '';
+}
 
 function rr(ctx, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
@@ -4153,10 +10657,12 @@ function ovalStroke(ctx, x, y, rx, ry, color, lw) {
 
 function Draw(platform) {
   this.g = new Glyphs(platform);
+  this.sk = new StrokeDraw(platform);   // 六兵种字自绘笔画字形与兵器轮廓（v0.6.12）
   this.paras = {};
   this.capture = null;
+  this.smooth = false;   // 2026-12-28 WD-178：流畅模式开关，每帧由 Game.render 按 settings.smooth 同步
 }
-Draw.prototype.setK = function (k) { this.g.setK(k); };
+Draw.prototype.setK = function (k) { this.g.setK(k); this.sk.setK(k); };
 Draw.prototype.t = function (ctx, text, x, y, size, color, stroke, font, sw) {
   this.recordText(text);
   this.g.text(ctx, text, x, y, size, color, stroke, font, sw);
@@ -4509,6 +11015,7 @@ Draw.prototype.background = function (ctx, L, tone, t) {
   else { grad.addColorStop(0, '#f4ecd9'); grad.addColorStop(0.55, '#efe4cd'); grad.addColorStop(1, '#e5d6bb'); }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, L.H);
+  if (this.smooth) return;   // 流畅模式：只留底色渐变，省略纸纹/云/远山等纯装饰
   // 纸纹：稀疏的横线，固定图案，不用随机
   ctx.strokeStyle = 'rgba(120,100,70,0.06)';
   ctx.lineWidth = 1;
@@ -4968,8 +11475,8 @@ Draw.prototype.btn = function (ctx, r, label, kind, list, id, small) {
 // 3×3 透视棋盘场景、开始游戏牌匾（只有文字+闪电）、排行榜小屋、武器背包。
 Draw.prototype.home = function (ctx, L, game) {
   var d = game.data, G = L.homeGeom, SC = G.scale, buttons = [];
-  // 打开玩法说明时，底下的入口只画不响应
-  var ui = game.overlay === 'help' ? [] : buttons;
+  // 打开任意弹窗时，底下的入口只画不响应（tap 只扫描 overlayStart 之后的弹窗按钮）
+  var ui = game.overlay !== null ? [] : buttons;
   // t：进入首页后的秒数，驱动入场动画与常驻动效
   var t = ((game.time || 0) - (game.homeAt || 0)) / 1000;
   if (t < 0) t = 0;
@@ -4984,10 +11491,21 @@ Draw.prototype.home = function (ctx, L, game) {
 
   withAlpha(ctx, fadeIn(seg01(t, 0.04, 0.34)), function () {
     var ccy = CO.y + CO.h / 2;
-    // 漆器胶囊（与体力条同一材质）+ 金箔刀币 + 象牙白数字（细描边，不贴纸）
+    // 漆器胶囊（与体力条同一材质）+ 金箔刀币 + 象牙白数字。
+    // 2026-12-21 用户第 1 条：金币数字与体力数字同样大（0.58×条高）并在可用区间居中，
+    // 与体力条用同一套排版规则；位数太多时自动缩字号防溢出。
     lacquerBar(ctx, CO.x, CO.y, CO.w, CO.h, SC);
     coin(ctx, CO.x + CO.iconDx, ccy, CO.coinR);
-    this.line(ctx, String(d.coins), CO.x + CO.textDX, ccy, Math.round(CO.h * 0.5), '#fbe7b0', 'left', '#2a1a10', 'ui', 0.14);
+    var nL = CO.x + CO.iconDx + CO.coinR + 6 * SC;
+    var nR = CO.x + CO.w - 14 * SC;
+    var nAvail = nR - nL, ns = Math.round(CO.h * 0.58);
+    var gt = this.g.get(String(d.coins), ns, '#fbe7b0', '#2a1a10', 'ui', 0.14);
+    if (gt.textW > nAvail && gt.textW > 0) {
+      ns = Math.max(12, Math.floor(ns * nAvail / gt.textW));
+      gt = this.g.get(String(d.coins), ns, '#fbe7b0', '#2a1a10', 'ui', 0.14);
+    }
+    var gx = nL + (nAvail - gt.textW) / 2 - 5;
+    this.line(ctx, String(d.coins), gx + gt.textW + 5, ccy, ns, '#fbe7b0', 'right', '#2a1a10', 'ui', 0.14);
   }.bind(this));
 
   // ---- 顶栏第二行：齿轮（设置）+ 体力条（大闪电 / 当前/上限 / 绿色加号） ----
@@ -5075,9 +11593,9 @@ Draw.prototype.home = function (ctx, L, game) {
   var rank = game.rank();
   withAlpha(ctx, fadeIn(seg01(t, 0.12, 0.5)), function () {
     var ry = T.rankY + floatY * 0.4;
-    this.line(ctx, rank.name, W / 2, ry, T.rankSize, '#e9bb4e', 'center', '#3a2a12', 'kai', 0.16);
+    this.line(ctx, rank.label, W / 2, ry, T.rankSize, '#e9bb4e', 'center', '#3a2a12', 'kai', 0.16);
     // 两侧小菱形金饰（对称，托住段位名）
-    var rw = this.g.get(rank.name, T.rankSize, '#e9bb4e', '#3a2a12', 'kai', 0.16).textW;
+    var rw = this.g.get(rank.label, T.rankSize, '#e9bb4e', '#3a2a12', 'kai', 0.16).textW;
     var ox = rw / 2 + 24 * SC, di, ddx;
     for (di = 0; di < 2; di++) {
       ddx = W / 2 + (di ? ox : -ox);
@@ -5092,7 +11610,7 @@ Draw.prototype.home = function (ctx, L, game) {
       ctx.stroke();
     }
   }.bind(this));
-  starSlots(ctx, W / 2, T.starY, T.starCount, d.stars, T.starSize, T.starGap, t);
+  starSlots(ctx, W / 2, T.starY, T.starCount, rank.star, T.starSize, T.starGap, t);
 
   // ---- 中部棋盘场景：3×3 木牌 + 草席 + 斗 + 金冠 + 赵云 + 长枪 + 骑驴武将 + 灌木 ----
   var boardP = easeOutCubic(seg01(t, 0.12, 0.62));
@@ -5117,23 +11635,95 @@ Draw.prototype.home = function (ctx, L, game) {
   // 判定区不跟呼吸缩放、不受入场动画影响——动画只是视觉，不能阻塞交互
   ui.push({ x: S.x, y: S.y, w: S.w, h: S.h, id: 'start' });
 
-  // ---- 底部入口：左下排行榜小屋（匾即文字，屋下无标签）/ 右下武器背包 + 金色标签 ----
+  // ---- 底部入口（2026-12-20 按原版取消天赋树）：排行榜 / 武将配置 = 两枚独立 logo + 下方统一金色标签 ----
+  // 原版《赵云与阿斗》首页只有「排行榜 / 武器背包」两个入口（见 .example/首页-参考赵云与阿斗.jpg），
+  // 没有天赋树。天赋入口、图标、标签、判定区一并撤掉；第二版 cfg.talents.OPEN=true 时放开此处即可恢复。
   var RK = G.rank, BG = G.bag;
   var bob1 = Math.sin(t * 1.9) * 2.2 * SC, bob2 = Math.sin(t * 1.9 + 1.7) * 2.2 * SC;
   withAlpha(ctx, fadeIn(seg01(t, 0.62, 1.0)), function () {
-    this.shrineIcon(ctx, RK.cx, RK.cy + bob1, RK.size);
+    this.rankIcon(ctx, RK.cx, RK.cy + bob1, RK.size);
     this.bagIcon(ctx, BG.cx, BG.cy + bob2, BG.size);
     this.taoyuanTag(ctx, G.taoyuan);
-    this.line(ctx, '武器背包', BG.cx, BG.textY, BG.textSize, '#f6d987', 'center', '#33230f', 'ui', 0.16);
+    this.skillsTag(ctx, G.skills);
+    this.footerLabel(ctx, '排行榜', RK.cx, RK.textY, RK.textSize);
+    this.footerLabel(ctx, '武将配置', BG.cx, BG.textY, BG.textSize);
   }.bind(this));
   ui.push({ x: RK.hit.x, y: RK.hit.y, w: RK.hit.w, h: RK.hit.h, id: 'rank' });
   ui.push({ x: BG.hit.x, y: BG.hit.y, w: BG.hit.w, h: BG.hit.h, id: 'weapons' });
+  // 天赋入口判定区仅在第二版开放时登记（当前 OPEN=false，玩家无从点入）
+  if (cfg.talents.OPEN) {
+    var TL = G.talent;
+    this.talentIcon(ctx, TL.cx, TL.cy + Math.sin(t * 1.9 + 3.4) * 2.2 * SC, TL.size);
+    this.footerLabel(ctx, '天赋序列', TL.cx, TL.textY, TL.textSize);
+    ui.push({ x: TL.hit.x, y: TL.hit.y, w: TL.hit.w, h: TL.hit.h, id: 'talents' });
+  }
   ui.push({ x: G.taoyuan.hit.x, y: G.taoyuan.hit.y, w: G.taoyuan.hit.w, h: G.taoyuan.hit.h, id: 'taoyuan' });
+  ui.push({ x: G.skills.hit.x, y: G.skills.hit.y, w: G.skills.hit.w, h: G.skills.hit.h, id: 'skills' });
 
   // 底部版式声明（非原版内容，压在底部墨色里）
-  this.dyn(ctx, '本地复刻原型 · 无广告无内购', W / 2, G.version.y, G.version.size, 'rgba(52,42,30,0.5)');
+  this.dyn(ctx, '本地复刻原型 · 无内购', W / 2, G.version.y, G.version.size, 'rgba(52,42,30,0.5)');
+  buttons.overlayStart = buttons.length;
   if (game.overlay === 'help') this.help(ctx, L, game, buttons);
+  else if (game.overlay === 'duelInvite') this.duelInvitePanel(ctx, L, game, buttons);
+  else if (game.overlay === 'avatarPick') this.avatarPick(ctx, L, game, buttons);
+  else if (game.overlay === 'talentClosed') this.talentClosedPanel(ctx, L, game, buttons);
   return buttons;
+};
+
+// 天赋序列暂未开放提示（2026-12-20 需求第 9 条）：保留首页按钮，点开只告知第二版开放；
+// 与其它弹窗同一套「点背景板/知道了关闭」规则。
+Draw.prototype.talentClosedPanel = function (ctx, L, game, buttons) {
+  this.dim(ctx, L);
+  var h = 400, r = { x: 90, y: Math.max(L.safeTop + 40, Math.round((L.H - h) / 2)), w: 570, h: h };
+  this.overlayPanel = r;
+  this.woodPanel(ctx, r, '天赋序列');
+  this.line(ctx, '暂未开放', W / 2, r.y + 108, 46, INK);
+  this.line(ctx, '第二版完成后开放', W / 2, r.y + 178, 28, INK2);
+  this.line(ctx, '首页入口先保留在这里', W / 2, r.y + 224, 22, INK3);
+  this.btn(ctx, { x: W / 2 - 150, y: r.y + 280, w: 300, h: 70 }, '知道了', 'wood', buttons, 'closeTalentClosed');
+};
+
+// 技能竖签：与桃园结义对称的暖金小签（点开技能页）
+Draw.prototype.skillsTag = function (ctx, r) {
+  this.recordText('技能');
+  ctx.save();
+  ctx.lineJoin = 'round';
+  rr(ctx, r.x + 2, r.y + 4, r.w, r.h, 6);
+  ctx.fillStyle = 'rgba(20,14,10,0.35)';
+  ctx.fill();
+  rr(ctx, r.x, r.y, r.w, r.h, 6);
+  var g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
+  g.addColorStop(0, '#fbe7b0');
+  g.addColorStop(1, '#d9a63c');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = '#7a4a1a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  rr(ctx, r.x + 4, r.y + 4, r.w - 8, r.h - 8, 4);
+  ctx.strokeStyle = 'rgba(122,74,26,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+  this.line(ctx, '技', r.x + r.w / 2, r.y + r.h * 0.32, Math.round(r.w * 0.42), '#7a3a12', 'center', null, 'kai');
+  this.line(ctx, '能', r.x + r.w / 2, r.y + r.h * 0.68, Math.round(r.w * 0.42), '#7a3a12', 'center', null, 'kai');
+};
+
+// 好友约战邀请弹窗：好友从分享卡片进来时盖在首页上
+Draw.prototype.duelInvitePanel = function (ctx, L, game, buttons) {
+  var inv = game.duelInvite;
+  if (!inv) return;
+  this.dim(ctx, L);
+  var r = { x: 96, y: L.H * 0.24, w: 558, h: 520 };
+  this.overlayPanel = r;
+  this.woodPanel(ctx, r, '好友约战');
+  this.line(ctx, '好友向你发起约战', W / 2, r.y + 102, 36, INK);
+  this.line(ctx, '对手段位：' + metaLogic.rankLabelFor(inv.stars), W / 2, r.y + 162, 26, INK2);
+  this.line(ctx, '地图：' + (cfg.MAPS[inv.mapId] ? cfg.MAPS[inv.mapId].name : ''), W / 2, r.y + 206, 26, INK2);
+  this.line(ctx, '同一地图、同一种子，挑战好友的镜像', W / 2, r.y + 250, 22, INK3);
+  this.line(ctx, '应战消耗 1 点体力', W / 2, r.y + 290, 22, INK3);
+  this.btn(ctx, { x: W / 2 - 200, y: r.y + 330, w: 400, h: 76 }, '应战', 'wood', buttons, 'duelAccept');
+  this.btn(ctx, { x: W / 2 - 200, y: r.y + 422, w: 400, h: 64 }, '暂不应战', 'plain', buttons, 'duelDecline');
 };
 
 Draw.prototype.pill = function (ctx, x, y, w, h) {
@@ -5227,38 +11817,188 @@ Draw.prototype.taoyuanTag = function (ctx, r) {
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.restore();
-  this.line(ctx, '桃', r.x + r.w / 2, r.y + r.h * 0.26, Math.round(r.w * 0.40), '#a23a5c', 'center', null, 'kai');
-  this.line(ctx, '园', r.x + r.w / 2, r.y + r.h * 0.52, Math.round(r.w * 0.40), '#a23a5c', 'center', null, 'kai');
-  this.line(ctx, '结义', r.x + r.w / 2, r.y + r.h * 0.81, Math.round(r.w * 0.30), '#a23a5c', 'center', null, 'kai');
+  // 四字统一竖排（不再两字竖排 + 两字横排混排）
+  var tx = r.x + r.w / 2, ts = Math.round(r.w * 0.36), ty0 = r.y + r.h * 0.15, tgap = r.h * 0.23;
+  this.line(ctx, '桃', tx, ty0, ts, '#a23a5c', 'center', null, 'kai');
+  this.line(ctx, '园', tx, ty0 + tgap, ts, '#a23a5c', 'center', null, 'kai');
+  this.line(ctx, '结', tx, ty0 + tgap * 2, ts, '#a23a5c', 'center', null, 'kai');
+  this.line(ctx, '义', tx, ty0 + tgap * 3, ts, '#a23a5c', 'center', null, 'kai');
 };
-// 头像方章（v3.3）：与设置/公告同一套 sealBase 外壳，画芯内水墨小兵半身像（白盔、朱缨、束甲、斜插长矛）
+// 底栏三枚入口的统一金色标签（排行榜 / 天赋序列 / 武将配置），与 logo 同轴、同 y、同字号。
+Draw.prototype.footerLabel = function (ctx, text, x, y, size) {
+  this.line(ctx, text, x, y, size, '#f6d987', 'center', '#33230f', 'ui', 0.16);
+};
+// 「天赋序列」入口（正中，2026-12-20 重设计）：独立树形 logo（六条枝干 + 六个圆形天赋节点，
+// 对应刀/剑/枪/弓/锤/矛六系），名字由 home() 画在下方，不再用牌匾压字。
+// 2026-12-20 需求第 9 条：天赋树暂不开放，按钮保留在原位；未开放时树身压暗、节点去饱和，
+// 树干下方挂一枚「暂未开放」小铜牌，第二版 cfg.talents.OPEN=true 自动恢复彩色并摘牌。
+Draw.prototype.talentIcon = function (ctx, cx, cy, s) {
+  var open = !!cfg.talents.OPEN;
+  if (!open) this.recordText('暂未开放');
+  var lw = Math.max(2.2, s * 0.046), i;
+  var trunkTopC = open ? '#d9b26a' : '#9c8d78', trunkBotC = open ? '#8b5a2b' : '#645747';
+  var limbC = open ? '#a9743a' : '#756758';
+  // 六个节点相对图标中心的坐标（左右、中、上三对，树冠均衡）
+  var nodes = [[-0.31, 0.04], [0.31, 0.02], [-0.25, -0.18], [0.25, -0.20], [-0.11, -0.34], [0.13, -0.35]];
+  var openCols = ['#d9533f', '#5aa8e8', '#e9bb4e', '#7acb6a', '#b078e8', '#e08a4a'];
+  var shutCols = ['#9e6b62', '#7b878d', '#a09272', '#84907c', '#8e8396', '#9a8879'];
+  var cols = open ? openCols : shutCols;
+  var joints = [[0, 0.22], [0, 0.19], [0, 0.07], [0, 0.04], [0, -0.08], [0, -0.11]];
+  var ctrls = [[-0.15, 0.17], [0.15, 0.16], [-0.11, 0.01], [0.11, -0.01], [-0.03, -0.24], [0.04, -0.24]];
+  var baseX = cx, baseY = cy + s * 0.39, splitY = cy - s * 0.04;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // 树根（三条短根须，左右对称）
+  ctx.strokeStyle = T_INK;
+  ctx.lineWidth = lw * 1.35;
+  seg(ctx, baseX, baseY, baseX - s * 0.15, baseY + s * 0.055);
+  seg(ctx, baseX, baseY, baseX + s * 0.15, baseY + s * 0.055);
+  seg(ctx, baseX, baseY, baseX, baseY + s * 0.07);
+  // 树干：先画粗墨边，再叠暖木渐变
+  function trunkPath(w, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.quadraticCurveTo(baseX - s * 0.05, cy + s * 0.18, baseX, splitY);
+    ctx.stroke();
+  }
+  trunkPath(s * 0.145, T_INK);
+  var tg = ctx.createLinearGradient(0, splitY, 0, baseY);
+  tg.addColorStop(0, trunkTopC);
+  tg.addColorStop(1, trunkBotC);
+  trunkPath(s * 0.085, tg);
+  // 六条枝干：从树干不同高度弯向六个节点（粗墨边 + 木色芯）
+  var jx, jy, kx, ky, nx, ny;
+  for (i = 0; i < 6; i++) {
+    jx = cx + joints[i][0] * s; jy = cy + joints[i][1] * s;
+    kx = cx + ctrls[i][0] * s; ky = cy + ctrls[i][1] * s;
+    nx = cx + nodes[i][0] * s; ny = cy + nodes[i][1] * s;
+    ctx.strokeStyle = T_INK;
+    ctx.lineWidth = lw * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(jx, jy);
+    ctx.quadraticCurveTo(kx, ky, nx, ny);
+    ctx.stroke();
+    ctx.strokeStyle = limbC;
+    ctx.lineWidth = lw * 0.42;
+    ctx.beginPath();
+    ctx.moveTo(jx, jy);
+    ctx.quadraticCurveTo(kx, ky, nx, ny);
+    ctx.stroke();
+  }
+  // 六个圆形天赋节点（粗墨边 + 彩色芯 + 高光，小尺寸下也能数清六颗）
+  for (i = 0; i < 6; i++) {
+    nx = cx + nodes[i][0] * s; ny = cy + nodes[i][1] * s;
+    circle(ctx, nx, ny, s * 0.095);
+    ctx.fillStyle = cols[i];
+    ctx.fill();
+    ctx.strokeStyle = T_INK;
+    ctx.lineWidth = Math.max(1.6, lw * 0.72);
+    ctx.stroke();
+    ovalFill(ctx, nx - s * 0.028, ny - s * 0.032, s * 0.032, s * 0.019, open ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.26)');
+  }
+  // 未开放：树干下方挂一枚深棕描金小牌「暂未开放」，提示第二版开放
+  if (!open) {
+    var pw = s * 0.64, ph = s * 0.19, px = cx - pw / 2, py = cy + s * 0.19;
+    rr(ctx, px + s * 0.012, py + s * 0.018, pw, ph, ph * 0.5);
+    ctx.fillStyle = 'rgba(20,14,10,0.35)';
+    ctx.fill();
+    rr(ctx, px, py, pw, ph, ph * 0.5);
+    var pg = ctx.createLinearGradient(0, py, 0, py + ph);
+    pg.addColorStop(0, '#6f4c3a');
+    pg.addColorStop(1, '#442a20');
+    ctx.fillStyle = pg;
+    ctx.fill();
+    ctx.strokeStyle = '#2a1a10';
+    ctx.lineWidth = Math.max(1.6, s * 0.028);
+    ctx.stroke();
+    rr(ctx, px + s * 0.02, py + s * 0.02, pw - s * 0.04, ph - s * 0.04, (ph - s * 0.04) * 0.5);
+    ctx.strokeStyle = 'rgba(248,224,142,0.55)';
+    ctx.lineWidth = Math.max(1, s * 0.014);
+    ctx.stroke();
+    this.line(ctx, '暂未开放', cx, py + ph * 0.52, Math.round(s * 0.125), '#f4d489', 'center', '#2a1a10', 'ui', 0.10);
+  }
+  ctx.restore();
+};
+// 头像方章（v3.3）：与设置/公告同一套 sealBase 外壳，画芯内按头像 id 区分四位武将半身像。
+// 2026-12-19 用户需求第 5 条：点击头像可更换；四个头像外观必须一眼能分辨。
+var AVATAR_ART = {
+  zhaoyun: { armor: '#4e6068', aLine: 'rgba(240,230,205,0.28)', trim: '#9c3a2c', face: '#e6c79c',
+    helm: '#f2eee0', brim: '#d9d4c0', tassel: '#b8493a', weapon: 'spear', beard: null },
+  guanyu: { armor: '#3f6b4a', aLine: 'rgba(226,240,206,0.28)', trim: '#8a2f24', face: '#cf8f66',
+    helm: '#3f6b4a', brim: '#2f5438', tassel: '#b8862a', weapon: 'blade', beard: '#241812' },
+  zhangfei: { armor: '#3a3a42', aLine: 'rgba(224,224,232,0.24)', trim: '#7a2a22', face: '#b98a6a',
+    helm: '#30313a', brim: '#22232a', tassel: '#c24a34', weapon: 'spear', beard: '#1c1612' },
+  huangzhong: { armor: '#8a6a34', aLine: 'rgba(252,238,200,0.32)', trim: '#b8862a', face: '#e0bd92',
+    helm: '#d9c07a', brim: '#b89a52', tassel: '#ece6d6', weapon: 'bow', beard: '#ece6d6' }
+};
 Draw.prototype.avatar = function (ctx, x, y, s, id, buttons) {
+  var art = AVATAR_ART[id] || AVATAR_ART.zhaoyun;
   var fx = x + s * 0.44, fy = y + s * 0.52;
   var core = sealBase(ctx, x, y, s);
   ctx.save();
   rr(ctx, core.x, core.y, core.w, core.h, Math.min(core.w, core.h) * 0.16);
   ctx.clip();
-  // 小兵原按整章比例画（甲底到 y+s*1.04），收进画芯：以章心为锚缩 0.76 并略上移
+  // 半身像按整章比例画（甲底到 y+s*1.04），收进画芯：以章心为锚缩 0.76 并略上移
   ctx.translate(x + s / 2, y + s / 2);
   ctx.scale(0.76, 0.76);
   ctx.translate(-(x + s / 2), -(y + s / 2) - s * 0.06);
-  // 长矛（在身后）：细杆 + 菱形枪尖
-  ctx.strokeStyle = '#2f3a42';
-  ctx.lineWidth = Math.max(1.1, s * 0.03);
+  // 背后武器：长矛（赵云/张飞）、青龙偃月刀（关羽）、弓（黄忠）
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x + s * 0.80, y + s * 0.92);
-  ctx.lineTo(x + s * 0.86, y + s * 0.30);
-  ctx.stroke();
-  ctx.fillStyle = '#e9e5d6';
-  ctx.beginPath();
-  ctx.moveTo(x + s * 0.86, y + s * 0.12);
-  ctx.lineTo(x + s * 0.91, y + s * 0.31);
-  ctx.lineTo(x + s * 0.81, y + s * 0.31);
-  ctx.closePath();
-  ctx.fill();
-  // 甲（墨青灰束甲）
-  ctx.fillStyle = '#4e6068';
+  if (art.weapon === 'spear') {
+    ctx.strokeStyle = '#2f3a42';
+    ctx.lineWidth = Math.max(1.1, s * 0.03);
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.80, y + s * 0.92);
+    ctx.lineTo(x + s * 0.86, y + s * 0.30);
+    ctx.stroke();
+    ctx.fillStyle = '#e9e5d6';
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.86, y + s * 0.12);
+    ctx.lineTo(x + s * 0.91, y + s * 0.31);
+    ctx.lineTo(x + s * 0.81, y + s * 0.31);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = T_INK;
+    ctx.lineWidth = Math.max(0.9, s * 0.02);
+    ctx.stroke();
+  } else if (art.weapon === 'blade') {
+    // 青龙偃月刀：长杆 + 弯月刀身 + 金吞口
+    ctx.strokeStyle = '#4a3222';
+    ctx.lineWidth = Math.max(1.4, s * 0.042);
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.13, y + s * 0.98);
+    ctx.lineTo(x + s * 0.20, y + s * 0.18);
+    ctx.stroke();
+    ctx.fillStyle = '#cfd8d2';
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.19, y + s * 0.14);
+    ctx.quadraticCurveTo(x + s * 0.41, y + s * 0.12, x + s * 0.37, y + s * 0.40);
+    ctx.quadraticCurveTo(x + s * 0.27, y + s * 0.26, x + s * 0.19, y + s * 0.28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = T_INK;
+    ctx.lineWidth = Math.max(1, s * 0.024);
+    ctx.stroke();
+    ovalFill(ctx, x + s * 0.19, y + s * 0.24, s * 0.05, s * 0.035, '#d9a63c');
+  } else {
+    // 弓：弧身 + 弦
+    ctx.strokeStyle = '#7a4a1a';
+    ctx.lineWidth = Math.max(1.3, s * 0.04);
+    ctx.beginPath();
+    ctx.arc(x + s * 0.72, y + s * 0.52, s * 0.30, -1.15, 1.15);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(60,46,34,0.8)';
+    ctx.lineWidth = Math.max(0.8, s * 0.018);
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.72 + Math.cos(-1.15) * s * 0.30, y + s * 0.52 + Math.sin(-1.15) * s * 0.30);
+    ctx.lineTo(x + s * 0.72 + Math.cos(1.15) * s * 0.30, y + s * 0.52 + Math.sin(1.15) * s * 0.30);
+    ctx.stroke();
+  }
+  // 甲（按头像配色的束甲）
+  ctx.fillStyle = art.armor;
   ctx.beginPath();
   ctx.moveTo(x + s * 0.16, y + s * 1.04);
   ctx.quadraticCurveTo(x + s * 0.22, y + s * 0.72, x + s * 0.42, y + s * 0.68);
@@ -5268,12 +12008,12 @@ Draw.prototype.avatar = function (ctx, x, y, s, id, buttons) {
   ctx.strokeStyle = T_INK;
   ctx.lineWidth = Math.max(1, s * 0.028);
   ctx.stroke();
-  // 甲片横纹 + 朱红披膊
-  ctx.strokeStyle = 'rgba(240,230,205,0.28)';
+  // 甲片横纹 + 披膊
+  ctx.strokeStyle = art.aLine;
   ctx.lineWidth = Math.max(0.8, s * 0.018);
   seg(ctx, x + s * 0.25, y + s * 0.86, x + s * 0.59, y + s * 0.86);
   seg(ctx, x + s * 0.22, y + s * 0.94, x + s * 0.62, y + s * 0.94);
-  ctx.fillStyle = '#9c3a2c';
+  ctx.fillStyle = art.trim;
   ctx.beginPath();
   ctx.moveTo(x + s * 0.15, y + s * 0.80);
   ctx.quadraticCurveTo(x + s * 0.29, y + s * 0.72, x + s * 0.40, y + s * 0.76);
@@ -5284,8 +12024,31 @@ Draw.prototype.avatar = function (ctx, x, y, s, id, buttons) {
   ctx.strokeStyle = T_INK;
   ctx.lineWidth = Math.max(0.9, s * 0.022);
   ctx.stroke();
-  // 脸：暖肤色 + 双眼
-  ctx.fillStyle = '#e6c79c';
+  // 胡须（在脸下、盔沿之上）：关羽长髯 / 张飞络腮 / 黄忠白须
+  if (art.beard) {
+    ctx.fillStyle = art.beard;
+    ctx.beginPath();
+    if (id === 'guanyu') {
+      ctx.moveTo(fx - s * 0.10, fy + s * 0.08);
+      ctx.quadraticCurveTo(fx - s * 0.11, fy + s * 0.34, fx, fy + s * 0.52);
+      ctx.quadraticCurveTo(fx + s * 0.11, fy + s * 0.34, fx + s * 0.10, fy + s * 0.08);
+    } else if (id === 'zhangfei') {
+      ctx.moveTo(fx - s * 0.18, fy + s * 0.02);
+      ctx.quadraticCurveTo(fx - s * 0.20, fy + s * 0.34, fx, fy + s * 0.38);
+      ctx.quadraticCurveTo(fx + s * 0.20, fy + s * 0.34, fx + s * 0.18, fy + s * 0.02);
+    } else {
+      ctx.moveTo(fx - s * 0.07, fy + s * 0.10);
+      ctx.quadraticCurveTo(fx - s * 0.06, fy + s * 0.28, fx, fy + s * 0.36);
+      ctx.quadraticCurveTo(fx + s * 0.06, fy + s * 0.28, fx + s * 0.07, fy + s * 0.10);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20,14,10,0.45)';
+    ctx.lineWidth = Math.max(0.8, s * 0.016);
+    ctx.stroke();
+  }
+  // 脸：肤色 + 双眼
+  ctx.fillStyle = art.face;
   ctx.beginPath();
   ctx.arc(fx, fy, s * 0.145, 0, TWO_PI);
   ctx.fill();
@@ -5294,8 +12057,8 @@ Draw.prototype.avatar = function (ctx, x, y, s, id, buttons) {
   ctx.stroke();
   ovalFill(ctx, fx - s * 0.06, fy + s * 0.005, s * 0.024, s * 0.017, '#2c221a');
   ovalFill(ctx, fx + s * 0.06, fy + s * 0.005, s * 0.024, s * 0.017, '#2c221a');
-  // 白盔：半球盔顶 + 盔沿
-  ctx.fillStyle = '#f2eee0';
+  // 盔顶 + 盔沿
+  ctx.fillStyle = art.helm;
   ctx.beginPath();
   ctx.arc(fx, fy - s * 0.05, s * 0.195, Math.PI, 0);
   ctx.closePath();
@@ -5303,7 +12066,7 @@ Draw.prototype.avatar = function (ctx, x, y, s, id, buttons) {
   ctx.strokeStyle = T_INK;
   ctx.lineWidth = Math.max(1, s * 0.03);
   ctx.stroke();
-  ctx.fillStyle = '#d9d4c0';
+  ctx.fillStyle = art.brim;
   ctx.beginPath();
   ctx.moveTo(fx - s * 0.215, fy - s * 0.05);
   ctx.quadraticCurveTo(fx, fy + s * 0.02, fx + s * 0.215, fy - s * 0.05);
@@ -5311,70 +12074,126 @@ Draw.prototype.avatar = function (ctx, x, y, s, id, buttons) {
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-  // 盔缨：朱红短缨
-  ctx.fillStyle = T_VERM;
+  // 盔缨
+  ctx.fillStyle = art.tassel;
   ctx.beginPath();
   ctx.moveTo(fx - s * 0.02, fy - s * 0.235);
   ctx.quadraticCurveTo(fx + s * 0.07, fy - s * 0.33, fx + s * 0.14, fy - s * 0.25);
   ctx.quadraticCurveTo(fx + s * 0.05, fy - s * 0.23, fx - s * 0.02, fy - s * 0.235);
   ctx.closePath();
   ctx.fill();
+  ctx.strokeStyle = 'rgba(30,20,14,0.5)';
+  ctx.lineWidth = Math.max(0.8, s * 0.016);
+  ctx.stroke();
   ctx.restore();
   if (buttons) buttons.push({ x: x, y: y, w: s, h: s, id: 'avatar' });
 };
-// 排行榜入口（左下）：灰蓝小屋 + 阶梯瓦屋顶 + 门楣白底「排行榜」匾 + 三根彩色柱状图。
-// 原图小屋下方没有文字标签，匾本身就是文字（2026-12-17 对照原图确认）。s = 小屋宽度，高约 1.12s。
-Draw.prototype.shrineIcon = function (ctx, cx, cy, s) {
-  var x = cx - s * 0.5, y = cy - s * 0.56, lw = Math.max(2.2, s * 0.048), i;
+// 更换头像弹窗（2026-12-19 需求第 5 条）：四个头像 2×2 排列，点一个立即更换并关闭；
+// 点背景板或「关闭」也能退出。overlayPanel 给 game.tap 判断是否点在面板外。
+Draw.prototype.avatarPick = function (ctx, L, game, buttons) {
+  this.dim(ctx, L);
+  var d = game.data, ids = metaCfg.AVATARS, names = metaCfg.AVATAR_NAMES;
+  var r = { x: 95, y: Math.max(L.safeTop + 30, Math.round(L.H * 0.22)), w: 560, h: 560 };
+  this.overlayPanel = r;
+  this.woodPanel(ctx, r, '更换头像');
+  this.line(ctx, '点击头像即可更换', W / 2, r.y + 62, 20, INK2);
+  var cellW = 230, cellH = 168, gapX = 20, gapY = 8, cols = 2;
+  var gx = r.x + (r.w - (cellW * cols + gapX)) / 2, gy = r.y + 84;
+  var i, id, ax, ay, as = 110, cur;
+  for (i = 0; i < ids.length && i < 4; i++) {
+    id = ids[i];
+    ax = gx + (i % cols) * (cellW + gapX);
+    ay = gy + Math.floor(i / cols) * (cellH + gapY);
+    cur = d.avatar === id;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    rr(ctx, ax + 2, ay + 3, cellW, cellH, 12);
+    ctx.fillStyle = 'rgba(30,22,12,0.22)';
+    ctx.fill();
+    rr(ctx, ax, ay, cellW, cellH, 12);
+    ctx.fillStyle = cur ? '#fbe6a0' : '#f6ecd6';
+    ctx.fill();
+    ctx.strokeStyle = cur ? '#c2861e' : '#6a5540';
+    ctx.lineWidth = cur ? 5 : 3;
+    ctx.stroke();
+    ctx.restore();
+    this.avatar(ctx, ax + (cellW - as) / 2, ay + 14, as, id, null);
+    this.line(ctx, names[id] || id, ax + cellW / 2, ay + cellH - 26, 26, cur ? '#8a3a12' : INK, 'center', null, 'kai');
+    if (cur) this.line(ctx, '当前', ax + cellW - 36, ay + 24, 17, '#8a3a12', 'center', null, 'kai');
+    buttons.push({ x: ax, y: ay, w: cellW, h: cellH, id: 'pickAvatar:' + id, avatarId: id });
+  }
+  this.btn(ctx, { x: W / 2 - 110, y: r.y + r.h - 66, w: 220, h: 50 }, '关闭', 'plain', buttons, 'closeAvatar', 22);
+};
+// 排行榜入口（左下，2026-12-20 重设计）：朱漆描金圆章 + 三根上升金柱 + 顶部五角星。
+// 名字改由 home() 画在 logo 下方（与天赋序列/武将配置统一），章面不再嵌字。
+// 与旧版灰蓝小屋区分开，同时沿用首页「朱漆 + 古金 + 粗墨描边」的视觉语言。s = iconSize。
+Draw.prototype.rankIcon = function (ctx, cx, cy, s) {
+  var lw = Math.max(2.2, s * 0.044), R = s * 0.44, i, ang, r, px, py;
   ctx.save();
   ctx.lineJoin = 'round';
-  // 屋身（灰蓝，上浅下深）
-  rr(ctx, x + s * 0.06, y + s * 0.34, s * 0.88, s * 0.64, s * 0.05);
-  var bg = ctx.createLinearGradient(0, y + s * 0.34, 0, y + s * 0.98);
-  bg.addColorStop(0, '#e9dfc9');
-  bg.addColorStop(1, '#cdbfa1');
-  ctx.fillStyle = bg;
+  ctx.lineCap = 'round';
+  // 外圈：古金渐变圆环
+  circle(ctx, cx, cy + s * 0.02, R);
+  var rim = ctx.createLinearGradient(0, cy - R, 0, cy + R);
+  rim.addColorStop(0, '#f8e2a6');
+  rim.addColorStop(0.45, '#d2a651');
+  rim.addColorStop(1, '#8c652a');
+  ctx.fillStyle = rim;
   ctx.fill();
   ctx.strokeStyle = T_INK;
   ctx.lineWidth = lw;
   ctx.stroke();
-  // 屋顶：梯形瓦面 + 顶端横脊
+  // 内盘：朱漆渐变（与开始按钮/方章同材质）
+  circle(ctx, cx, cy + s * 0.02, R * 0.80);
+  var face = ctx.createLinearGradient(0, cy - R * 0.8, 0, cy + R * 0.8);
+  face.addColorStop(0, '#b85640');
+  face.addColorStop(0.55, '#9c3f2c');
+  face.addColorStop(1, '#6c2a1d');
+  ctx.fillStyle = face;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(42,26,16,0.85)';
+  ctx.lineWidth = Math.max(1.6, lw * 0.65);
+  ctx.stroke();
+  // 内圈细金线
+  circle(ctx, cx, cy + s * 0.02, R * 0.68);
+  ctx.strokeStyle = 'rgba(248,224,142,0.55)';
+  ctx.lineWidth = Math.max(1.1, s * 0.018);
+  ctx.stroke();
+  // 三根柱状图：左中 / 中最高 / 右最矮，底边同高，圆角 + 深描边
+  var baseY = cy + s * 0.285, bw = s * 0.125, brd = bw * 0.32;
+  var bars = [
+    { x: cx - s * 0.23, h: s * 0.18, c0: '#f4d98e', c1: '#c9993c' },
+    { x: cx - bw / 2, h: s * 0.30, c0: '#ffe7a3', c1: '#d9a63c' },
+    { x: cx + s * 0.105, h: s * 0.12, c0: '#f0b978', c1: '#b96a3c' }
+  ];
+  for (i = 0; i < bars.length; i++) {
+    var b = bars[i];
+    rr(ctx, b.x, baseY - b.h, bw, b.h, brd);
+    var bg = ctx.createLinearGradient(0, baseY - b.h, 0, baseY);
+    bg.addColorStop(0, b.c0);
+    bg.addColorStop(1, b.c1);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = T_INK;
+    ctx.lineWidth = Math.max(1.5, lw * 0.55);
+    ctx.stroke();
+  }
+  // 顶部金色五角星（压在中间柱上方）
+  var starY = cy - s * 0.145, ro = s * 0.105, ri = s * 0.046;
   ctx.beginPath();
-  ctx.moveTo(x + s * 0.02, y + s * 0.36);
-  ctx.lineTo(x + s * 0.14, y + s * 0.10);
-  ctx.lineTo(x + s * 0.86, y + s * 0.10);
-  ctx.lineTo(x + s * 0.98, y + s * 0.36);
+  for (i = 0; i < 10; i++) {
+    ang = -Math.PI / 2 + i * Math.PI / 5;
+    r = (i % 2 === 0) ? ro : ri;
+    px = cx + Math.cos(ang) * r;
+    py = starY + Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
   ctx.closePath();
-  ctx.fillStyle = '#7b8482';
+  ctx.fillStyle = '#ffe08a';
   ctx.fill();
+  ctx.strokeStyle = '#3a2412';
+  ctx.lineWidth = Math.max(1.4, lw * 0.5);
   ctx.stroke();
-  // 瓦垄竖线
-  ctx.strokeStyle = 'rgba(28,23,19,0.55)';
-  ctx.lineWidth = Math.max(1.2, s * 0.028);
-  for (i = 1; i <= 4; i++) seg(ctx, x + s * (0.14 + i * 0.144), y + s * 0.12, x + s * (0.10 + i * 0.16), y + s * 0.33);
-  // 屋脊小柱
-  rr(ctx, x + s * 0.12, y + s * 0.02, s * 0.10, s * 0.10, s * 0.03);
-  ctx.fillStyle = '#5f6968'; ctx.fill(); ctx.stroke();
-  rr(ctx, x + s * 0.78, y + s * 0.02, s * 0.10, s * 0.10, s * 0.03);
-  ctx.fillStyle = '#5f6968'; ctx.fill(); ctx.stroke();
-  // 白底匾额「排行榜」
-  rr(ctx, x + s * 0.15, y + s * 0.38, s * 0.70, s * 0.25, s * 0.035);
-  ctx.fillStyle = T_VERM;
-  ctx.fill();
-  ctx.strokeStyle = T_INK;
-  ctx.lineWidth = Math.max(2, s * 0.042);
-  ctx.stroke();
-  this.line(ctx, '排行榜', cx, y + s * 0.505, Math.round(s * 0.185), '#f8edd4', 'center', null, 'ui');
-  // 三根柱子：左黄（中） / 中橙（最高） / 右淡黄（最矮），圆角粗描边
-  rr(ctx, x + s * 0.20, y + s * 0.70, s * 0.19, s * 0.24, s * 0.035);
-  ctx.fillStyle = '#d9a63c';
-  ctx.fill(); ctx.strokeStyle = T_INK; ctx.lineWidth = Math.max(2, s * 0.040); ctx.stroke();
-  rr(ctx, x + s * 0.405, y + s * 0.66, s * 0.19, s * 0.28, s * 0.035);
-  ctx.fillStyle = '#b6583c';
-  ctx.fill(); ctx.stroke();
-  rr(ctx, x + s * 0.61, y + s * 0.73, s * 0.19, s * 0.21, s * 0.035);
-  ctx.fillStyle = '#cdb86e';
-  ctx.fill(); ctx.stroke();
   ctx.restore();
 };
 // 武器背包入口（右下）：橙黄皮革双肩包，顶左插白色卷轴、顶右露蓝柄短刀，
@@ -5779,6 +12598,7 @@ function donkeyRider(ctx, x, y, s, t) {
 // 黑「斗」+ 金色华盖流苏 + 赭色「赵云」+ 斜插长枪（红缨）+ 骑驴斗笠武将 + 两侧灌木。
 // 全部相对棋盘「质心」的坐标在 config/home-layout.js 的 board 里；s 是整页缩放。
 Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
+  var self = this;
   var BC = HOME.board, B = G.board, S = B.s;
   var i, j, u, v, p0, p1;
   // 双线性取棋盘内一点：u 横向 0..1（左→右），v 纵向 0..1（顶→底）
@@ -5788,6 +12608,20 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
     return [ax + (bx - ax) * vv, ay + (by - ay) * vv];
   }
   var sway = Math.sin(t * 1.7) * 0.05;
+  // 实机首页视频：黑「斗」（阿斗）连同金冠明显左右扭动（约 ±12°，周期约 2.9 秒），
+  // 赭色「赵云」与手中长枪则同步做轻微呼吸摆动；两者都是整页插画内的动作，不改棋盘/按钮。
+  var adouA = -0.02 + Math.sin(t * 2.15) * 0.19 + Math.sin(t * 3.6) * 0.03;
+  var zySway = Math.sin(t * 2.15 + 0.6) * 0.022;
+  var zyBob = Math.sin(t * 2.15 + 0.6) * 2.0;
+  // 赵云字与枪共用同一姿态锚点（握枪处附近），保证枪始终握在赵云手里、不脱手
+  function zyPose(drawIt) {
+    ctx.save();
+    ctx.translate(-14, 114 + zyBob);
+    ctx.rotate(zySway);
+    ctx.translate(14, -114);
+    drawIt();
+    ctx.restore();
+  }
   ctx.save();
   ctx.translate(B.cx, B.cy + (dropY || 0));
   ctx.scale(S, S);
@@ -5909,18 +12743,23 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
   ctx.stroke();
 
   // 6. 赭色「赵云」（压在棋盘前缘，略送到前格上）；用行楷，和原版毛笔字更接近
-  //    行楷字形更宽，字距从 108 拉到 140、描边减细，避免"赵""云"粘成一团
+  //    字心与字距按原版参考图实测，赵字右缘压住枪杆，呈握枪姿势；与枪共用 zyPose 同步摆动
   var ZY = BC.zhaoyun;
-  this.line(ctx, '赵', ZY.dx - ZY.gap / 2, ZY.dy, ZY.size, '#94651f', 'center', '#6a4715', 'brush', 0.045);
-  this.line(ctx, '云', ZY.dx + ZY.gap / 2, ZY.dy, ZY.size, '#94651f', 'center', '#6a4715', 'brush', 0.045);
+  zyPose(function () {
+    self.line(ctx, '赵', ZY.dx - ZY.gap / 2, ZY.dy, ZY.size, '#94651f', 'center', '#6a4715', 'brush', 0.045);
+    self.line(ctx, '云', ZY.dx + ZY.gap / 2, ZY.dy, ZY.size, '#94651f', 'center', '#6a4715', 'brush', 0.045);
+  });
 
   // 7. 「斗」头顶的金色华盖：梯形伞面 + 顶珠 + 垂下的小流苏（随 t 摆动）。
   //    先画华盖再画「斗」，让墨色竖画压在流苏前面（和原图层次一致）。
-  var CN = BC.canopy;
-  var cx0 = CN.dx, cy0 = CN.dy, cw = CN.w, ch = CN.h;
+  var CN = BC.canopy, DO = BC.dou;
+  var cw = CN.w, ch = CN.h;
+  // 金冠尖端贴在「斗」竖画顶端：按「斗」的扭动角把冠心绕斗字心旋转过去，冠与字不会脱节
+  var relX = CN.dx - DO.dx, relY = CN.dy - DO.dy;
+  var ca = Math.cos(adouA), sa = Math.sin(adouA);
   ctx.save();
-  ctx.translate(cx0, cy0);
-  ctx.rotate(sway * 0.5);
+  ctx.translate(DO.dx + relX * ca - relY * sa, DO.dy + relX * sa + relY * ca);
+  ctx.rotate(adouA);
   // 流苏（先画，伞面压住根部）
   ctx.strokeStyle = '#d9a52e';
   ctx.lineWidth = 4;
@@ -5975,10 +12814,10 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
   ctx.restore();
 
   // 8. 大黑「斗」：写意手绘（原版真相）。竖画即华盖旗杆、横画出锋、两点斜墨。
-  var DO = BC.dou;
+  //    按实机视频整字左右扭动，与上方金冠共用 adouA，始终连成一体。
   ctx.save();
   ctx.translate(DO.dx, DO.dy);
-  ctx.rotate(-0.02 + sway * 0.22);
+  ctx.rotate(adouA);
   // 墨晕底：字后一层极淡墨气，让字"落"在纸上
   inkWash(ctx, 0, 4, 66, 96, '32,25,18', 0.10);
   // 淡墨重影：偏下偏右 3px，模拟毛笔落墨的墨韵
@@ -5991,9 +12830,11 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
   ctx.restore();
 
   // 9. 斜插长枪：白杆 + 菱形银枪头 + 红缨（从草席前一直插到棋盘下方）
+  //    与「赵云」共用 zyPose，枪杆紧握在「赵」字右缘，随赵云一起轻微呼吸摆动
   var SP = BC.spear;
   var dxs = SP.tx - SP.bx, dys = SP.ty - SP.by, len = Math.sqrt(dxs * dxs + dys * dys);
   var ux = dxs / len, uy = dys / len, nx = -uy, ny = ux;
+  zyPose(function () {
   // 枪杆：深描边 + 白芯（加粗，原版枪杆很醒目）
   ctx.strokeStyle = '#1c1611';
   ctx.lineWidth = 17;
@@ -6001,6 +12842,19 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
   ctx.strokeStyle = '#f6f2e6';
   ctx.lineWidth = 8.5;
   seg(ctx, SP.bx, SP.by, SP.tx - ux * SP.blade * 0.4, SP.ty - uy * SP.blade * 0.4);
+  // 赵云握枪的手：从「赵」字右缘探出，两笔赭色扣住枪杆（与字同色同描边）
+  var gx = SP.bx + dxs * (SP.by - ZY.dy) / (SP.by - SP.ty), gy = ZY.dy;
+  ctx.fillStyle = '#94651f';
+  ctx.strokeStyle = '#6a4715';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(gx - 14, gy - 6);
+  ctx.quadraticCurveTo(gx - 3, gy - 13, gx + 7, gy - 7);
+  ctx.quadraticCurveTo(gx + 10, gy - 2, gx + 5, gy + 3);
+  ctx.quadraticCurveTo(gx - 4, gy + 8, gx - 14, gy + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
   // 枪尾小帽
   ovalFill(ctx, SP.bx, SP.by, 6, 6, '#1c1611');
   ovalFill(ctx, SP.bx - ux * 3, SP.by - uy * 3, 2.4, 2.4, '#cfc9b8');
@@ -6040,6 +12894,7 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
   ctx.strokeStyle = 'rgba(120,110,96,0.7)';
   ctx.lineWidth = 2;
   seg(ctx, SP.tx - ux * 5, SP.ty - uy * 5, SP.tx - ux * SP.blade * 0.9, SP.ty - uy * SP.blade * 0.9);
+  });
 
   // 10. 前缘两小丛灌木/草，压住棋盘前角，让棋盘"长"在草丛里（画在骑手之前，别挡住骑手的脸）
   bushCluster(ctx, [[-202, 96, 34, 24], [-170, 108, 30, 20]], BC.bushFill, BC.bushLine, BC.bushDark, S);
@@ -6052,25 +12907,66 @@ Draw.prototype.isoBoard = function (ctx, G, game, t, dropY) {
 };
 
 // ---------- 匹配完成页 ----------
+// 2026-12-28 用户反馈「对战信息没有占据正中央」+ 对照原版实战视频（432×960，t≈12~14s 匹配完成）：
+//   原版蓝幡在 28%~42%H、红幡在 57%~71%H，两块幡以屏幕竖直中线对称，交叉双剑压在 50%H，
+//   幡宽约 88% 屏宽、幡高约 13.5% 屏高，标题在顶部约 7%H。
+//   旧版把幡写死在 y=210 / 500、宽 534 高 150，高屏（750×1667）下整块信息堆在上半屏，下面空一大片；
+//   现在按可用高度算尺寸、以竖直中线对称摆放，任何比例都居中。
 Draw.prototype.match = function (ctx, L, game) {
   var buttons = [], m = game.match, i;
-  this.brushTitle(ctx, '匹配完成', W / 2, L.safeTop + 110, 64, RED);
-  var oppName = '对手', oppStars = m.oppStars, meStars = game.data.stars;
+  var safeTop = L.safeTop || 0, safeBottom = L.safeBottom || 0;
+  var areaH = Math.max(320, L.H - safeTop - safeBottom);
+  var midY = safeTop + areaH / 2;
+  var bw = Math.min(W - 48, Math.round(W * 0.88));
+  var bh = Math.round(Math.max(130, Math.min(220, areaH * 0.132)));
+  var gap = Math.round(bh * 1.14);
+  var total = bh * 2 + gap;
+  var yOpp = Math.round(midY - total / 2);
+  var yMe = yOpp + bh + gap;
+  var bx = Math.round((W - bw) / 2);
+  var titleY = safeTop + Math.max(70, areaH * 0.068);
+  this.brushTitle(ctx, '匹配完成', W / 2, titleY, 64, RED);
+  var av = Math.min(132, Math.round(bh * 0.60));
+  var nameFs = Math.max(28, Math.min(46, Math.round(bh * 0.21)));
+  var rateFs = Math.max(20, Math.min(32, Math.round(bh * 0.145)));
+  // 原版两根木杆横贯屏幕左右，幡挂在杆下
+  this.matchRod(ctx, yOpp + bh * 0.14);
+  this.matchRod(ctx, yMe + bh * 0.14);
   // 对手（上半蓝幡）
-  this.hangBanner(ctx, 108, 210, 534, 150, '#3f6f96', '#2a4a6a');
-  this.avatar(ctx, 500, 244, 84, 'guanyu', null);
-  this.line(ctx, game.oppRankName(), 350, 270, 34, '#f2ead8');
-  this.dyn(ctx, '胜率 ' + m.oppRate + '%', 350, 318, 24, '#f2ead8');
+  this.hangBanner(ctx, bx, yOpp, bw, bh, '#3f6f96', '#2a4a6a');
+  this.avatar(ctx, bx + bw - av * 1.75, yOpp + bh * 0.5 - av / 2, av, 'guanyu', null);
+  this.line(ctx, game.oppRankName(), bx + bw * 0.42, yOpp + bh * 0.41, nameFs, '#f2ead8');
+  this.dyn(ctx, '胜率 ' + m.oppRate + '%', bx + bw * 0.42, yOpp + bh * 0.74, rateFs, '#f2ead8');
   // 我（下半红幡）
-  this.hangBanner(ctx, 108, 500, 534, 150, '#a8483a', '#6f2018');
-  this.avatar(ctx, 160, 534, 84, game.data.avatar, null);
-  this.line(ctx, game.rank().name, 360, 560, 34, '#fff2e2');
-  this.dyn(ctx, '胜率 ' + game.myRate() + '%', 360, 608, 24, '#fff2e2');
-  sword(ctx, W / 2 - 34, 440, 64, 0.7);
-  sword(ctx, W / 2 + 34, 440, 64, -0.7);
-  this.dyn(ctx, '正在进入战场…', W / 2, L.H - 120, 24, 'rgba(70,58,44,0.7)');
+  this.hangBanner(ctx, bx, yMe, bw, bh, '#a8483a', '#6f2018');
+  this.avatar(ctx, bx + av * 0.9, yMe + bh * 0.5 - av / 2, av, game.data.avatar, null);
+  // 我方头像在左，文字右移一点，避免和头像重叠（原版红幡也是头像左、文字右）
+  this.line(ctx, game.rank().label, bx + bw * 0.56, yMe + bh * 0.41, nameFs, '#fff2e2');
+  this.dyn(ctx, '胜率 ' + game.myRate() + '%', bx + bw * 0.56, yMe + bh * 0.74, rateFs, '#fff2e2');
+  var sw = Math.round(Math.min(110, bh * 0.46));
+  sword(ctx, W / 2 - sw * 0.53, midY, sw, 0.7);
+  sword(ctx, W / 2 + sw * 0.53, midY, sw, -0.7);
+  this.dyn(ctx, '正在进入战场…', W / 2, L.H - safeBottom - Math.max(44, areaH * 0.06), 24, 'rgba(70,58,44,0.7)');
   buttons.push({ x: 0, y: 0, w: W, h: L.H, id: 'skipMatch' });
   return buttons;
+};
+// 匹配页幡顶横杆（贯穿屏幕左右，还原原版）
+Draw.prototype.matchRod = function (ctx, y) {
+  ctx.save();
+  ctx.strokeStyle = '#3f2414';
+  ctx.lineWidth = 9;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, y);
+  ctx.lineTo(W, y);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,220,170,0.22)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(0, y - 2);
+  ctx.lineTo(W, y - 2);
+  ctx.stroke();
+  ctx.restore();
 };
 Draw.prototype.hangBanner = function (ctx, x, y, w, h, fill, edge) {
   ctx.beginPath();
@@ -6091,6 +12987,58 @@ Draw.prototype.hangBanner = function (ctx, x, y, w, h, fill, edge) {
 };
 
 // ---------- 战斗页 ----------
+// 2026-12-28 用户反馈「战斗界面中，显示第几波不太明显，没有什么特效」：
+// 顶部波次改成深朱砂金边名牌（普通波深棕红、守关将波更红+金线），换波 1.2 秒内脉冲放大并散出金/朱星点与扩散环。
+Draw.prototype.waveHud = function (ctx, L, game, B) {
+  var wave = Math.max(1, B.wave), isBoss = wave % cfg.enemies.WAVES.bossEvery === 0;
+  var label = '第 ' + wave + ' 波', fs = 27;
+  var tg = this.g.get(label, fs, '#fff1cf', '#5a1a12', 'brush', 0.14);
+  var bw = Math.max(116, Math.round((tg && tg.textW ? tg.textW : label.length * fs * 0.9) + 54)), bh = 38;
+  var cx = W / 2, cy = L.waveY, tm = game.time || 0;
+  var q = Math.max(0, Math.min(1, ((game.waveHudAt || 0) - tm) / 1200));
+  var pulse = q > 0 ? 1 + 0.10 * q * (0.5 + 0.5 * Math.sin(tm / 38)) : 1;
+  // 换波瞬间的外扩金环 + 星点（在名牌下面/外面，不影响顶部其他 HUD）
+  if (q > 0) {
+    var ex = bw / 2 + (1 - q) * 62, ey = bh / 2 + (1 - q) * 28, k, ang, rad;
+    ctx.save();
+    rr(ctx, cx - ex, cy - ey, ex * 2, ey * 2, ey);
+    ctx.strokeStyle = 'rgba(238,192,92,' + (0.62 * q) + ')';
+    ctx.lineWidth = 3; ctx.stroke();
+    rr(ctx, cx - ex - 9, cy - ey - 5, (ex + 9) * 2, (ey + 5) * 2, ey + 5);
+    ctx.strokeStyle = 'rgba(190,58,44,' + (0.38 * q) + ')';
+    ctx.lineWidth = 2; ctx.stroke();
+    for (k = 0; k < 8; k++) {
+      ang = k * 0.785 + 0.3; rad = 1 - q;
+      var px = cx + Math.cos(ang) * (bw * 0.45 + rad * 52), py = cy + Math.sin(ang) * (bh * 0.55 + rad * 24);
+      ctx.fillStyle = k % 2 ? 'rgba(248,212,124,' + (0.8 * q) + ')' : 'rgba(198,62,46,' + (0.6 * q) + ')';
+      ctx.beginPath(); ctx.arc(px, py, 2.2 + (k % 3) * 0.8, 0, TWO_PI); ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (pulse !== 1) ctx.scale(pulse, pulse);
+  // 两侧朱砂飘带
+  ctx.fillStyle = isBoss ? 'rgba(116,26,22,0.95)' : 'rgba(74,24,18,0.92)';
+  ctx.beginPath();
+  ctx.moveTo(-bw / 2 - 17, -8); ctx.lineTo(-bw / 2, -bh / 2); ctx.lineTo(-bw / 2, bh / 2); ctx.lineTo(-bw / 2 - 17, 8); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(bw / 2 + 17, -8); ctx.lineTo(bw / 2, -bh / 2); ctx.lineTo(bw / 2, bh / 2); ctx.lineTo(bw / 2 + 17, 8); ctx.closePath(); ctx.fill();
+  // 名牌主体：深朱砂底 + 金边 + 内细线
+  rr(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2);
+  ctx.fillStyle = isBoss ? 'rgba(122,28,24,0.96)' : 'rgba(82,28,20,0.94)';
+  ctx.fill();
+  ctx.strokeStyle = isBoss ? 'rgba(255,216,124,0.96)' : 'rgba(234,202,136,0.88)';
+  ctx.lineWidth = 2.2; ctx.stroke();
+  rr(ctx, -bw / 2 + 4, -bh / 2 + 4, bw - 8, bh - 8, (bh - 8) / 2);
+  ctx.strokeStyle = 'rgba(255,238,190,0.30)'; ctx.lineWidth = 1; ctx.stroke();
+  // 左右金菱装饰
+  ovalFill(ctx, -bw / 2 + 19, 0, 4.2, 4.2, isBoss ? 'rgba(255,224,140,0.92)' : 'rgba(236,206,144,0.8)');
+  ovalFill(ctx, bw / 2 - 19, 0, 4.2, 4.2, isBoss ? 'rgba(255,224,140,0.92)' : 'rgba(236,206,144,0.8)');
+  this.line(ctx, label, 0, 1, fs, '#fff1cf', 'center', '#5a1a12', 'brush', 0.14);
+  ctx.restore();
+};
+
 Draw.prototype.battle = function (ctx, L, game, alpha) {
   var bt = game.battle, B0 = bt.boards[0], B1 = bt.boards[1], buttons = [], i;
   // 有覆盖层（暂停/战报/说明/营帐）时，底下的棋盘和按钮只画不响应，避免挡住弹窗按钮
@@ -6098,41 +13046,59 @@ Draw.prototype.battle = function (ctx, L, game, alpha) {
   // 顶部。原版：方形深色暂停钮 + 深色毛笔馒头胶囊 + 黑墨地图名 + 第N波（32 文档事实 20–22）
   this.pauseIcon(ctx, L.pause, ui);
   this.inkPill(ctx, L.bread.x, L.bread.y, L.bread.w, L.bread.h);
-  this.dyn(ctx, String(B0.gold), L.bread.x + L.bread.w * 0.62, L.bread.y + L.bread.h / 2, 26, '#241d16', 'center');
+  // 2026-12-21 用户第 7 条：旧版深色字画在深棕底上几乎看不清，改成亮象牙白 + 深描边、
+  // 字号 32、在馒头图标右侧到胶囊右缘之间居中，让"剩余馒头"一眼可见。
+  var breadNum = String(B0.gold), breadFs = 32;
+  var bL = L.bread.x + L.bread.h * 1.05, bR = L.bread.x + L.bread.w - 10;
+  var bText = this.g.get(breadNum, breadFs, '#fff4d8', '#1c1610', 'ui', 0.16);
+  if (bText.textW > bR - bL && bText.textW > 0) breadFs = Math.max(16, Math.floor(breadFs * (bR - bL) / bText.textW));
+  this.line(ctx, breadNum, (bL + bR) / 2, L.bread.y + L.bread.h / 2, breadFs, '#fff4d8', 'center', '#1c1610', 'ui', 0.16);
   this.line(ctx, bt.map.name, W / 2, L.mapNameY, 40, '#241d16', 'center', null, 'brush');
-  this.line(ctx, '第' + Math.max(1, B0.wave) + '波', W / 2, L.waveY, 27, INK, 'center');
+  // 2026-12-28：波次改为带底牌/金边/换波脉冲与星点的醒目名牌（原来只是一行 27 号墨字）
+  this.waveHud(ctx, L, game, B0);
 
   // 顶部装饰：远山 + 小鹿 + 草丛剪影（原版顶栏背景点缀，32 文档事实 24）
   // 原版巨鹿顶栏右侧只有淡剪影，没有图标；上一轮自加的 cheep/staff 已移除（33 文档事实 5）
-  ctx.save();
-  mountain(ctx, W * 0.16, L.board.y - L.board.cell * 0.15, 260, 60, 'rgba(94,80,62,0.10)');
-  mountain(ctx, W * 0.62, L.board.y - L.board.cell * 0.1, 220, 46, 'rgba(94,80,62,0.08)');
-  donkeyRider(ctx, W * 0.2, L.board.y - L.board.cell * 0.34, 15, game.time / 1000);
-  deer(ctx, W - 70, L.board.y - L.board.cell * 0.16, 28, 'rgba(94,80,62,0.2)');
-  tuft(ctx, W * 0.72, L.board.y - L.board.cell * 0.18, 16, 'rgba(90,72,52,0.18)');
-  tuft(ctx, W * 0.34, L.board.y - L.board.cell * 0.16, 12, 'rgba(90,72,52,0.15)');
-  tuft(ctx, W - 34, L.board.y - L.board.cell * 0.2, 14, 'rgba(90,72,52,0.16)');
-  ctx.restore();
+  if (!this.smooth) {
+    ctx.save();
+    mountain(ctx, W * 0.16, L.board.y - L.board.cell * 0.15, 260, 60, 'rgba(94,80,62,0.10)');
+    mountain(ctx, W * 0.62, L.board.y - L.board.cell * 0.1, 220, 46, 'rgba(94,80,62,0.08)');
+    donkeyRider(ctx, W * 0.2, L.board.y - L.board.cell * 0.34, 15, game.time / 1000);
+    deer(ctx, W - 70, L.board.y - L.board.cell * 0.16, 28, 'rgba(94,80,62,0.2)');
+    tuft(ctx, W * 0.72, L.board.y - L.board.cell * 0.18, 16, 'rgba(90,72,52,0.18)');
+    tuft(ctx, W * 0.34, L.board.y - L.board.cell * 0.16, 12, 'rgba(90,72,52,0.15)');
+    tuft(ctx, W - 34, L.board.y - L.board.cell * 0.2, 14, 'rgba(90,72,52,0.16)');
+    ctx.restore();
+  }
   // 棋盘
   this.board(ctx, L, game, ui, alpha);
+  // v0.6.12 飞笔层：字里长出来/脱出来的兵器与飞笔，压在敌人之上、底栏 HUD 之下（见 46 号文档绘图层级）
+  // 2026-12-28 WD-178：流畅模式略过逐笔骨架/函数缓动最重的飞笔层，保留命中伤害数字、图标与状态提示
+  if (!this.smooth) this.strokeShots(ctx, L, game);
 
   // 底部：营 + 5 张征兵卡 + 居中的征兵按钮（和原版视频一致，农/练兵/撤兵收进营帐）
   this.campBtn(ctx, L.camp, ui);
   this.bench(ctx, L, game, ui);
+  this.adShovelBtn(ctx, L, game, ui);
   this.summonBtn(ctx, L.summon, game, ui);
+  this.activeHud(ctx, L, game, ui);
 
   // 拖拽影子 / 选中提示
+  this.rangeRing(ctx, L, game);
   this.hints(ctx, L, game);
   this.ghost(ctx, L, game);
   this.fx(ctx, L, game);
   this.toastAndBanner(ctx, L, game);
 
-  // 覆盖层
+  // 覆盖层：先记下底层按钮数量，弹窗只响应之后追加的按钮；点面板外由 game.tap 关闭弹窗
+  buttons.overlayStart = buttons.length;
   if (game.overlay === 'pause') this.pausePanel(ctx, L, game, buttons);
   else if (game.overlay === 'result') this.resultPanel(ctx, L, game, buttons);
   else if (game.overlay === 'camp') this.campPanel(ctx, L, game, buttons);
   else if (game.overlay === 'help') this.help(ctx, L, game, buttons);
   else if (game.overlay === 'intro') this.intro(ctx, L, game);
+  // 第 12 条：单位说明是非阻塞浮卡（不 dim、不吃按钮），选中单位时画在棋盘上方。
+  if (game.unitInfoPick && !game.overlay) this.unitInfoPanel(ctx, L, game);
   return buttons;
 };
 
@@ -6209,17 +13175,17 @@ Draw.prototype.roundBtn = function (ctx, p, label, buttons, id, enabled, corner)
   buttons.push({ x: p.x - p.r - 8, y: p.y - p.r - 8, w: p.r * 2 + 16, h: p.r * 2 + 16, id: id });
 };
 Draw.prototype.summonBtn = function (ctx, r, game, buttons) {
-  // 原版：奶油红底 + 深棕 3D 底边，上行大字"征兵"、下行馒头+数字（33 文档事实 2）
-  // 馒头不够时整钮变深黑棕（禁用态，32 文档事实 25）
+  // 原版是上行"征兵"、下行馒头+数字（33 文档事实 2）；
+  // 2026-12-21 用户第 3 条要求把花费挪到同一行：征兵 + 白馒头 + 价格横向居中。
+  // 馒头不够时整钮变深黑棕（禁用态，32 文档事实 25）。
   var B = game.battle.boards[0], cost = B.summonCost(), can = B.gold >= cost && !game.battle.ended;
-  var h = r.h, fs = Math.round(h * 0.38), fs2 = Math.round(h * 0.27), br = h * 0.13;
+  var h = r.h, fs = Math.round(h * 0.36), fs2 = Math.round(h * 0.30), br = h * 0.15;
   rr(ctx, r.x, r.y + h * 0.12, r.w, h * 0.88, 12);
   ctx.fillStyle = can ? '#8a5a38' : '#4a4238';
   ctx.fill();
   ctx.strokeStyle = '#2f2318';
   ctx.lineWidth = 3;
   ctx.stroke();
-  // 亮面主体（上移，露出底部厚边）
   rr(ctx, r.x + 3, r.y + 2, r.w - 6, h * 0.82, 10);
   ctx.fillStyle = can ? '#c1603f' : '#5f564a';
   ctx.fill();
@@ -6230,10 +13196,59 @@ Draw.prototype.summonBtn = function (ctx, r, game, buttons) {
   ctx.strokeStyle = 'rgba(255,235,210,0.35)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  this.line(ctx, '征兵', r.x + r.w / 2, r.y + h * 0.34, fs, '#fff2dc', 'center', 'rgba(60,30,18,0.55)');
-  bread(ctx, r.x + r.w / 2 - fs2 * 1.15, r.y + h * 0.68, br);
-  this.dyn(ctx, String(cost), r.x + r.w / 2 - fs2 * 0.2, r.y + h * 0.70, fs2, '#fff2dc', 'left');
+  // 同一行：用字形宽度算出整组（征兵 + 间隙 + 馒头图标 + 间隙 + 价格）的总宽再居中。
+  var cy = r.y + h * 0.46;
+  var gt = this.g.get('征兵', fs, '#fff2dc', 'rgba(60,30,18,0.55)', 'brush', 0.10);
+  var pt = this.g.get(String(cost), fs2, '#fff2dc', null, 'ui', 0.10);
+  var gap = Math.round(h * 0.14), breadW = br * 2;
+  var totalW = gt.textW + gap + breadW + gap + pt.textW;
+  var x = r.x + (r.w - totalW) / 2 - 5;
+  this.line(ctx, '征兵', x + gt.textW + 5, cy, fs, '#fff2dc', 'right', 'rgba(60,30,18,0.55)', 'brush', 0.10);
+  x += gt.textW + gap;
+  bread(ctx, x + breadW / 2, cy, br);
+  x += breadW + gap;
+  // 2026-12-23 对齐修复：数字不再向下偏 0.34 字号，与「征兵」字块、白馒头同用一条中线
+  this.dyn(ctx, String(cost), x - 5, cy + fs2 * 0.02, fs2, '#fff2dc', 'left');
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'summon' });
+};
+
+// 战斗页右上角的主动技能钮（最多 2 个）：显示技能首字、冷却扇形与剩余秒数。
+Draw.prototype.activeHud = function (ctx, L, game, buttons) {
+  var B = game.battle.boards[0], list = B.activeSkills || [], i, a, def, r = 27;
+  var top = (L.topBar ? L.topBar.y : 0) + 4;
+  for (i = 0; i < list.length; i++) {
+    a = list[i];
+    if (!a) continue;
+    def = cfg.skills.ACTIVE[a.id];
+    if (!def) continue;
+    var cx = W - 44 - i * 72, cy = top + 40;
+    circle(ctx, cx, cy, r);
+    var g = ctx.createLinearGradient(0, cy - r, 0, cy + r);
+    g.addColorStop(0, '#5a4a36');
+    g.addColorStop(1, '#2f261c');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = '#e0b24a';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    circle(ctx, cx, cy, r * 0.82);
+    ctx.strokeStyle = 'rgba(246,226,170,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    this.line(ctx, def.name.charAt(0), cx, cy - 2, 26, a.cd > 0 ? 'rgba(240,226,196,0.45)' : '#ffe9a6', 'center', '#241a10', 'kai', 0.12);
+    if (a.cd > 0) {
+      var p = Math.max(0, Math.min(1, a.cd / def.cd));
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, r - 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(20,14,10,0.55)';
+      ctx.fill();
+      this.dyn(ctx, String(Math.ceil(a.cd * cfg.eco.tickMs / 1000)), cx, cy + 2, 20, '#f2ead8', 'center');
+    }
+    this.dyn(ctx, def.name.slice(0, 2), cx, cy + r + 14, 14, '#3a2f22', 'center');
+    buttons.push({ x: cx, y: cy, r: r, id: 'active:' + i });
+  }
 };
 
 Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
@@ -6243,34 +13258,7 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
   // 外框
   ctx.fillStyle = 'rgba(70,56,40,0.20)';
   ctx.fillRect(x0 - 6, y0 - 6, cell * cols + 12, cell * rows + 12);
-  // 左右两条完整的行军道（在棋盘框外，从上贯穿到下）。
-  // 35 文档事实 1/2/3：原版通道宽约 1 格、底色与荒地同色（灰粉褐，和宣纸背景区分明显）、
-  // 按行有横向石缝、外侧有墨线描边；之前画成 0.62 格浅土黄 + 极淡边线，混在纸色里看不清。
-  var laneW = R.lane + 4, lx0 = x0 - laneW, rx0 = x0 + cell * cols;
-  ctx.fillStyle = WASTE;
-  ctx.fillRect(lx0, y0, laneW, cell * rows);
-  ctx.fillRect(rx0, y0, laneW, cell * rows);
-  // 按行的横向石缝（与棋盘行线对齐，让通道读起来是"一条分格的路"）
-  ctx.strokeStyle = 'rgba(70,56,40,0.18)';
-  ctx.lineWidth = 1;
-  for (r = 1; r < rows; r++) {
-    seg(ctx, lx0, y0 + r * cell, x0 - 2, y0 + r * cell);
-    seg(ctx, rx0 + 2, y0 + r * cell, rx0 + laneW, y0 + r * cell);
-  }
-  // 外侧墨线描边（通道外缘）与上下封边
-  ctx.strokeStyle = 'rgba(60,48,36,0.5)';
-  ctx.lineWidth = 2;
-  seg(ctx, lx0, y0, lx0, y0 + cell * rows);
-  seg(ctx, rx0 + laneW, y0, rx0 + laneW, y0 + cell * rows);
-  ctx.strokeStyle = 'rgba(60,48,36,0.28)';
-  ctx.lineWidth = 1.5;
-  seg(ctx, lx0, y0, x0 - 2, y0);
-  seg(ctx, lx0, y0 + cell * rows, x0 - 2, y0 + cell * rows);
-  seg(ctx, rx0 + 2, y0, rx0 + laneW, y0);
-  seg(ctx, rx0 + 2, y0 + cell * rows, rx0 + laneW, y0 + cell * rows);
-  // 行军道上的方向箭头（入口两只折线箭头，铺满整条道的方向感由石缝和敌人走位体现）
-  this.arrows(ctx, R, 0);
-  this.arrows(ctx, R, 1);
+  // 敌人的路径就在 8×10 棋盘里（一串 1 格宽的路径格，见 maps.js / 37 文档），不再有框外通道。
 
   // 格子。上半场（对手）整体更暗；放下单位后格子变白并一直保持。
   var cells0 = bt.boards[0].cells, cells1 = bt.boards[1].cells;
@@ -6293,8 +13281,24 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
       tuft(ctx, cr.x + cr.w * 0.28, cr.y + cr.h * 0.68, cr.h * 0.16, 'rgba(90,72,52,0.35)');
-    } else if (z === 3) {
-      // 空白格：圆角白瓦片 + 底部投影（原版是麻将牌质感，见 32 文档事实 2）
+    } else if (z === 4) {
+      // 进攻路径格：1 格宽浅粉灰折线，玩家一眼看清敌人从哪走；规则上不可放、不可挖（见 core/board.js）
+      ctx.fillStyle = PATH_FILL;
+      ctx.fillRect(cr.x, cr.y, cr.w, cr.h);
+      ctx.strokeStyle = tone.edge;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
+    } else if (z === 5) {
+      // 斗所在格：浅粉底；斗字与红心画在格内（见 dou()）
+      ctx.fillStyle = DOU_FILL;
+      ctx.fillRect(cr.x, cr.y, cr.w, cr.h);
+      ctx.strokeStyle = tone.edge;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
+    } else if (z === 3 || z === 2) {
+      // 空白格：圆角白瓦片 + 底部投影（原版是麻将牌质感，见 32 文档事实 2）。
+      // 2026-12-21 用户第 4 条：铲子挖开的格（z=2）和开局白格（z=3）必须用同一套画法，
+      // 否则挖出来的格是唯一平涂色、既不显眼也不像普通空格。挖开瞬间的扩散环由 shovel fx 负责。
       ctx.fillStyle = 'rgba(60,48,36,0.18)';
       rr(ctx, cr.x + 2, cr.y + 4, cr.w - 5, cr.h - 5, cr.w * 0.12);
       ctx.fill();
@@ -6311,6 +13315,10 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
     }
+    // 2026-12-27 敌方「锁格」：被锁的空格盖灰蓝蒙版 + 铁链小锁（只影响该半场）
+    if (bt.boards[1].isLocked(i) || bt.boards[0].isLocked(i)) {
+      if (r < half ? bt.boards[1].isLocked(i) : bt.boards[0].isLocked(i)) this.lockCell(ctx, cr, game);
+    }
   }
   // 原版上下半场明暗一致，不压暗层（32 文档事实 4）
   // 分界装饰线：按地图折线画；巨鹿走石脊锯齿线，直线图沿用草带（32 文档事实 3）
@@ -6320,9 +13328,12 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
   ctx.strokeStyle = '#33281c';
   ctx.lineWidth = 5;
   ctx.strokeRect(x0 - 2, y0 - 2, cell * cols + 4, cell * rows + 4);
-  // 通道入口角落的墨色花丛：左道左下角、右道右上角（原版两处对称，35 文档事实 4）
-  inkBush(ctx, x0 - R.lane * 0.5 - 2, y0 + cell * rows - cell * 0.05, cell * 0.38, 'rgba(58,48,38,0.72)');
-  inkBush(ctx, x0 + cell * cols + R.lane * 0.5 + 2, y0 + cell * 0.08, cell * 0.38, 'rgba(58,48,38,0.72)');
+  // 路径入口角落的墨色花丛：我方入口 r9c0（左下角）、对手入口 r0c7（右上角），原版参考图两处对称
+  inkBush(ctx, x0 + cell * 0.08, y0 + cell * rows - cell * 0.06, cell * 0.34, 'rgba(58,48,38,0.72)');
+  inkBush(ctx, x0 + cell * cols - cell * 0.08, y0 + cell * 0.06, cell * 0.34, 'rgba(58,48,38,0.72)');
+  // 行军方向箭头：画在棋盘内入口格（r9c0 向上、r0c7 向下），要在格子填色之后画，否则会被盖住
+  this.arrows(ctx, R, 0);
+  this.arrows(ctx, R, 1);
 
   // 点击整块棋盘
   buttons.push({ x: x0, y: y0, w: cell * cols, h: cell * rows, id: 'board', cell: true });
@@ -6333,40 +13344,261 @@ Draw.prototype.board = function (ctx, L, game, buttons, alpha) {
   // 敌人
   this.enemies(ctx, L, game, 0, alpha);
   this.enemies(ctx, L, game, 1, alpha);
+  // 2026-12-24 马超专武「拒敌枪阵」：阵位三杆金枪来回穿刺（玩家看不到枪兵）
+  this.spearArrays(ctx, L, game);
+  // v0.6.26：敌将掉落的武器碎片（压在我方/对手敌人之上，便于点击）
+  this.drops(ctx, L, game, alpha);
+  // 2026-12-27 敌方技能天气/断粮/黄天半场提示（画在单位与敌人之上、斗之下，不遮挡操作）
+  this.weather(ctx, R, game);
   // 角落的斗
   this.dou(ctx, R, game, 0);
   this.dou(ctx, R, game, 1);
 };
 
+// 2026-12-27 被「锁格」封住的空格：灰蓝蒙版 + 交叉铁链 + 小锁
+Draw.prototype.lockCell = function (ctx, cr, game) {
+  var x = cr.x, y = cr.y, w = cr.w, h = cr.h, s = Math.min(w, h), cx = x + w * 0.5, cy = y + h * 0.54, lw = s * 0.30, lh = s * 0.24, tm = (game && game.time) || 0;
+  ctx.save();
+  ctx.fillStyle = 'rgba(78,92,108,0.60)';
+  rr(ctx, x + 2, y + 1, w - 5, h - 6, w * 0.12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(38,48,60,0.88)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(224,232,240,0.82)';
+  ctx.lineWidth = Math.max(1.6, s * 0.035);
+  ctx.lineCap = 'round';
+  seg(ctx, x + w * 0.20, y + h * 0.22, x + w * 0.80, y + h * 0.80);
+  seg(ctx, x + w * 0.80, y + h * 0.22, x + w * 0.20, y + h * 0.80);
+  // 小锁：锁身 + 弧形锁梁
+  ctx.fillStyle = '#6d5b3a';
+  ctx.strokeStyle = '#2e2418';
+  ctx.lineWidth = Math.max(1.2, s * 0.02);
+  rr(ctx, cx - lw / 2, cy - lh / 4, lw, lh, lw * 0.16);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(236,214,150,' + (0.75 + 0.2 * Math.abs(Math.sin(tm / 300))) + ')';
+  ctx.lineWidth = Math.max(1.8, s * 0.045);
+  ctx.beginPath();
+  ctx.arc(cx, cy - lh / 4, lw * 0.28, Math.PI, 0);
+  ctx.stroke();
+  ctx.restore();
+};
+
+// 2026-12-27 半场天气与减益提示：
+//   降雨：该半场淡蓝雨幕 + 斜向雨丝 + 顶缘小乌云（持续 rainTicks）
+//   断粮：该半场角落粮袋打红叉（持续 famineTicks）
+//   黄天：该半场很淡的金色雾气 + 飘动黄符点（持续 htTicks，敌兵脚下金线见 enemies）
+Draw.prototype.weather = function (ctx, R, game) {
+  var bt = game && game.battle, cell = R.cell, cols = bt && bt.map ? bt.map.cols : 8, rows = bt && bt.map ? bt.map.rows : 10, half = Math.floor(rows / 2);
+  var tm = ((game && game.time) || 0) / 1000, bi, B, top, hgt, i, x, y, rxp, ryp, w = cell * cols;
+  if (!bt || !bt.boards) return;
+  for (bi = 0; bi < 2; bi++) {
+    B = bt.boards[bi];
+    if (!B) continue;
+    top = bi === 1 ? R.y : R.y + half * cell;
+    hgt = half * cell;
+    if (B.rainTicks > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(58,92,128,0.15)';
+      ctx.fillRect(R.x, top, w, hgt);
+      // 顶部乌云
+      ctx.fillStyle = 'rgba(64,78,96,0.30)';
+      for (i = 0; i < 5; i++) {
+        circle(ctx, R.x + cell * (1.1 + i * 1.42), top + cell * 0.26 + (i % 2) * cell * 0.10, cell * (0.42 + (i % 2) * 0.10));
+        ctx.fill();
+      }
+      // 斜雨丝（确定性位置，随 time 下落）
+      ctx.strokeStyle = 'rgba(196,226,248,0.55)';
+      ctx.lineWidth = Math.max(1.2, cell * 0.022);
+      ctx.lineCap = 'round';
+      for (i = 0; i < 26; i++) {
+        rxp = R.x + ((i * 0.618 + 0.07) % 1) * w;
+        ryp = top + ((i * 0.37 + tm * 0.85) % 1) * hgt;
+        seg(ctx, rxp, ryp, rxp - cell * 0.16, ryp + cell * 0.42);
+      }
+      ctx.restore();
+    }
+    if (B.famineTicks > 0) {
+      // 断粮：粮袋 + 红叉（角落小图标，不弹窗）
+      var fx = R.x + cell * 0.62, fy = bi === 0 ? top + hgt - cell * 0.62 : top + cell * 0.62;
+      ctx.save();
+      ctx.fillStyle = 'rgba(250,244,230,0.92)';
+      rr(ctx, fx - cell * 0.34, fy - cell * 0.34, cell * 0.68, cell * 0.68, cell * 0.10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(92,70,42,0.85)';
+      ctx.lineWidth = Math.max(1.5, cell * 0.03);
+      ctx.stroke();
+      ctx.fillStyle = '#8a6a3a';
+      ctx.beginPath();
+      ctx.arc(fx, fy + cell * 0.04, cell * 0.20, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = '#6b4a26';
+      rr(ctx, fx - cell * 0.10, fy - cell * 0.24, cell * 0.20, cell * 0.10, 2);
+      ctx.fill();
+      ctx.strokeStyle = '#c0392b';
+      ctx.lineWidth = Math.max(2.2, cell * 0.055);
+      ctx.lineCap = 'round';
+      seg(ctx, fx - cell * 0.24, fy - cell * 0.24, fx + cell * 0.24, fy + cell * 0.24);
+      seg(ctx, fx + cell * 0.24, fy - cell * 0.24, fx - cell * 0.24, fy + cell * 0.24);
+      ctx.restore();
+      this.dyn(ctx, '粮', fx, fy + cell * 0.05, Math.round(cell * 0.22), '#f6ead2', 'center');
+    }
+    if (B.htTicks > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(217,166,60,' + (0.07 + 0.03 * Math.abs(Math.sin(tm * 4))) + ')';
+      ctx.fillRect(R.x, top, w, hgt);
+      // 飘动黄符点
+      for (i = 0; i < 10; i++) {
+        x = R.x + ((i * 0.417 + 0.11) % 1) * w;
+        y = top + (((i * 0.29 + tm * 0.35) % 1)) * hgt;
+        ctx.fillStyle = 'rgba(240,204,96,' + (0.35 + 0.2 * Math.abs(Math.sin(tm * 3 + i))) + ')';
+        rr(ctx, x - cell * 0.05, y - cell * 0.075, cell * 0.10, cell * 0.15, 1);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+};
+
+// 2026-12-24 马超专武「拒敌枪阵」：规则层有一个枪阵实体（3 名与马超同级的枪兵），
+// 玩家看不到枪兵，只画三杆枪朝迎面敌人来回穿刺；敌人越过后规则层不再攻击。
+Draw.prototype.spearArrays = function (ctx, L, game) {
+  // 2026-12-25 用户确认设计图落地（马超专武·拒敌枪阵，规则不变）：
+  // 三杆枪横向 ±0.38 格锋矢阵、破土 200ms 起身、四段穿刺节奏（后收 150ms→疾刺 40ms→停顶 65ms→收回 145ms，
+  // 对齐枪兵冷却周期；Lv3 = 400ms，Lv5 更快按同比例压缩）、前冲最多 0.78 格；周期取自真实命中节拍 a.cdMax。
+  // 逐帧画法与 .workbuddy/shots/machao-overlay.js 设计预览一一对应。
+  var bt = game.battle, R = L.board, cell = R.cell, tickMs = cfg.eco.tickMs;
+  var bi, arr, i, j, a, ax, ay, ux, uy, perpX, perpY, ext, hold, alpha, age, ageMs, periodTicks, periodMs, k, elapsedMs, m;
+  var emerge, backOff, pushOff, tailX, tailY, sAng, lenNow, dxA, dyA, tipX, tipY, aT, baseA;
+  var slots, sl, fx, fy, ra, dp, dx, dy;
+  if (!bt || !bt.boards) return;
+  function eo(v) { v = v < 0 ? 0 : (v > 1 ? 1 : v); return 1 - (1 - v) * (1 - v); }
+  function eio(v) { v = v < 0 ? 0 : (v > 1 ? 1 : v); return v < 0.5 ? 2 * v * v : 1 - Math.pow(-2 * v + 2, 2) / 2; }
+  function cl01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+  slots = [
+    { perp: -0.38, back: -0.78, len: cell * 0.92 }, // 左翼枪
+    { perp: 0,     back: -0.62, len: cell * 1.00 }, // 前锋中枪
+    { perp: 0.38,  back: -0.78, len: cell * 0.92 }  // 右翼枪
+  ];
+  for (bi = 0; bi < 2; bi++) {
+    arr = bt.boards[bi] && bt.boards[bi].spearArrays ? bt.boards[bi].spearArrays : null;
+    if (!arr) continue;
+    for (i = 0; i < arr.length; i++) {
+      a = arr[i];
+      if (!a || a.ticks <= 0) continue;
+      ax = layout.px(R, a.x); ay = layout.py(R, a.y);
+      ux = -(a.dx || 0); uy = -(a.dy || 0);
+      if (!ux && !uy) ux = -1;
+      perpX = -uy; perpY = ux; // 垂直于路径方向（横向）
+      age = (a.maxTicks || 100) - a.ticks;
+      ageMs = age * tickMs;
+      alpha = 1;
+      if (age < 4) alpha *= Math.max(0, age) / 4;
+      if (a.ticks < 8) alpha *= a.ticks / 8;
+      periodTicks = Math.max(1, a.cdMax || a.stabDur || 8);
+      periodMs = periodTicks * tickMs;
+      // 距上一次命中帧的真实毫秒数（a.cd 在命中帧重置为周期，之后每 tick 减 1；cd=0 表示射程内没有可打的敌人 → 收枪待机）
+      elapsedMs = a.cd > 0 ? (periodTicks - a.cd) * tickMs : 0;
+      m = elapsedMs >= periodMs / 2 ? elapsedMs - periodMs : elapsedMs;
+      k = periodMs / 400;
+      ext = 0; hold = false;
+      if (ageMs >= 250 && a.cd > 0) {
+        if (m >= -150 * k && m < 0) {
+          ext = -0.38 * eio((m + 150 * k) / (150 * k));       // 后收蓄势 0.15 格（按周期同比例）
+        } else if (m >= 0 && m < 40 * k) {
+          ext = -0.38 + 1.38 * eo(m / (40 * k));               // 疾刺 40ms
+        } else if (m >= 40 * k && m < 105 * k) {
+          ext = 1.0; hold = true;                              // 停顶 65ms
+        } else if (m >= 105 * k && m < 200 * k) {
+          ext = 1.0 - eio((m - 105 * k) / (145 * k));          // 收回
+        }
+      }
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      baseA = ctx.globalAlpha;
+      // ① 阵地淡金双环（我方阵地提示，低调金线，无文字）；20ms 起 180ms 淡入
+      if (ageMs >= 20) {
+        ra = cl01(ageMs / 180);
+        ctx.save();
+        ctx.strokeStyle = '#dca72b'; ctx.lineWidth = Math.max(1.4, cell * 0.024);
+        ctx.globalAlpha = baseA * 0.36 * ra;
+        ctx.beginPath(); ctx.ellipse(ax, ay, cell * 0.50 * (1.2 - 0.2 * ra), cell * 0.34 * (1.2 - 0.2 * ra), 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = baseA * 0.28 * ra;
+        ctx.beginPath(); ctx.ellipse(ax, ay, cell * 0.38, cell * 0.24, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+      // ② 破土召唤尘点（0~340ms）
+      if (ageMs < 340) {
+        dp = ageMs / 340;
+        ctx.save();
+        for (j = 0; j < 12; j++) {
+          dx = (j % 2 ? 1 : -1) * cell * (0.14 + (j % 5) * 0.075) * eo(Math.min(1, dp * 1.8));
+          dy = -cell * (0.35 + (j % 3) * 0.1) * Math.sin(dp * Math.PI) + cell * 0.2 * dp;
+          ctx.globalAlpha = baseA * (1 - dp) * 0.85;
+          ctx.fillStyle = j % 3 === 0 ? '#ffe08a' : '#8d6b40';
+          ctx.beginPath(); ctx.arc(ax + dx, ay + dy, Math.max(0.1, cell * (j % 3 === 0 ? 0.018 : 0.026)), 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
+      // ③ 三杆金枪：横向间距 0.38 格完全分开；收回时立在阵后干净区，刺出时猛冲向迎面敌群
+      fx = ax + ux * cell * 1.15; fy = ay + uy * cell * 1.15; // 汇合点（迎面敌群）
+      emerge = ageMs < 200 ? eo(ageMs / 200) : 1;              // 破土升起
+      for (j = 0; j < slots.length; j++) {
+        sl = slots[j];
+        backOff = sl.back * cell - (1 - emerge) * cell * 0.9;
+        pushOff = ext * 0.78 * cell;                            // 疾刺前冲最多 0.78 格
+        tailX = ax + perpX * sl.perp * cell + ux * (backOff + pushOff);
+        tailY = ay + perpY * sl.perp * cell + uy * (backOff + pushOff);
+        sAng = Math.atan2(fy - tailY, fx - tailX);              // 指向汇合点（左右枪微向内聚，永不互相重叠）
+        lenNow = sl.len * (0.65 + 0.35 * emerge);
+        dxA = Math.cos(sAng); dyA = Math.sin(sAng);
+        if (ext > 0.1 && ageMs >= 200) {
+          this.sk.mcTrail(ctx, tailX + dxA * (lenNow + cell * 0.12), tailY + dyA * (lenNow + cell * 0.12), sAng, lenNow * 0.9, lenNow * 0.26, Math.min(1, ext) * 0.85);
+        }
+        aT = ageMs < 60 ? ageMs / 60 : 1;
+        this.sk.drawWeapon(ctx, 'goldSpear', tailX, tailY, sAng, lenNow, { gold: true, alpha: aT, scale: 1, cell: cell, glow: j === 1 || ext > 0.3 });
+        if (hold) {
+          tipX = tailX + dxA * lenNow; tipY = tailY + dyA * lenNow;
+          this.sk.mcHitBurst(ctx, tipX, tipY, 0.25, 0.5, cell); // 枪尖刺中小金爆
+        }
+      }
+      ctx.restore();
+    }
+  }
+};
+
 Draw.prototype.arrows = function (ctx, R, side) {
-  // 入口两只折线箭头（原版 70 秒帧 big0070 实测）：沿通道流向，前面一只实色朱红带墨边，
-  // 后面一只淡红拖尾；左道从下往上（亮箭头在更上方），右道从上往下（亮箭头在更下方）。
-  // 之前画的是小实心三角，尺寸小、没有拖尾，玩家注意不到。
-  var x = side === 0 ? R.x - R.lane * 0.5 - 2 : R.x + R.w + R.lane * 0.5 + 2;
-  var w = R.cell * 0.62, h = R.cell * 0.30, lw = Math.max(3, R.cell * 0.1);
-  var ks = [0.14, 0.07], cols = ['#cf4a36', 'rgba(190,70,58,0.42)'], i, yy;
-  for (i = 0; i < ks.length; i++) {
-    yy = side === 0 ? R.y + R.h * (1 - ks[i]) : R.y + R.h * ks[i];
+  // 入口格里的两只折线箭头（原版 big0070 实测：实色朱红带墨边 + 淡红拖尾）。
+  // 路径在 8×10 棋盘里：side 0 = 我方路径入口 r9c0（向上走），side 1 = 对手路径入口 r0c7（向下走）。
+  var cell = R.cell;
+  var cx = side === 0 ? R.x + cell * 0.5 : R.x + R.w - cell * 0.5;
+  var cy = side === 0 ? R.y + R.h - cell * 0.5 : R.y + cell * 0.5;
+  var w = cell * 0.46, h = cell * 0.20, lw = Math.max(2.5, cell * 0.08);
+  // 亮箭头朝行进方向前移 0.12 格，淡红拖尾在后面 0.14 格
+  var offs = [cell * 0.12, cell * 0.14], cols = ['#cf4a36', 'rgba(190,70,58,0.42)'], i, yy;
+  for (i = 0; i < offs.length; i++) {
+    yy = side === 0 ? cy - offs[i] : cy + offs[i];
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     if (side === 0) {
-      ctx.moveTo(x - w / 2, yy + h / 2);
-      ctx.lineTo(x, yy - h / 2);
-      ctx.lineTo(x + w / 2, yy + h / 2);
+      ctx.moveTo(cx - w / 2, yy + h / 2);
+      ctx.lineTo(cx, yy - h / 2);
+      ctx.lineTo(cx + w / 2, yy + h / 2);
     } else {
-      ctx.moveTo(x - w / 2, yy - h / 2);
-      ctx.lineTo(x, yy + h / 2);
-      ctx.lineTo(x + w / 2, yy - h / 2);
+      ctx.moveTo(cx - w / 2, yy - h / 2);
+      ctx.lineTo(cx, yy + h / 2);
+      ctx.lineTo(cx + w / 2, yy - h / 2);
     }
     if (i === 0) {
       ctx.strokeStyle = 'rgba(58,42,32,0.85)';
-      ctx.lineWidth = lw + Math.max(2, R.cell * 0.045);
+      ctx.lineWidth = lw + Math.max(1.5, cell * 0.04);
       ctx.stroke();
     }
     ctx.strokeStyle = cols[i];
-    ctx.lineWidth = lw;
+    ctx.lineWidth = i === 0 ? lw : lw * 0.85;
     ctx.stroke();
     ctx.restore();
   }
@@ -6439,13 +13671,68 @@ Draw.prototype.ridge = function (ctx, R, map) {
   ctx.restore();
 };
 
+// ===== 2026-12-26 v3 名字施法（77 号文档 3.1：放技能时名字上看得出来） =====
+// 只给 13 位 v3 武将用（已确认 6 位保持各自已确认的画面）。time t = 距离技能出手的毫秒：
+//   0–380ms 名字字亮品阶色光晕；0–460ms 外框闪一圈品阶色；60–620ms 一圈光从卡边向外扩 0.55 格后淡去；
+//   0–500ms 名字里指定的字做与技能含义对应的动作（见 CAST_POSE）。
+var CAST_POSE = {
+  lvbu: 1, dianwei: 2, zhangliao: 3, lvmeng: 4, lidian: 5, huanggai: 6, zhangbao: 7,
+  zhanghe: 8, guanping: 9, guanxing: 10, masu: 11, huangzu: 12, mazhong: 13
+};
+// k = 第几个字（0 姓 / 1 名）。返回 { glowA, dx, dy（毫格）, rot, sx, sy, color }；不是 v3 武将返回 null。
+function castCharFx(cast, k, hid) {
+  var t = cast.t, pose = CAST_POSE[hid], out, env, p;
+  if (!pose) return null;
+  out = { glowA: t < 380 ? 1 - t / 380 : 0, dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, color: '' };
+  if (t >= 500) return out;
+  env = t < 120 ? strokeGeom.easeOut(t / 120) : (t < 360 ? 1 : 1 - strokeGeom.easeIn((t - 360) / 140));
+  p = env;
+  if (pose === 1) { if (k === 0) out.dy = -Math.sin(clamp01(t / 420) * Math.PI) * 170; else out.rot = -0.12 * p; }                         // 吕布：吕跃起、布前倾
+  else if (pose === 2) out.dy = -Math.sin(clamp01(t / 420) * Math.PI) * 150;                                                          // 典韦：两字一起上跃
+  else if (pose === 3) { if (k === 1) out.dy = -Math.sin(clamp01(t / 460) * Math.PI) * 170; else out.sx = 1 + 0.04 * p; }              // 张辽：辽字一跃当领骑
+  else if (pose === 4) { if (k === 1) { out.color = '#eef6ff'; out.sx = out.sy = 1 + 0.06 * p; } }                                     // 吕蒙：蒙字染成白衣
+  else if (pose === 5) { if (k === 0) out.rot = 0.10 * Math.sin(clamp01(t / 460) * Math.PI); else out.dy = 60 * Math.sin(clamp01(t / 300) * Math.PI); }   // 李典：李后仰前压、典一顿
+  else if (pose === 6) { if (k === 1) { out.color = '#e8503a'; out.sx = out.sy = 1 + 0.16 * p; } else out.dy = -8 * p; }                // 黄盖：盖字烧成火红并鼓起
+  else if (pose === 7) { if (k === 0) { out.sx = 1 + 0.10 * p; out.dx = Math.sin(t / 26) * 6 * p; } else out.dx = -120 * p; }            // 张苞：张一吼、苞前冲
+  else if (pose === 8) { if (k === 1) out.rot = Math.PI * 2 * strokeGeom.easeInOut(clamp01(t / 460)); }                                 // 张郃：郃字原地转一圈
+  else if (pose === 9) { if (k === 1) { out.dy = 100 * p; out.sy = 1 - 0.14 * p; } }                                                   // 关平：平字往下一压
+  else if (pose === 10) { if (k === 1) out.dx = -140 * p; }                                                                             // 关兴：兴字向前一扑
+  else if (pose === 11) { if (k === 1) out.sx = 1 - 0.20 * p; }                                                                         // 马谡：谡字横向一收
+  else if (pose === 12) { if (k === 0) { out.dy = 80 * p; out.sy = 1 - 0.08 * p; } else out.rot = 0.06 * p; }                          // 黄祖：祖字沉腰拉弓
+  else if (pose === 13) { if (k === 1) out.dy = 45 * (0.5 + 0.5 * Math.cos(t * Math.PI * 2 / 100)) * p; else out.dx = -10 * p; }        // 马忠：忠字一箭一顿
+  return out;
+}
+function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+// 名字字的品阶色光晕：字后面一圈柔光（径向渐变；环境没有渐变时退回实心淡圆）
+Draw.prototype.castGlow = function (ctx, gx, gy, gr, htier, a) {
+  if (a <= 0.01 || gr <= 0) return;
+  ctx.save();
+  ctx.globalAlpha *= 0.55 * a;
+  if (ctx.createRadialGradient) {
+    var gg = ctx.createRadialGradient(gx, gy, 1, gx, gy, gr);
+    gg.addColorStop(0, htier ? htier.ring : 'rgba(255,214,74,0.92)');
+    gg.addColorStop(0.55, htier ? htier.glow : '#f2c23e');
+    gg.addColorStop(1, 'rgba(255,244,200,0)');
+    ctx.fillStyle = gg;
+  } else ctx.fillStyle = htier ? htier.ring : 'rgba(255,214,74,0.9)';
+  ctx.beginPath(); ctx.arc(gx, gy, gr, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+};
+
 Draw.prototype.units = function (ctx, L, game, bi) {
   var B = game.battle.boards[bi], R = L.board, cell = R.cell, i, u, cr, cols = B.map.cols;
   for (i = 0; i < B.cellUnit.length; i++) {
     u = B.cellUnit[i];
     if (!u || u.cell !== i) continue;
     cr = this.unitRect(R, u, cols);
-    this.unitTile(ctx, cr, u, game, bi);
+    // 2026-12-28 WD-175：刚被技能命中时整块字牌向上弹一下（hitPop 8 帧递减，只影响画面）
+    var pcr = cr, pop = u.hitPop || 0;
+    if (pop > 0) pcr = { x: cr.x, y: cr.y - Math.sin((pop / 8) * Math.PI) * cell * 0.42, w: cr.w, h: cr.h };
+    this.unitTile(ctx, pcr, u, game, bi);
+    // 2026-12-27 敌方技能施加的状态提示：封印 / 混乱 / 击晕 / 火攻；WD-175 增加受击白闪与降雨攻速降低
+    if (u.seal || (u.chaosTicks || 0) > 0 || (u.stunTicks || 0) > 0 || (u.fireTicks || 0) > 0 || pop > 0 || (B.rainTicks || 0) > 0) {
+      this.unitStatus(ctx, pcr, u, game, bi);
+    }
   }
   if (bi === 0 && game.selected && game.selected.from === 'board') {
     var su = B.cellUnit[game.selected.idx];
@@ -6465,49 +13752,614 @@ Draw.prototype.unitRect = function (R, u, cols) {
   return { x: base.x, y: base.y, w: base.w * ext, h: base.h };
 };
 
+// 2026-12-23 v0.6.25：读取单位技能释放进度（只读规则数据，不改任何状态）。
+// 进度 = 已命中次数 u.hits / 触发所需次数 skill.every；无技能返回 null（不填充背景）。
+Draw.prototype.skillProgress = function (u, game, bi) {
+  var B = game && game.battle && game.battle.boards ? game.battle.boards[bi] : null, st, sk, hits;
+  if (!B || !u) return null;
+  if (u.kind !== 'hero' && !(u.kind === 'troop' && typeof u.hits === 'number')) return null;
+  st = battleMod.unitStats(game.battle.cfg, u, B.mods, B.talents);
+  sk = st && st.skill;
+  if (!sk || !(sk.every > 0)) return null;
+  hits = Math.max(0, Math.min(sk.every, u.hits || 0));
+  return { every: sk.every, hits: hits, ratio: hits / sk.every, ready: hits >= sk.every - 1 };
+};
+
+// 2026-12-27 用户第 1/2 条：界面统一用"攻速"（每秒攻击次数 = 20 帧/秒 ÷ 间隔帧数，两位小数，同原版详情面板"攻速: 1.95"）
+function atkSpeedText(cdTicks) { return (20 / Math.max(1, cdTicks)).toFixed(2); }
 Draw.prototype.unitTile = function (ctx, cr, u, game, bi) {
-  var pose = game.poseOf ? game.poseOf(bi, u.cell) : null, ox = 0, oy = 0;
-  if (pose) { ox = pose.ux * Math.min(6, cr.w * 0.07) * Math.sin(pose.t / pose.dur * Math.PI); oy = pose.uy * Math.min(6, cr.w * 0.07) * Math.sin(pose.t / pose.dur * Math.PI); }
   var ext = u.ext || 1, k, n, sub, ch, hero = u.kind === 'hero' ? cfg.units.HEROES[u.hero] : null;
-  // 原版武将不是一张宽牌：每个字保留在各自的白格上、字变金，整组包一圈金框（32 文档事实 8）
+  // v0.6.17：白格、等级数字、武将框、武将名字一律固定不动（不再整块棋子平移 pose）；
+  // 攻击期只让兵种字的字形本体动作，且始终使用与静态完全相同的系统行楷字图（不再调用骨架 sk.draw 画字身）。
+  var ga = null, gs = null, bs = null;
+  if ((u.kind === 'troop' || u.kind === 'hero') && game && game.glyphAnim) {
+    ga = game.glyphAnim(bi, u.cell);
+    if (ga) {
+      gs = strokeGeom.glyphState(ga, ga.t);
+      bs = strokeGeom.bodyState(ga, ga.t);
+    }
+  }
+  // 原版武将不是一张宽牌：每个字保留在各自的白格上、整组包一圈框（颜色按品阶：5★金 / 4★青菁 / 3★紫）
+  var htier = hero ? heroTier(hero.quality) : null;
+  var hInk = htier ? htier.dark : '#b8862a';
+  // 技能释放进度：先铺白格，再把进度填充压在白格之上、字与兵器之下
+  var sp = this.skillProgress(u, game, bi);
+  var spColor = hero ? (SKILL_FILL[hero.quality] || SKILL_FILL.gold) : SKILL_FILL.gold;
+  // 2026-12-26 v3 名字施法：这个格子的武将正在放主动技能（见 game.js castFxOf）
+  var castF = hero && game && game.castFxOf ? game.castFxOf(bi, u.cell) : null, cCell = u.dir === 1 ? cr.w : cr.h;
   n = hero ? ext : 1;
   for (k = 0; k < n; k++) {
-    if (u.dir === 1) sub = { x: cr.x + ox, y: cr.y + oy + k * (cr.h / n), w: cr.w, h: cr.h / n };
-    else sub = { x: cr.x + ox + k * (cr.w / n), y: cr.y + oy, w: cr.w / n, h: cr.h };
+    if (u.dir === 1) sub = { x: cr.x, y: cr.y + k * (cr.h / n), w: cr.w, h: cr.h / n };
+    else sub = { x: cr.x + k * (cr.w / n), y: cr.y, w: cr.w / n, h: cr.h };
     this.whiteTile(ctx, sub);
+  }
+  if (sp && sp.ratio > 0) {
+    for (k = 0; k < n; k++) {
+      if (u.dir === 1) sub = { x: cr.x, y: cr.y + k * (cr.h / n), w: cr.w, h: cr.h / n };
+      else sub = { x: cr.x + k * (cr.w / n), y: cr.y, w: cr.w / n, h: cr.h };
+      var insF = 3, ixF = sub.x + insF, iyF = sub.y + insF, iwF = sub.w - insF * 2, ihF = sub.h - insF * 2;
+      var fhF = ihF * sp.ratio, wyF = iyF + ihF - fhF;
+      if (fhF <= 0) continue;
+      ctx.save();
+      rr(ctx, ixF, iyF, iwF, ihF, Math.max(4, sub.w * 0.08));
+      ctx.clip();
+      ctx.fillStyle = spColor.base;
+      ctx.fillRect(ixF, wyF, iwF, fhF + 2);
+      // 液面亮边（静态波浪，不抢字身）
+      ctx.strokeStyle = spColor.hi;
+      ctx.lineWidth = Math.max(2, sub.w * 0.055);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ixF - 2, wyF + 2);
+      ctx.quadraticCurveTo(ixF + iwF * 0.28, wyF - 5, ixF + iwF * 0.52, wyF + 1);
+      ctx.quadraticCurveTo(ixF + iwF * 0.78, wyF + 6, ixF + iwF + 2, wyF);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  for (k = 0; k < n; k++) {
+    if (u.dir === 1) sub = { x: cr.x, y: cr.y + k * (cr.h / n), w: cr.w, h: cr.h / n };
+    else sub = { x: cr.x + k * (cr.w / n), y: cr.y, w: cr.w / n, h: cr.h };
     ch = hero ? hero.name.charAt(k) : '';
     if (hero) {
-      // 金色名字字
-      this.line(ctx, ch, sub.x + sub.w / 2, sub.y + sub.h * 0.46, Math.round(sub.h * 0.62), '#b8862a');
+      // 金色名字字（2026-12-23 v0.6.21：逐将普攻时字身做小幅受力动作，白格/金框/等级/名字布局不动）
+      // 2026-12-26 v3 名字施法（77 号文档 3.1）：放主动技能时名字字亮品阶色光晕并做与技能对应的动作（只给 13 位 v3 武将）
+      var hSize = Math.round(sub.h * 0.52), cpf = castF ? castCharFx(castF, k, u.hero) : null;
+      if (cpf && (cpf.dx || cpf.dy || cpf.rot || cpf.sx !== 1 || cpf.sy !== 1 || cpf.glowA > 0.01)) {
+        var hCellC = Math.min(sub.w, sub.h);
+        ctx.save();
+        this.clipBox(ctx, sub.x, sub.y, sub.w, sub.h);
+        if (cpf.glowA > 0.01) this.castGlow(ctx, sub.x + sub.w / 2, sub.y + sub.h / 2, hCellC * 0.56, htier, cpf.glowA);
+        ctx.translate(sub.x + sub.w / 2 + cpf.dx / 1000 * hCellC, sub.y + sub.h / 2 + cpf.dy / 1000 * hCellC);
+        if (cpf.rot) ctx.rotate(cpf.rot);
+        if (cpf.sx !== 1 || cpf.sy !== 1) ctx.scale(cpf.sx, cpf.sy);
+        this.line(ctx, ch, 0, 0, hSize, cpf.color || hInk);
+        ctx.restore();
+      } else if (bs && (bs.dx || bs.dy || bs.rot || bs.scaleX !== 1 || bs.scaleY !== 1)) {
+        var hCell = Math.min(sub.w, sub.h);
+        ctx.save();
+        // 源格硬裁切：字身动作不越出自己的白格
+        this.clipBox(ctx, sub.x, sub.y, sub.w, sub.h);
+        ctx.translate(sub.x + sub.w / 2 + (bs.dx || 0) / 1000 * hCell, sub.y + sub.h / 2 + (bs.dy || 0) / 1000 * hCell);
+        if (bs.rot) ctx.rotate(bs.rot);
+        if (bs.scaleX !== 1 || bs.scaleY !== 1) ctx.scale(bs.scaleX || 1, bs.scaleY || 1);
+        this.line(ctx, ch, 0, 0, hSize, hInk);
+        ctx.restore();
+      } else {
+        // 2026-12-26 v3（77 号文档 3.3）：名字字各在自己白格的正中（原来整体左移 9% 给右上角等级徽章让位，现改回居中）
+        if (cpf && cpf.glowA > 0.01) this.castGlow(ctx, sub.x + sub.w / 2, sub.y + sub.h / 2, Math.min(sub.w, sub.h) * 0.56, htier, cpf.glowA);
+        this.line(ctx, ch, sub.x + sub.w / 2, sub.y + sub.h / 2, hSize, hInk);
+      }
     } else if (u.kind === 'char') {
       this.line(ctx, u.ch, sub.x + sub.w / 2, sub.y + sub.h * 0.46, Math.round(sub.h * 0.62), '#b8862a');
     } else if (u.kind === 'troop') {
-      this.line(ctx, cfg.units.TROOPS[u.type].char, sub.x + sub.w / 2, sub.y + sub.h * 0.46, Math.round(sub.h * 0.62), INK);
+      // v0.6.15：静态兵种字用行楷（华文行楷，退回楷体）且不加粗——保留笔锋，不再糊成墨团。
+      // v0.6.17：攻击期也不换字体——同一张系统行楷字图做平移/旋转/缩放/切片弯曲；
+      // 枪木旁、锤钅旁离格时用同一张字图裁切，骑字按一手抽帧保持不动。
+      ch = cfg.units.TROOPS[u.type].char;
+      if (u.type === 'nu') {
+        // 2026-12-27 弩兵（80 号设计 HTML 严格对齐）：静态整字「弩」；攻击期上半「奴」留守、下半「弓」缺笔叫出轻弩/弩车
+        if (ga && (ga.kind === 'nuLight' || ga.kind === 'nuHeavy')) this.nuTile(ctx, sub, u, ga);
+        else this.line(ctx, ch, sub.x + sub.w / 2, sub.y + sub.h / 2, Math.round(sub.h * 0.66), INK, 'center', null, 'troop');
+      } else if (bs && gs) {
+        this.troopGlyph(ctx, u.type, ch, sub.x + sub.w / 2, sub.y + sub.h * 0.46, Math.round(sub.h * 0.66), bs, gs, Math.min(sub.w, sub.h));
+      } else {
+        this.line(ctx, ch, sub.x + sub.w / 2, sub.y + sub.h * 0.46, Math.round(sub.h * 0.66), INK, 'center', null, 'troop');
+      }
+      // 弓（定稿）：墨弦 V 形 + 搭箭必须画在白格/字身之上，否则会被字格盖住
+      if (u.type === 'gong' && ga && gs && gs.warp > 0.001) {
+        var tlg = strokeGeom.timelineOf('bowWarp'), ttg = ga.t - (ga.delay || 0);
+        var angG = Math.atan2(ga.y2 - ga.y1, ga.x2 - ga.x1);
+        this.sk.drawBowString(ctx, sub.x + sub.w / 2, sub.y + sub.h * 0.46, angG, sub.w, gs.warp, ttg < tlg.pullEnd, 1);
+      }
+      // 骑字格在攻击期做骑马动作时，给字格描一圈脉动金边（白格/等级不移动）
+      if (u.type === 'qi' && bs && gs && (bs.ride > 0 || bs.rideLift > 0 || bs.rideLand > 0)) {
+        ctx.save();
+        ctx.globalAlpha = 0.25 + 0.25 * Math.abs(bs.rideBob || bs.rideLand || bs.rideLift || 0);
+        ctx.strokeStyle = '#f2c23e';
+        ctx.lineWidth = Math.max(2.5, sub.w * 0.035);
+        rr(ctx, sub.x + 3, sub.y + 3, sub.w - 6, sub.h - 6, sub.w * 0.1);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (u.kind === 'farmer') {
       this.line(ctx, '农', sub.x + sub.w / 2, sub.y + sub.h * 0.46, Math.round(sub.h * 0.55), '#6a5a3a');
     }
-    // 右上角小撇装饰（原版每枚棋子都有）
-    ctx.strokeStyle = 'rgba(50,42,32,0.75)';
-    ctx.lineWidth = 2;
-    ctx.lineCap = 'round';
-    seg(ctx, sub.x + sub.w - sub.h * 0.16, sub.y + sub.h * 0.12, sub.x + sub.w - sub.h * 0.1, sub.y + sub.h * 0.24);
+    // 2026-12-23：去掉原先每格右上角的固定小撇（会和等级数字抢位置、被误认成顿号）；
+    // 右上角只保留清晰的等级数字，统一放在框内。
   }
-  // 武将整组金框 + 头顶金色神兵图标（32 文档事实 8/9，含义按工作默认 WD-B4）
+  // 武将整组金框 + 常驻左侧兵器
   if (hero) {
-    ctx.strokeStyle = '#d9a63c';
+    // 2026-12-23 用户铁律：兵器必须始终显示在武将左侧，不能等敌人进入攻击范围才出现，
+    // 也不允许出现在右侧。外形取实际装备武器的 look，主色取武将品阶色（5★金/4★青/3★紫）。
+    var hwId = u.weapon;
+    if (hwId && typeof hwId === 'object') hwId = hwId.id;
+    var hwDef = (hwId && cfg.units.WEAPONS[hwId]) || cfg.units.WEAPONS[hero.weapon] || null;
+    var hLook = (hwDef && hwDef.look) || 'jian';
+    var hUnitPx = u.dir === 1 ? Math.min(cr.w, cr.h / ext) : Math.min(cr.w / ext, cr.h);
+    // 2026-12-24 用户纠错：武将普攻播放期间不要同时显示卡片左侧的常驻小剑（否则画面上会出现第二把没动的短剑，
+    // 和挥出去的攻击剑叠成两把武器）。攻击动画本身已经画了剑，所以本格有进行中的 ha_ 普攻分镜时跳过常驻兵器；
+    // 待机/没有普攻时仍然保留“兵器常驻左侧”的铁律。
+    var heroAttacking = false;
+    if (game && game.anims) {
+      for (var hiW = 0; hiW < game.anims.length; hiW++) {
+        var anW = game.anims[hiW];
+        if (anW && anW.b === bi && anW.c === u.cell && anW.kind && anW.kind.indexOf('ha_') === 0 &&
+            anW.t >= 0 && anW.t < anW.dur) { heroAttacking = true; break; }
+      }
+    }
+    if (!heroAttacking) {
+      // 2026-12-25 黄忠·落日弓（74 号设计图）：待机弓挂在卡左缘外、朝左，不压「黄」字；
+      // 长度与姿势同普攻/贯日箭起手，避免待机与出手出现两把不同款式的弓。
+      if (hLook === 'luoriBow') {
+        this.sk.drawWeapon(ctx, 'luoriBow', cr.x, cr.y + cr.h * 0.58, Math.PI, hUnitPx * 1.12, {
+          gold: true, cell: hUnitPx, tone: htier ? htier.glow : '', scale: 1
+        });
+      } else {
+        this.sk.drawWeapon(ctx, hLook, cr.x + hUnitPx * 0.22, cr.y + cr.h * 0.58, Math.PI - 0.35, hUnitPx * 0.66, {
+          gold: true, cell: hUnitPx, tone: htier ? htier.glow : '', scale: 0.88
+        });
+      }
+    }
+    ctx.strokeStyle = htier ? htier.main : '#d9a63c';
     ctx.lineWidth = 3.5;
-    rr(ctx, cr.x + 2 + ox, cr.y + 2 + oy, cr.w - 4, cr.h - 4, cr.w * 0.09);
+    rr(ctx, cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4, cr.w * 0.09);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(140,96,20,0.55)';
+    ctx.strokeStyle = htier ? htier.ink : 'rgba(140,96,20,0.55)';
     ctx.lineWidth = 1.5;
-    rr(ctx, cr.x + 6 + ox, cr.y + 6 + oy, cr.w - 12, cr.h - 12, cr.w * 0.06);
+    rr(ctx, cr.x + 6, cr.y + 6, cr.w - 12, cr.h - 12, cr.w * 0.06);
     ctx.stroke();
-    this.weaponMark(ctx, cr.x + cr.w / 2 + ox, cr.y + oy - cr.w * 0.16, cr.w * 0.2);
+    // 2026-12-26 v3 名字施法：外框闪一圈品阶色（0–460ms）+ 一圈光从卡边向外扩 0.55 格后淡去（60–620ms）
+    if (castF) {
+      if (castF.t < 460) {
+        ctx.save();
+        ctx.globalAlpha *= 0.9 * (1 - castF.t / 460);
+        ctx.strokeStyle = htier ? htier.main : '#d9a63c';
+        ctx.lineWidth = 6;
+        rr(ctx, cr.x + 1, cr.y + 1, cr.w - 2, cr.h - 2, cr.w * 0.09);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (castF.t >= 60 && castF.t < 620) {
+        var cfq = (castF.t - 60) / 560, cfd = strokeGeom.easeOut(cfq) * 0.55 * cCell;
+        ctx.save();
+        ctx.globalAlpha *= 0.75 * (1 - cfq);
+        ctx.strokeStyle = htier ? htier.glow : GOLD;
+        ctx.lineWidth = Math.max(2.5, cCell * 0.05);
+        rr(ctx, cr.x - cfd, cr.y - cfd, cr.w + cfd * 2, cr.h + cfd * 2, (cr.w + cfd * 2) * 0.12);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // 2026-12-24 关羽「单骑」：击杀后 5 秒内卡框红光脉动 + 刀侧冒红色火花（低干扰，不弹文字）
+    if (u.hero === 'guanyu' && u.danqiTicks > 0) {
+      var dqt = (game && game.time) || 0;
+      ctx.save();
+      ctx.globalAlpha = 0.55 + 0.35 * Math.abs(Math.sin(dqt / 160));
+      ctx.strokeStyle = '#e8503a';
+      ctx.lineWidth = 5;
+      rr(ctx, cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4, cr.w * 0.09);
+      ctx.stroke();
+      ctx.restore();
+      // 武器周边红光 + 小火花（确定性摆动）
+      var dqsx = cr.x + hUnitPx * 0.28 + Math.sin(dqt / 120) * 4;
+      var dqsy = cr.y + cr.h * 0.55 + Math.cos(dqt / 140) * 4;
+      ctx.save();
+      if (ctx.createRadialGradient) {
+        var dqg = ctx.createRadialGradient(dqsx, dqsy, 2, dqsx, dqsy, hUnitPx * 0.42);
+        dqg.addColorStop(0, 'rgba(255,120,70,0.42)');
+        dqg.addColorStop(1, 'rgba(255,80,50,0)');
+        ctx.fillStyle = dqg;
+        ctx.beginPath(); ctx.arc(dqsx, dqsy, hUnitPx * 0.42, 0, Math.PI * 2); ctx.fill();
+      }
+      for (var dqi = 0; dqi < 4; dqi++) {
+        var dqa = dqt / 190 + dqi * 1.57;
+        ctx.fillStyle = 'rgba(255,160,90,' + (0.55 + 0.35 * Math.sin(dqa * 2)) + ')';
+        circle(ctx, dqsx + Math.cos(dqa) * hUnitPx * 0.28, dqsy + Math.sin(dqa) * hUnitPx * 0.24, Math.max(1.3, hUnitPx * 0.03));
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    // 2026-12-23：按用户要求去掉武将右上角的武器小图标（所有武将一致），
+    // 右上角只保留框内等级数字；金框仍保留。
+    // v0.6.25：进度已满（下一击就释放技能）时，外框呼吸发光提示
+    if (sp && sp.ready) {
+      ctx.save();
+      ctx.globalAlpha = 0.45 + 0.35 * Math.abs(Math.sin(((game && game.time) || 0) / 190));
+      ctx.strokeStyle = spColor.glow;
+      ctx.lineWidth = 6;
+      rr(ctx, cr.x + 1, cr.y + 1, cr.w - 2, cr.h - 2, cr.w * 0.09);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
-  // 等级上标（农民不标）：放在整组右上角
+  // 2026-12-26 v3 狼嚎 / 虎啸：攻速加成持续期间卡框外沿留一道淡金边（低调，不写文字）
+  if (u.buffTicks > 0) {
+    ctx.save();
+    ctx.globalAlpha *= 0.4 + 0.14 * Math.abs(Math.sin(((game && game.time) || 0) / 260));
+    ctx.strokeStyle = '#f2c23e';
+    ctx.lineWidth = 2.5;
+    rr(ctx, cr.x - 2, cr.y - 2, cr.w + 4, cr.h + 4, Math.min(cr.w, cr.h) * 0.1);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 等级徽章（农民不标）：统一按“单格宽”算尺寸，靠右上角框内，圆形浅底 + 描边与字身分开。
+  // 2026-12-23 修复：字号不再按整张宽牌算（两字武将字号翻倍会顶出金框），并移得更靠角、更显眼。
   if (u.kind !== 'farmer') {
-    this.dyn(ctx, String(u.level), cr.x + ox + cr.w * 0.84, cr.y + oy + cr.h * 0.12, Math.round(cr.w * 0.18), INK, 'center');
+    var lvW = n > 1 ? ((u.dir === 1 ? cr.h : cr.w) / n) : Math.min(cr.w, cr.h);
+    // 2026-12-26 v3：角标半径 0.135 格（配合名字字居中，少压字）
+    var lvR = Math.max(7, lvW * 0.135);
+    var lvCx = cr.x + cr.w - lvW * 0.185, lvCy = cr.y + lvW * 0.185;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(lvCx, lvCy, lvR, 0, Math.PI * 2);
+    ctx.fillStyle = hero ? 'rgba(255,247,218,0.97)' : 'rgba(255,252,242,0.95)';
+    ctx.fill();
+    ctx.strokeStyle = htier ? htier.main : (hero ? '#a8731e' : 'rgba(80,60,36,0.72)');
+    ctx.lineWidth = Math.max(1.2, lvW * 0.022);
+    ctx.stroke();
+    ctx.restore();
+    var lvSize = Math.max(9, Math.round(lvW * 0.23));
+    this.dyn(ctx, String(u.level), lvCx, lvCy, lvSize, htier ? htier.ink : (hero ? '#6e3a0c' : INK), 'center');
   }
+};
+
+// 2026-12-27 敌方技能状态（只读单位上的状态字段，按 game.time 做确定性动画，不写长文字）：
+//   封印（seal）：灰白封条 + 铁锁 + 红色「封」字印
+//   混乱（chaosTicks）：头顶紫色乱线涡旋 + 淡紫描边
+//   击晕（stunTicks）：头顶三颗旋转金星 + 脚下震纹（WD-175 对齐剑魔 Q3 落点）
+//   火攻（fireTicks）：橙红火舌 + 上升火星 + 两侧下压小箭头（提示攻速 -50%）
+//   降雨（B.rainTicks）：字牌淡蓝水光 + 斜落雨滴
+//   受击（hitPop）：短暂白闪
+Draw.prototype.unitStatus = function (ctx, cr, u, game, bi) {
+  var tm = (game && game.time) || 0, s = Math.min(cr.w, cr.h), cx = cr.x + cr.w / 2, cy = cr.y + cr.h / 2, i, a;
+  var B = game && game.battle && game.battle.boards ? game.battle.boards[bi] : null;
+  if ((u.hitPop || 0) > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,244,224,' + (0.34 * (u.hitPop / 8)) + ')';
+    rr(ctx, cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4, s * 0.10);
+    ctx.fill();
+    ctx.restore();
+  }
+  if (B && (B.rainTicks || 0) > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(118,164,204,0.16)';
+    rr(ctx, cr.x + 3, cr.y + 3, cr.w - 6, cr.h - 6, s * 0.10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(150,196,232,0.55)';
+    ctx.lineWidth = Math.max(1.4, s * 0.028);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 3; i++) {
+      a = (tm / 260 + i * 0.33) % 1;
+      var rx = cr.x + cr.w * (0.24 + i * 0.24), ry = cr.y + cr.h * (0.10 + a * 0.62);
+      seg(ctx, rx, ry, rx - s * 0.07, ry + s * 0.14);
+    }
+    ctx.restore();
+  }
+  if (u.seal) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(118,126,134,0.26)';
+    rr(ctx, cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4, s * 0.10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(72,80,90,0.92)';
+    ctx.lineWidth = Math.max(2.2, s * 0.048);
+    ctx.stroke();
+    // 灰白封条斜贴
+    ctx.fillStyle = 'rgba(236,236,230,0.94)';
+    rr(ctx, cr.x + cr.w * 0.46, cr.y + cr.h * 0.56, cr.w * 0.40, cr.h * 0.30, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(96,100,106,0.85)';
+    ctx.lineWidth = Math.max(1, s * 0.024);
+    ctx.stroke();
+    // 四角小铁链
+    ctx.strokeStyle = 'rgba(205,212,220,0.85)';
+    ctx.lineWidth = Math.max(1.4, s * 0.032);
+    ctx.lineCap = 'round';
+    seg(ctx, cr.x + cr.w * 0.14, cr.y + cr.h * 0.16, cr.x + cr.w * 0.30, cr.y + cr.h * 0.32);
+    seg(ctx, cr.x + cr.w * 0.86, cr.y + cr.h * 0.16, cr.x + cr.w * 0.70, cr.y + cr.h * 0.32);
+    ctx.restore();
+    this.dyn(ctx, '封', cr.x + cr.w * 0.66, cr.y + cr.h * 0.71, Math.round(s * 0.27), '#8a2a20', 'center');
+  }
+  if ((u.chaosTicks || 0) > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(138,79,192,0.14)';
+    rr(ctx, cr.x + 3, cr.y + 3, cr.w - 6, cr.h - 6, s * 0.10);
+    ctx.fill();
+    ctx.globalAlpha *= 0.75;
+    ctx.strokeStyle = '#8a4fc0';
+    ctx.lineWidth = Math.max(1.8, s * 0.045);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 3; i++) {
+      a = tm / 240 + i * TWO_PI / 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy - s * 0.78, s * 0.34, a, a + 1.5);
+      ctx.stroke();
+    }
+    // 问号式乱线小钩
+    for (i = 0; i < 2; i++) {
+      a = tm / 300 + i * Math.PI;
+      seg(ctx, cx + Math.cos(a) * s * 0.20, cy - s * 0.78 + Math.sin(a) * s * 0.10,
+        cx + Math.cos(a) * s * 0.42, cy - s * 0.86 + Math.sin(a) * s * 0.10);
+    }
+    ctx.restore();
+  }
+  if ((u.stunTicks || 0) > 0) {
+    ctx.save();
+    // 脚下金色震纹（剑魔 Q3 落点余震）+ 头顶旋转金星
+    ctx.strokeStyle = 'rgba(232,180,72,0.55)';
+    ctx.lineWidth = Math.max(1.5, s * 0.032);
+    ctx.beginPath(); ctx.ellipse(cx, cr.y + cr.h * 0.92, s * 0.50, s * 0.16, 0, 0, TWO_PI); ctx.stroke();
+    for (i = 0; i < 3; i++) {
+      a = tm / 1000 * 4.2 + i * TWO_PI / 3;
+      star(ctx, cx + Math.cos(a) * s * 0.38, cy - s * 0.78 + Math.sin(a) * s * 0.12, s * 0.105, '#ffe08a', '#d9a63c', '#8a621a', 1.2);
+    }
+    ctx.restore();
+  }
+  if ((u.fireTicks || 0) > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226,96,36,0.42)';
+    ctx.lineWidth = Math.max(1.6, s * 0.034);
+    rr(ctx, cr.x + 3, cr.y + 3, cr.w - 6, cr.h - 6, s * 0.10);
+    ctx.stroke();
+    // 两侧向下的小箭头：提示攻速被压低（不写数字）
+    ctx.strokeStyle = 'rgba(196,52,32,0.80)';
+    ctx.lineWidth = Math.max(1.5, s * 0.032);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 2; i++) {
+      var ax = cr.x + cr.w * (i ? 0.88 : 0.12), ay = cr.y + cr.h * (0.24 + ((tm / 240 + i * 0.5) % 1) * 0.34);
+      seg(ctx, ax - s * 0.07, ay, ax, ay + s * 0.09);
+      seg(ctx, ax + s * 0.07, ay, ax, ay + s * 0.09);
+    }
+    // 字牌边缘火舌 + 上升火星
+    for (i = 0; i < 5; i++) {
+      a = tm / 190 + i * 1.26;
+      var fxp = cr.x + cr.w * (0.14 + 0.18 * i);
+      var fh2 = s * (0.20 + 0.10 * Math.abs(Math.sin(a)));
+      ctx.fillStyle = i % 2 ? 'rgba(240,128,36,0.75)' : 'rgba(214,60,30,0.70)';
+      ctx.beginPath();
+      ctx.moveTo(fxp - s * 0.07, cr.y + cr.h * 0.90);
+      ctx.quadraticCurveTo(fxp, cr.y + cr.h * 0.90 - fh2, fxp + s * 0.07, cr.y + cr.h * 0.90);
+      ctx.closePath();
+      ctx.fill();
+    }
+    for (i = 0; i < 3; i++) {
+      var ph = (tm * 1.5 + i * 0.37) % 1;
+      ctx.fillStyle = 'rgba(255,170,70,' + (0.7 * (1 - ph)) + ')';
+      circle(ctx, cx + (i - 1) * s * 0.24, cr.y + cr.h * 0.72 - ph * s * 0.55, Math.max(1.4, s * 0.045 * (1 - ph * 0.5)));
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+};
+
+// v0.6.17 兵种字本体绘制：字始终是同一张系统行楷缓存图（this.g.get(..., 'troop')），
+// 按 bodyState 做平移/旋转/缩放/切片弯曲；枪/锤缺笔时只对同一张字图做横向裁切。
+// 白格和等级数字由 unitTile 固定画，不参与这里的变换。
+Draw.prototype.troopGlyph = function (ctx, type, ch, cx, cy, size, bs, gs, cellPx) {
+  var g = this.g.get(ch, size, INK, null, 'troop');
+  var dx = (bs.dx || 0) / 1000 * cellPx, dy = (bs.dy || 0) / 1000 * cellPx;
+  var curve = (bs.curveX || 0) / 1000 * cellPx;
+  var crop = animCfg.crop, mode = 'full', frac = 0, regrow = null, cutX, inkL, inkR, cu;
+  this.recordText(ch);
+  if (type === 'qiang' && (gs.hideWeapon || (gs.regrow !== null && gs.regrow < 1))) {
+    mode = 'qiang'; frac = crop.qiangWood; regrow = gs.regrow === null ? 0 : gs.regrow;
+  } else if (type === 'mao' && (gs.hideWeapon || (gs.regrow !== null && gs.regrow < 1))) {
+    mode = 'mao'; frac = crop.maoPie; regrow = gs.regrow === null ? 0 : gs.regrow;
+  } else if (type === 'chui' && gs.hideWeapon) {
+    mode = 'chui'; frac = crop.chuiJin;
+  }
+  var daoAct = type === 'dao' && (Math.abs(bs.pieRot || 0) > 0.0005 || Math.abs((bs.pieLen || 1) - 1) > 0.0005 || Math.abs(bs.mainTilt || 0) > 0.0005);
+  var qiAct = type === 'qi' && (bs.rideLift > 0.001 || bs.ride > 0.001 || bs.rideLand > 0.001 || bs.rideBob);
+  ctx.save();
+  if (daoAct) {
+    // 源格硬裁切：无论撇甩多高，都不越出本格白瓦片（WD-99）
+    this.clipBox(ctx, cx - cellPx / 2, cy + cellPx * 0.04 - cellPx / 2, cellPx, cellPx);
+  }
+  ctx.translate(cx + dx, cy + dy);
+  if (bs.rot) ctx.rotate(bs.rot);
+  if (bs.scaleX !== 1 || bs.scaleY !== 1) ctx.scale(bs.scaleX || 1, bs.scaleY || 1);
+  if (daoAct) {
+    this.drawDaoPieces(ctx, g, size, bs);
+  } else if (qiAct) {
+    // 骑（定稿）：同一张系统行楷“骑”字图拆成「马旁（左）」与「奇（右）」两片：
+    // 蓄势时马旁上抬、奇坐上马背；冲锋期两片随马步错开起伏+奇前倾；金鞍带/缰绳突出骑马动作。
+    // 整字「骑」保持同字体完整可读，随身体前倾/颠簸；叠金色鞍带与缰绳表示“骑在马上”
+    this.drawGlyphImage(ctx, g, 0);
+    ctx.strokeStyle = animCfg.colors.gold;
+    ctx.lineWidth = Math.max(2, size * 0.045);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.18, size * 0.13);
+    ctx.lineTo(size * 0.06, size * 0.09);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(size * 0.08, -size * 0.10);
+    ctx.quadraticCurveTo(size * 0.20, size * 0.02, size * 0.08, size * 0.10);
+    ctx.stroke();
+  } else if (mode === 'full') {
+    this.drawGlyphImage(ctx, g, curve);
+  } else {
+    inkL = -g.w / 2 + 5; inkR = g.w / 2 - 5;
+    cutX = inkL + (inkR - inkL) * frac;
+    cu = Math.abs(curve) * 0.6;
+    // 缺笔后保留右侧字身（枪=仓 / 锤=垂 / 矛=予）
+    ctx.save();
+    this.clipBox(ctx, cutX - 0.5, -g.h / 2 - cu * 0.2, inkR - cutX + cu + 2.5, g.h + cu * 0.4);
+    this.drawGlyphImage(ctx, g, curve);
+    ctx.restore();
+    if ((mode === 'qiang' || mode === 'mao') && regrow > 0.001) {
+      // 木旁/撇笔从左侧长回：可见区从字图左缘向右展开，最后与右侧拼回整字
+      ctx.save();
+      this.clipBox(ctx, inkL - cu, -g.h / 2 - cu * 0.2, (cutX - inkL) * regrow + cu + 0.5, g.h + cu * 0.4);
+      this.drawGlyphImage(ctx, g, curve);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+};
+// 2026-12-27 弩兵字格层（80 号设计 HTML 逐式落地）：
+//   上半「奴」留守、下半「弓」按 mix 淡出；字身整体按 shift/recoil 沿射击反方向压/后坐；
+//   轻弩/弩车画在格心朝目标前 0.22 格处（设计稿 drawLightCrossbow/drawHeavyCrossbow），压在字层之上；
+//   飞出去的箭/木桩和命中特效走 strokeShots 与 fx，不在这里画。
+Draw.prototype.nuTile = function (ctx, sub, u, ga) {
+  var kind = ga.kind, tt = ga.t - (ga.delay || 0), tl = strokeGeom.timelineOf(kind);
+  var ch = cfg.units.TROOPS[u.type].char, size = Math.round(sub.h * 0.66), C = Math.min(sub.w, sub.h);
+  var cx = sub.x + sub.w / 2, cy = sub.y + sub.h / 2;
+  this.recordText(ch);
+  if (!tl || tt < 0 || tt >= tl.total) {
+    this.line(ctx, ch, cx, cy, size, INK, 'center', null, 'troop');
+    return;
+  }
+  var st = strokeGeom.nuState(kind, tt), g = this.g.get(ch, size, INK, null, 'troop');
+  var ang = typeof ga.dirAng === 'number' ? ga.dirAng : Math.atan2(ga.y2 - ga.y1, ga.x2 - ga.x1);
+  var ux = Math.cos(ang), uy = Math.sin(ang), sc = C / 1000;
+  // 设计稿：字心先按 -recoil 移到 (ux,uy)，drawNuGlyph 再按 shift+recoil（屏幕向下=射击反方向）送位，
+  // 合起来沿反方向共 shift + 2*recoil；上半「奴」再沿反方向下移 0.20 格并缩到 0.86。
+  var backPx = (st.shift + 2 * st.recoil) * sc;
+  var gx = cx - ux * backPx, gy = cy - uy * backPx, cutLocal = size * (animCfg.crop.nuGong - 0.5);
+  ctx.save();
+  if (st.mix > 0.001) {
+    if (st.mix < 0.999) {
+      ctx.save();
+      ctx.globalAlpha *= (1 - st.mix);
+      ctx.beginPath(); ctx.rect(gx - C * 0.5, gy + cutLocal, C, C); ctx.clip();
+      ctx.translate(gx, gy);
+      this.drawGlyphImage(ctx, g, 0);
+      ctx.restore();
+    }
+    var scl = 1 - 0.14 * st.mix;
+    ctx.save();
+    ctx.translate(gx - ux * (0.20 * C * st.mix), gy - uy * (0.20 * C * st.mix));
+    ctx.scale(scl, scl);
+    ctx.beginPath(); ctx.rect(-size, -size, size * 2, size + cutLocal); ctx.clip();
+    this.drawGlyphImage(ctx, g, 0);
+    ctx.restore();
+  } else {
+    ctx.translate(gx, gy);
+    this.drawGlyphImage(ctx, g, 0);
+  }
+  ctx.restore();
+  if (st.mix > 0.01) {
+    var wx = cx + ux * (0.22 * C - st.recoil * sc), wy = cy + uy * (0.22 * C - st.recoil * sc);
+    var showBolt = kind === 'nuLight' ? (tt > 80 && tt < 380 && st.pull > 0.12) : (tt > 80 && tt < 480 && st.pull > 0.22);
+    if (kind === 'nuLight') this.sk.nuCrossbow(ctx, 'light', wx, wy, ang, C, st.pull, 0, showBolt, st.mix);
+    else this.sk.nuCrossbow(ctx, 'heavy', wx, wy, ang, C, st.pull, st.wheel, showBolt, st.mix);
+  }
+};
+Draw.prototype.clipBox = function (ctx, x, y, w, h) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.clip();
+};
+// 把系统行楷字图按横向条带画出来（curve 非 0 时每条横带做横向偏移形成弯曲；字体外观不变）
+Draw.prototype.drawGlyphImage = function (ctx, g, curve) {
+  var N = 10, sw = g.canvas.width || 1, sh = g.canvas.height || 1, k = this.g.k || 1, i, sy0, sy1, v, off;
+  if (!curve) {
+    ctx.drawImage(g.canvas, -g.w / 2, -g.h / 2, g.w, g.h);
+    return;
+  }
+  for (i = 0; i < N; i++) {
+    sy0 = Math.floor(sh * i / N); sy1 = Math.floor(sh * (i + 1) / N);
+    if (sy1 <= sy0) continue;
+    v = (i + 0.5) / N * 2 - 1;
+    off = curve * (v * v - 0.5);
+    ctx.drawImage(g.canvas, 0, sy0, sw, sy1 - sy0, -g.w / 2 + off, -g.h / 2 + sy0 / k, g.w, (sy1 - sy0) / k + 0.3);
+  }
+};
+
+// 刀（morphSlash）：按原版 83.836–84.252 拆笔复刻——
+// 同一张系统行楷「刀」字图按骨架裁成两片：「撇」绕上端枢轴旋转+沿原方向拉长向上甩；「横折钩」锚定微倾。
+// 不重画字体、不调用骨架 sk.draw，接缝处两片各留 2–3px 重叠防露白。
+Draw.prototype.daoPiePoly = function (g, size, pad) {
+  // 实测系统行楷「刀」（STXingkai，size 为字号）的墨迹框约 0.60×0.67 个字号，
+  // 撇的墨迹按 0–100 墨迹框量出（y 向下）：[[x,y,半宽]…]（不是骨架近似，避免裁偏留下残笔）。
+  var pts = [[58, 15, 9], [50, 30, 10], [43, 45, 9], [36, 60, 8], [27, 72, 7], [17, 82, 6], [7, 94, 2]];
+  var kx = size * 0.60 / 100, ky = size * 0.67 / 100, out = [], i, a, b, tx, ty, tl, nx, ny, hw;
+  for (i = 0; i < pts.length; i++) {
+    a = pts[i > 0 ? i - 1 : i]; b = pts[i < pts.length - 1 ? i + 1 : i];
+    tx = (b[0] - a[0]) * kx; ty = (b[1] - a[1]) * ky;
+    tl = Math.sqrt(tx * tx + ty * ty) || 1;
+    nx = -ty / tl; ny = tx / tl;
+    hw = (pts[i][2] + pad);
+    out.push([(pts[i][0] - 50) * kx + nx * hw * ky, (pts[i][1] - 50) * ky + ny * hw * ky]);
+  }
+  for (i = pts.length - 1; i >= 0; i--) {
+    a = pts[i > 0 ? i - 1 : i]; b = pts[i < pts.length - 1 ? i + 1 : i];
+    tx = (b[0] - a[0]) * kx; ty = (b[1] - a[1]) * ky;
+    tl = Math.sqrt(tx * tx + ty * ty) || 1;
+    nx = -ty / tl; ny = tx / tl;
+    hw = (pts[i][2] + pad);
+    out.push([(pts[i][0] - 50) * kx - nx * hw * ky, (pts[i][1] - 50) * ky - ny * hw * ky]);
+  }
+  return out;
+};
+// wantNeg=true 时保证多边形绕行面积为负（与外框正向绕行相反 → 非零环绕裁出空洞）
+Draw.prototype.daoPolyPath = function (ctx, pts, wantNeg) {
+  var i, k, n = pts.length, area = 0, rev = false;
+  if (wantNeg) {
+    for (i = 0; i < n; i++) {
+      k = (i + 1) % n;
+      area += pts[i][0] * pts[k][1] - pts[k][0] * pts[i][1];
+    }
+    rev = area > 0;
+  }
+  ctx.moveTo(pts[rev ? n - 1 : 0][0], pts[rev ? n - 1 : 0][1]);
+  for (k = 1; k < n; k++) {
+    i = rev ? n - 1 - k : k;
+    ctx.lineTo(pts[i][0], pts[i][1]);
+  }
+  ctx.closePath();
+};
+Draw.prototype.drawDaoPieces = function (ctx, g, size, bs) {
+  var kx = size * 0.60 / 100, ky = size * 0.67 / 100;
+  var ax = (56 - 50) * kx, ay = (17 - 50) * ky;   // 撇上端枢轴（实测墨迹框）
+  var x0 = -g.w / 2 - 12, y0 = -g.h / 2 - 12, x1 = g.w / 2 + 12, y1 = g.h / 2 + 12;
+  var hole = this.daoPiePoly(g, size, -1.0);   // 挖洞略小 → 两片有重叠，合起来不留缝
+  var inc = this.daoPiePoly(g, size, 4.0);     // 撇的外扩裁切（多包一点，防漏笔）
+  // 先画横折钩（主体）：整张字图挖掉「撇」区域，再绕字心微倾
+  ctx.save();
+  ctx.rotate(bs.mainTilt || 0);
+  ctx.beginPath();
+  ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y1); ctx.lineTo(x0, y1); ctx.closePath();
+  this.daoPolyPath(ctx, hole, false);          // 外框 + 撇区域；用 evenodd 规则挖出撇的空洞
+  ctx.clip('evenodd');
+  ctx.drawImage(g.canvas, -g.w / 2, -g.h / 2, g.w, g.h);
+  ctx.restore();
+  // 再把「撇」绕上端枢轴旋转、沿原方向拉长甩出去（同一张字图像素）
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(bs.pieRot || 0);
+  ctx.scale(1, bs.pieLen || 1);
+  ctx.translate(-ax, -ay);
+  ctx.beginPath();
+  this.daoPolyPath(ctx, inc, false);
+  ctx.clip();
+  ctx.drawImage(g.canvas, -g.w / 2, -g.h / 2, g.w, g.h);
+  ctx.restore();
 };
 
 // 白瓦片：圆角 + 底部投影（麻将牌质感，和棋盘空白格同一套）
@@ -6523,97 +14375,928 @@ Draw.prototype.whiteTile = function (ctx, r) {
   ctx.stroke();
 };
 
-// 武将头顶的金色神兵小图标：短剑 + 金座（确定性绘制，无动画）
-Draw.prototype.weaponMark = function (ctx, cx, cy, s) {
+// 武将头顶的金色神兵小图标：按武器类别画（2026-12-21 v0.6.11；原版 z-qiang 里马超头顶是金头深蓝杆长枪）
+Draw.prototype.weaponMark = function (ctx, cx, cy, s, cls) {
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.fillStyle = '#e3b34a';
-  ctx.strokeStyle = '#8a621a';
-  ctx.lineWidth = 1.5;
-  // 剑身
-  ctx.beginPath();
-  ctx.moveTo(0, -s * 1.1);
-  ctx.lineTo(s * 0.22, -s * 0.35);
-  ctx.lineTo(s * 0.16, s * 0.25);
-  ctx.lineTo(-s * 0.16, s * 0.25);
-  ctx.lineTo(-s * 0.22, -s * 0.35);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // 护手与柄
-  seg(ctx, -s * 0.5, s * 0.3, s * 0.5, s * 0.3);
-  seg(ctx, 0, s * 0.3, 0, s * 0.85);
-  circle(ctx, 0, s * 0.95, s * 0.18);
-  ctx.fill();
-  ctx.stroke();
+  if (cls === 'qiang' || cls === 'mao') {
+    ctx.strokeStyle = '#26385c';
+    ctx.lineWidth = Math.max(2, s * 0.26);
+    ctx.lineCap = 'round';
+    seg(ctx, 0, s * 2.4, 0, -s * 0.9);
+    if (cls === 'mao') {
+      ctx.strokeStyle = '#e0b04a';
+      ctx.lineWidth = Math.max(1.5, s * 0.18);
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.4);
+      ctx.quadraticCurveTo(s * 0.9, -s * 1.2, s * 0.35, -s * 1.8);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.4);
+      ctx.quadraticCurveTo(-s * 0.9, -s * 1.2, -s * 0.35, -s * 1.8);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#f2c23e';
+    ctx.strokeStyle = '#8a621a';
+    ctx.lineWidth = Math.max(1.2, s * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 2.6);
+    ctx.lineTo(s * 0.42, -s * 1.55);
+    ctx.lineTo(s * 0.2, -s * 1.05);
+    ctx.lineTo(0, -s * 1.25);
+    ctx.lineTo(-s * 0.2, -s * 1.05);
+    ctx.lineTo(-s * 0.42, -s * 1.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d9a63c';
+    rr(ctx, -s * 0.3, -s * 1.05, s * 0.6, s * 0.26, s * 0.1);
+    ctx.fill();
+  } else if (cls === 'dao') {
+    ctx.strokeStyle = '#6b4a2a';
+    ctx.lineWidth = Math.max(2, s * 0.28);
+    ctx.lineCap = 'round';
+    seg(ctx, 0, s * 2.2, 0, s * 0.4);
+    ctx.fillStyle = '#e3b34a';
+    ctx.strokeStyle = '#8a621a';
+    ctx.lineWidth = Math.max(1.2, s * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.12, s * 0.45);
+    ctx.quadraticCurveTo(s * 1.25, -s * 0.2, s * 0.45, -s * 2.3);
+    ctx.quadraticCurveTo(s * 0.3, -s * 0.9, -s * 0.25, -s * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (cls === 'gong') {
+    ctx.strokeStyle = '#e0b04a';
+    ctx.lineWidth = Math.max(2, s * 0.3);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 1.3, -1.15, 1.15);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(60,48,36,0.85)';
+    ctx.lineWidth = Math.max(1, s * 0.1);
+    seg(ctx, Math.cos(-1.15) * s * 1.3, Math.sin(-1.15) * s * 1.3, Math.cos(1.15) * s * 1.3, Math.sin(1.15) * s * 1.3);
+    seg(ctx, s * 0.1, 0, -s * 1.1, 0);
+    ctx.fillStyle = '#f2c23e';
+    ctx.beginPath();
+    ctx.moveTo(-s * 1.35, 0);
+    ctx.lineTo(-s * 0.95, -s * 0.22);
+    ctx.lineTo(-s * 0.95, s * 0.22);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cls === 'chui') {
+    ctx.strokeStyle = '#6b4a2a';
+    ctx.lineWidth = Math.max(2, s * 0.3);
+    ctx.lineCap = 'round';
+    seg(ctx, 0, s * 2.2, 0, -s * 1.0);
+    ctx.fillStyle = '#2f2a26';
+    ctx.strokeStyle = '#8a621a';
+    ctx.lineWidth = Math.max(1.2, s * 0.12);
+    rr(ctx, -s * 0.75, -s * 2.1, s * 1.5, s * 1.1, s * 0.2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#c99a36';
+    rr(ctx, -s * 0.78, -s * 1.72, s * 1.56, s * 0.24, 1);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#e3b34a';
+    ctx.strokeStyle = '#8a621a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 1.1);
+    ctx.lineTo(s * 0.22, -s * 0.35);
+    ctx.lineTo(s * 0.16, s * 0.25);
+    ctx.lineTo(-s * 0.16, s * 0.25);
+    ctx.lineTo(-s * 0.22, -s * 0.35);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    seg(ctx, -s * 0.5, s * 0.3, s * 0.5, s * 0.3);
+    seg(ctx, 0, s * 0.3, 0, s * 0.85);
+    circle(ctx, 0, s * 0.95, s * 0.18);
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.restore();
 };
 
+// 2026-12-28（WD-171）：后期守关将不再用「将」字，直接把姓名一个字一个字上下排列画在地图上（对齐原版张角「张/角」竖排）。
+// 2026-12-28（WD-174）：用户要求「孙尚香就不要立着了，横着走吧」——BOSS_HORIZONTAL_NAMES 里的将改为横排姓名（孙/尚/香 一字排开），
+//   其余守关将仍保持竖排。画在当前局部坐标（原点=守关将中心，已做位移/旋转/缩放），字号按 2 字/3 字自适应。
+Draw.prototype.bossNameHoriz = function (name) {
+  var list = (cfg.enemies && cfg.enemies.BOSS_HORIZONTAL_NAMES) || [];
+  return list.indexOf(String(name)) >= 0;
+};
+Draw.prototype.bossNameGlyph = function (ctx, name, s, color) {
+  if (!name) return;
+  var chars = String(name).split(''), n = chars.length, i;
+  if (this.bossNameHoriz(name)) {
+    var hfs = Math.round(s * (n >= 3 ? 0.88 : 1.18));
+    var hgap = hfs * 1.0, htotal = (n - 1) * hgap;
+    for (i = 0; i < n; i++) this.line(ctx, chars[i], -htotal / 2 + i * hgap, 0, hfs, color || '#4a1512', 'center', '#f2d598', 'brush', 0.2);
+    return;
+  }
+  var fs = Math.round(s * (n >= 3 ? 1.16 : 1.46));
+  var gap = fs * 0.96, total = (n - 1) * gap;
+  for (i = 0; i < n; i++) this.line(ctx, chars[i], 0, -total / 2 + i * gap, fs, color || '#4a1512', 'center', '#f2d598', 'brush', 0.2);
+};
+
 Draw.prototype.enemies = function (ctx, L, game, bi, alpha) {
-  var B = game.battle.boards[bi], R = L.board, map = game.battle.map, list = B.enemies, i, e, prev;
+  var B = game.battle.boards[bi], R = L.board, map = game.battle.map, list = B.enemies, i, e, prev, tm = game.time || 0;
+  var Wv = cfg.enemies.WAVES || {};
   for (i = 0; i < list.length; i++) {
     e = list[i];
     if (e.hp <= 0 || e.gone) continue;
     prev = game.prevOf ? game.prevOf(bi, e.id) : null;
     var x = layout.px(R, e.x), y = layout.py(R, e.y);
     if (prev) { x = layout.px(R, prev.x) + (x - layout.px(R, prev.x)) * alpha; y = layout.py(R, prev.y) + (y - layout.py(R, prev.y)) * alpha; }
-    var s = R.cell * (e.boss ? 0.5 : 0.34);
+    // 2026-12-28 82 号：守关将「左摇右拐」只改绘制位置（e.ox/e.oy 是毫格偏移），核心 x/y 仍沿路线中线
+    if (e.boss) { x += (e.ox || 0) * R.cell / 1000; y += (e.oy || 0) * R.cell / 1000; }
+    var s = R.cell * (e.boss ? 0.5 : (e.type === 'qibing' ? 0.36 : ((e.revived || e.corpse) ? 0.42 : 0.34)));
+    // 2026-12-28（WD-171）：前期守关将（第 5/10 波）不显示名字也不显示「将」，画成放大的本波兵种字 + 暗红精英环；
+    // 后期（第 15 波起）直接竖排姓名，不再出现「将」标识。
+    var bossNamed = !!(e.boss && e.name && B.wave >= (cfg.enemies.BOSS_NAME_FROM_WAVE || 15));
+    var wtDef = cfg.enemies.ENEMY_TYPES && B.waveType ? cfg.enemies.ENEMY_TYPES[B.waveType] : null;
+    var normalCh = B.waveType === 'other' ? (map.otherChar || '异') : ((wtDef && wtDef.char) || map.enemyChar || '贼');
+    var gch = e.boss ? (bossNamed ? '' : normalCh) : (e.char || normalCh);
+    var bnLen = bossNamed ? String(e.name).length : 0;
+    var bnHoriz = bossNamed && this.bossNameHoriz(e.name);
+    var bnFs = bossNamed ? Math.round(s * (bnHoriz ? (bnLen >= 3 ? 0.88 : 1.18) : (bnLen >= 3 ? 1.16 : 1.46))) : 0;
+    var bnTotal = bossNamed ? (bnHoriz ? (bnLen - 1) * bnFs * 1.0 : (bnLen - 1) * bnFs * 0.96) : 0;
+    // 血条/技能名放到整块姓名或放大字上方，避免压住文字；横排姓名矮，血条只需抬到字顶上方
+    var barTop = bossNamed ? (bnHoriz ? bnFs * 1.02 : (bnTotal / 2 + bnFs * 0.62)) : (e.boss ? s * 0.86 : s * 0.68);
+    // 蓄力双环/登场底晕的横向、纵向半径系数（横排孙尚香更宽更矮）
+    var crX = bossNamed ? (bnHoriz ? Math.max(1.45, bnTotal / s * 0.62 + 0.9) : 1.36) : 1.0;
+    var crY = bossNamed ? (bnHoriz ? 0.92 : 1.36) : 1.0;
+    // 2026-12-27 敌将「黄天」：普通小兵身后金色加速线（沿行进反方向拖尾）
+    if (!e.boss && B.htTicks > 0) {
+      var ddx = prev ? (e.x - prev.x) : 0, ddy = prev ? (e.y - prev.y) : 0;
+      if (!ddx && !ddy) ddy = bi === 0 ? -1 : 1;
+      var dl = Math.sqrt(ddx * ddx + ddy * ddy) || 1, uxm = ddx / dl, uym = ddy / dl;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(240,200,80,' + (0.55 + 0.25 * Math.abs(Math.sin(tm / 90 + e.id))) + ')';
+      ctx.lineWidth = Math.max(1.4, s * 0.055);
+      ctx.lineCap = 'round';
+      for (var gi2 = 0; gi2 < 3; gi2++) {
+        var go2 = s * (0.55 + 0.22 * gi2), gp2 = (gi2 - 1) * s * 0.24;
+        seg(ctx, x - uxm * go2 - uym * gp2, y - uym * go2 + uxm * gp2,
+          x - uxm * (go2 + s * 0.42) - uym * gp2, y - uym * (go2 + s * 0.42) + uxm * gp2);
+      }
+      ctx.restore();
+    }
+    // 2026-12-23 刘备·仁德：被减速的敌人脚下加冰蓝光环（低透明度，保证黑字仍清楚）
+    if (e.slowTicks > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(74,127,181,0.18)';
+      circle(ctx, x, y, s * 1.22);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(120,190,240,0.90)';
+      ctx.lineWidth = Math.max(2, s * 0.06);
+      circle(ctx, x, y, s * 1.08);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 2026-12-28 82 号：西凉骑兵脚后沙尘速度线（只做表现）
+    if (e.type === 'qibing') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(150,112,66,' + (0.45 + 0.2 * Math.abs(Math.sin(tm / 80 + e.id))) + ')';
+      ctx.lineWidth = Math.max(1.4, s * 0.06);
+      ctx.lineCap = 'round';
+      for (var qdi = 0; qdi < 3; qdi++) {
+        seg(ctx, x + (qdi - 1) * s * 0.28 - s * 0.55, y + s * (0.42 + 0.12 * (qdi % 2)),
+          x + (qdi - 1) * s * 0.28 - s * 1.0, y + s * (0.42 + 0.12 * (qdi % 2)));
+      }
+      ctx.restore();
+    }
+    // 尸字亡魂：比普通兵更大更粗黑绿，脚下魂气双环 + 身后淡绿鬼火拖尾（表现「血厚移速快」）
+    if (e.revived || e.corpse) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(110,150,120,0.42)';
+      ctx.lineWidth = Math.max(1.5, s * 0.055);
+      ctx.beginPath(); ctx.ellipse(x, y + s * 0.36, s * 0.70, s * 0.24, 0, 0, TWO_PI); ctx.stroke();
+      ctx.strokeStyle = 'rgba(150,196,150,0.30)';
+      ctx.beginPath(); ctx.ellipse(x, y + s * 0.42, s * 0.90, s * 0.30, 0, 0, TWO_PI); ctx.stroke();
+      ctx.strokeStyle = 'rgba(132,178,142,0.55)';
+      ctx.lineWidth = Math.max(1.3, s * 0.045);
+      ctx.lineCap = 'round';
+      for (var wsi = 0; wsi < 2; wsi++) {
+        var wsx = x + (wsi ? 0.52 : -0.52) * s, wsy = y - s * (0.18 + 0.12 * Math.abs(Math.sin(tm / 180 + wsi)));
+        ctx.beginPath(); ctx.moveTo(wsx, wsy + s * 0.36);
+        ctx.quadraticCurveTo(wsx + (wsi ? -1 : 1) * s * 0.12, wsy, wsx, wsy - s * 0.42); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 2026-12-27 守关将动作与技能预警：
+    //   行军：按步态档位（快/中/慢/极慢）左右摆角 + 上下起伏（16 格整数表，相位来自核心 e.sway）
+    //   预警蓄力：站定抖动、字号放大、双圈蓄力环、脚下/目标处法阵圈、头顶技能名
+    //   施放瞬间：前冲放大 + 金色扩散环（castFlash）
+    // 2026-12-28（WD-171）：前期无名守关将画暗红精英环（同波兵种字放大），后期竖排姓名 + 行军残影/金线。
+    if (e.boss && !bossNamed) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(160,52,38,' + (0.34 + 0.14 * Math.sin(tm / 180 + e.id)) + ')';
+      ctx.lineWidth = Math.max(1.6, s * 0.07);
+      ctx.beginPath(); ctx.ellipse(x, y, s * 0.96, s * 0.74, 0, 0, TWO_PI); ctx.stroke();
+      ctx.restore();
+    }
+    var sx = x, sy = y, sc = 1, rot = 0;
+    if (e.boss) {
+      var gaitCfg = cfg.enemies.BOSS_GAIT && cfg.enemies.BOSS_GAIT[e.gait || 'slow'];
+      if (gaitCfg) {
+        var swv = (e.sway || 0) / ((cfg.enemies.BOSS_GAIT_PEAK) || 54);
+        rot = swv * (gaitCfg.tilt || 0.10);
+        sy += Math.abs(swv) * (gaitCfg.bob || 0.05) * s * 1.3;
+      } else {
+        sy += Math.sin(tm / 170 + e.id * 1.7) * s * 0.06;
+        rot = Math.sin(tm / 210 + e.id) * 0.05;
+      }
+      if (e.cast && e.cast.ticks > 0) {
+        var cp = 1 - e.cast.ticks / Math.max(1, e.cast.totalWarn), shk = Math.sin(tm / 26 + e.id) * s * 0.12 * cp;
+        sx += shk;
+        sc = 1 + 0.20 * cp;
+        rot += Math.sin(tm / 60 + e.id) * 0.08 * cp;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(198,58,44,' + (0.35 + 0.45 * cp) + ')';
+        ctx.lineWidth = Math.max(2, s * 0.08);
+        ctx.beginPath(); ctx.ellipse(x, y, s * crX * (1.0 + 0.35 * cp), s * crY * (0.72 + 0.25 * cp), 0, 0, TWO_PI); ctx.stroke();
+        ctx.strokeStyle = 'rgba(240,200,90,' + (0.25 + 0.35 * Math.abs(Math.sin(tm / 90))) + ')';
+        ctx.beginPath(); ctx.ellipse(x, y, s * crX * (1.25 + 0.5 * cp), s * crY * (0.9 + 0.35 * cp), 0, 0, TWO_PI); ctx.stroke();
+        ctx.restore();
+        this.bossCastMark(ctx, R, e, tm, s);
+      }
+      if (e.castFlash > 0) {
+        var fp = e.castFlash / ((cfg.enemies.BOSS_CAST && cfg.enemies.BOSS_CAST.flashTicks) || 24);
+        sc = 1 + 0.32 * fp;
+        rot += (1 - fp) * -0.18;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,214,120,' + (0.7 * fp) + ')';
+        ctx.lineWidth = Math.max(2.5, s * 0.10);
+        ctx.beginPath(); ctx.ellipse(x, y, s * crX * (1.2 + (1 - fp) * 1.4), s * crY * (0.85 + (1 - fp) * 1.0), 0, 0, TWO_PI); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // 2026-12-28（WD-171）：敌方小兵受击后文字左右/倾斜摇晃 6 帧（只做表现，不改规则坐标）
+    if (!e.boss && e.hitTicks > 0) {
+      var hk = e.hitTicks / 6, hstep = 6 - e.hitTicks;
+      sx += Math.sin(hstep * 2.35 + e.id * 1.7) * s * 0.22 * hk;
+      sy += Math.cos(hstep * 2.1 + e.id * 1.3) * s * 0.06 * hk;
+      rot += Math.sin(hstep * 2.35 + e.id * 1.7) * 0.13 * hk;
+    }
+    // 守关将移动动效：沿实际位移方向留 2 层淡墨残影 + 身后金色速度线（仅表现）
+    var bmvx = 0, bmvy = 0, bml = 0;
+    if (e.boss && prev) {
+      bmvx = x - layout.px(R, prev.x); bmvy = y - layout.py(R, prev.y);
+      bml = Math.sqrt(bmvx * bmvx + bmvy * bmvy);
+    }
+    if (e.boss && bml > 0.25) {
+      var bu = bmvx / bml, bv = bmvy / bml, bg;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(236,194,96,' + (0.30 + 0.10 * Math.sin(tm / 70 + e.id)) + ')';
+      ctx.lineWidth = Math.max(1.3, s * 0.055);
+      ctx.lineCap = 'round';
+      for (bg = 0; bg < 3; bg++) {
+        var bo = (bg - 1) * s * 0.34, bn = s * (0.72 + 0.22 * bg);
+        seg(ctx, sx - bu * bn - bv * bo, sy - bv * bn + bu * bo,
+          sx - bu * (bn + s * 0.55) - bv * bo, sy - bv * (bn + s * 0.55) + bu * bo);
+      }
+      for (bg = 2; bg >= 1; bg--) {
+        ctx.save();
+        ctx.globalAlpha = 0.15 / bg;
+        ctx.translate(sx - bu * s * 0.42 * bg, sy - bv * s * 0.42 * bg);
+        ctx.rotate(rot); if (sc !== 1) ctx.scale(sc, sc);
+        if (bossNamed) this.bossNameGlyph(ctx, e.name, s, '#6b241c');
+        else this.line(ctx, gch, 0, s * 0.08, Math.round(s * 1.5), '#4a2a20', 'center', null, 'brush');
+        ctx.restore();
+      }
+      ctx.restore();
+    }
     // 原版敌人是纯黑粗字直接站在行军道上，无墨团底座（32 文档事实 19）
-    this.line(ctx, e.boss ? '将' : (map.enemyChar || '贼'), x, y + s * 0.08, Math.round(s * 1.3), '#241d16', 'center', null, 'brush');
-    if (e.name) this.dyn(ctx, e.name, bi === 1 ? x - s * 0.9 : x, y - s * 0.9, Math.round(s * 0.5), '#7a2a20', bi === 1 ? 'right' : 'center');
-    // 血条：纯红笔道，无深色底槽
-    var hpw = s * 1.8, hh = Math.max(3, s * 0.16);
-    rr(ctx, x - hpw / 2, y - s * 0.68, Math.max(2, hpw * e.hp / e.maxHp), hh, hh / 2);
+    // 2026-12-26 v3 马谡「攻心」：被攻心的敌人转身（字左右镜像）沿路径倒退
+    ctx.save();
+    ctx.translate(sx, sy);
+    if (e.retreat) ctx.scale(-1, 1);
+    if (rot) ctx.rotate(rot);
+    if (sc !== 1) ctx.scale(sc, sc);
+    if (bossNamed) {
+      // 后期：姓名默认竖排（如「张」在上、「角」在下）；名单里的孙尚香为横排。不再画「将」。
+      ctx.fillStyle = 'rgba(176,54,40,0.10)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, bnHoriz ? (bnTotal / 2 + bnFs * 0.75) : s * 1.18, bnHoriz ? bnFs * 0.72 : (bnTotal / 2 + bnFs * 0.62), 0, 0, TWO_PI);
+      ctx.fill();
+      this.bossNameGlyph(ctx, e.name, s, '#4a1512');
+    } else if (e.boss) {
+      // 前期：不显示名字、不显示「将」，画放大的本波兵种字 + 暗红描边（精英环已在上面画）
+      this.line(ctx, gch, 0, s * 0.08, Math.round(s * 1.5), (e.revived || e.corpse) ? '#2f3a2e' : '#241d16', 'center', 'rgba(138,42,32,0.55)', 'brush', 0.08);
+    } else {
+      this.line(ctx, gch, 0, s * 0.08, Math.round(s * 1.3), (e.revived || e.corpse) ? '#2f3a2e' : '#241d16', 'center', null, 'brush');
+    }
+    ctx.restore();
+    // 预警/施法时在头顶写出技能名（读条提示；玩家可据此升级或拖回打断魅惑）
+    // 2026-12-28（WD-171）：技能名始终保留并上移到血条上方，竖排姓名也压不住；施法放大/扩散环见上。
+    if (e.type === 'converted' && !e.boss) {
+      ctx.save();
+      var hby = y - s * 1.18 + Math.sin(tm / 160 + e.id) * s * 0.08;
+      ctx.fillStyle = 'rgba(232,104,146,0.92)';
+      circle(ctx, x - s * 0.10, hby - s * 0.06, s * 0.11); ctx.fill();
+      circle(ctx, x + s * 0.10, hby - s * 0.06, s * 0.11); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x - s * 0.20, hby - s * 0.01); ctx.lineTo(x, hby + s * 0.20); ctx.lineTo(x + s * 0.20, hby - s * 0.01); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    if (e.boss && e.cast && e.cast.ticks > 0 && cfg.enemies.BOSS_SKILLS && cfg.enemies.BOSS_SKILLS[e.cast.kind]) {
+      this.dyn(ctx, cfg.enemies.BOSS_SKILLS[e.cast.kind].name, x, y - (barTop + s * 0.95), Math.round(s * 0.5), '#8a2a20', 'center');
+    }
+    // 血条：纯红笔道，无深色底槽；位置跟随竖排姓名/放大字抬高，不压字
+    var hpw = s * (bossNamed ? 2.0 : 1.8), hh = Math.max(3, s * 0.16);
+    rr(ctx, x - hpw / 2, y - barTop, Math.max(2, hpw * e.hp / e.maxHp), hh, hh / 2);
     ctx.fillStyle = '#c0392b';
     ctx.fill();
-    if (e.stun > 0) this.dyn(ctx, '晕', x + s * 0.9, y - s * 0.3, Math.round(s * 0.6), '#3a6ea8');
-    if (e.burn > 0) this.dyn(ctx, '火', x - s * 0.9, y - s * 0.3, Math.round(s * 0.6), '#d06a20');
+    // 2026-12-24 用户裁决：取消「晕」「火」「缓」等显眼文字标记与倒计时徽章/环；
+    // 敌方状态一律低调——眩晕只留头顶旋转的满天星（小星星），其余用低透明度细环/小粒子。
+    if (e.stun > 0) {
+      var dst = (game.time || 0) / 1000, dsi;
+      for (dsi = 0; dsi < 3; dsi++) {
+        var dsa = dst * 4.2 + dsi * TWO_PI / 3;
+        star(ctx, x + Math.cos(dsa) * s * 0.42, y - s * 0.88 + Math.sin(dsa) * s * 0.14,
+          s * 0.105, '#ffe08a', '#d9a63c', '#8a621a', 1.2);
+      }
+    }
+    if (e.freeze > 0) {
+      // 关羽「僵直」：只在目标周围描一圈很淡的冰霜细边 + 两三颗淡蓝碎晶，不写「僵」字、不画大徽章
+      ctx.save();
+      ctx.globalAlpha *= 0.42;
+      ctx.strokeStyle = 'rgba(160,215,240,0.8)';
+      ctx.lineWidth = Math.max(1.5, s * 0.045);
+      ctx.beginPath(); ctx.ellipse(x, y, s * 0.56, s * 0.68, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(205,238,255,0.65)';
+      for (var fri = 0; fri < 3; fri++) {
+        circle(ctx, x + (fri - 1) * s * 0.42, y + s * 0.48 - (fri % 2) * s * 0.16, Math.max(1.3, s * 0.05));
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    if (e.burn > 0 || e.dragonBurn > 0) {
+      // 灼烧：3 颗小火星向上飘（低调，无「火」字）；赵云「枪出如龙」的 5 秒灼烧同样只显示低调火苗
+      var btm = (game.time || 0) / 1000, bri;
+      for (bri = 0; bri < 3; bri++) {
+        var bph = (btm * 1.6 + bri * 0.37) % 1;
+        ctx.fillStyle = 'rgba(232,110,32,' + (0.6 * (1 - bph)) + ')';
+        circle(ctx, x + (bri - 1) * s * 0.32 + Math.sin(btm * 3 + bri) * s * 0.06, y + s * 0.35 - bph * s * 0.7,
+          Math.max(1.3, s * 0.06 * (1 - bph * 0.5)));
+        ctx.fill();
+      }
+    }
+    if (e.slowTicks > 0) {
+      // 减速：低透明度淡蓝细环（无「缓」字）
+      ctx.save();
+      ctx.globalAlpha *= 0.5;
+      ctx.strokeStyle = 'rgba(74,127,181,0.6)';
+      ctx.lineWidth = Math.max(1.4, s * 0.04);
+      ctx.beginPath(); ctx.ellipse(x, y + s * 0.05, s * 0.55, s * 0.5, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+    // 2026-12-26 v3 敌方新状态一律低调（E07：不写文字、不画显眼徽章，只用细线 / 小粒子）
+    if (e.vuln > 0) {
+      // 李典「易伤」：字右下角两道很淡的碎甲细痕
+      ctx.save();
+      ctx.globalAlpha *= 0.45 + 0.15 * Math.abs(Math.sin((game.time || 0) / 220));
+      ctx.strokeStyle = '#a8563a';
+      ctx.lineWidth = Math.max(1.4, s * 0.05);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + s * 0.42, y + s * 0.12); ctx.lineTo(x + s * 0.66, y + s * 0.34);
+      ctx.moveTo(x + s * 0.62, y + s * 0.06); ctx.lineTo(x + s * 0.86, y + s * 0.28);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (e.pctBurn) {
+      // 黄盖火计 / 诸葛连弩火箭：按攻击力百分比的灼烧——腰侧两颗小火星（比普通灼烧更淡，没有「火」字）
+      var pbm = (game.time || 0) / 1000, pbi;
+      for (pbi = 0; pbi < 2; pbi++) {
+        var pbph = (pbm * 1.3 + pbi * 0.45) % 1;
+        ctx.fillStyle = 'rgba(236,120,48,' + (0.5 * (1 - pbph)) + ')';
+        circle(ctx, x + (pbi - 0.5) * s * 0.55 + Math.sin(pbm * 2.4 + pbi) * s * 0.05, y + s * 0.3 - pbph * s * 0.55, Math.max(1.2, s * 0.05 * (1 - pbph * 0.5)));
+        ctx.fill();
+      }
+    }
+    if (e.moon) {
+      // 落月弓·月光：头顶右上一弯很淡的月牙
+      ctx.save();
+      ctx.globalAlpha *= 0.4 + 0.15 * Math.abs(Math.sin((game.time || 0) / 300));
+      ctx.strokeStyle = '#cfe0ff';
+      ctx.lineWidth = Math.max(1.6, s * 0.055);
+      ctx.beginPath();
+      ctx.arc(x + s * 0.52, y - s * 0.62, s * 0.17, 0.5, Math.PI * 1.6);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (e.retreat) {
+      // 攻心倒退中：字下方一条淡青的回退细线
+      ctx.save();
+      ctx.globalAlpha *= 0.55;
+      ctx.strokeStyle = '#55cfc5';
+      ctx.lineWidth = Math.max(1.6, s * 0.05);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x, y + s * 0.62); ctx.lineTo(x, y + s * 0.86);
+      ctx.moveTo(x - s * 0.14, y + s * 0.76); ctx.lineTo(x, y + s * 0.86); ctx.lineTo(x + s * 0.14, y + s * 0.76);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 2026-12-27 敌将「据守」：金色护盾环 + 六道龟甲纹（护盾值越高越亮；破盾由事件播碎裂）
+    if (e.shield > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(240,196,80,' + (0.72 + 0.22 * Math.abs(Math.sin(tm / 150 + e.id))) + ')';
+      ctx.lineWidth = Math.max(2.2, s * 0.075);
+      ctx.beginPath(); ctx.ellipse(x, y, s * 1.12, s * 0.88, 0, 0, TWO_PI); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,234,150,0.62)';
+      ctx.lineWidth = Math.max(1, s * 0.028);
+      for (var shi = 0; shi < 6; shi++) {
+        var sha = shi * TWO_PI / 6 + tm / 900;
+        seg(ctx, x + Math.cos(sha) * s * 0.94, y + Math.sin(sha) * s * 0.73,
+          x + Math.cos(sha) * s * 1.12, y + Math.sin(sha) * s * 0.88);
+      }
+      ctx.restore();
+    }
+    // 2026-12-27 敌将「黄天」持续中：身周金色符雾环
+    if (e.boss && e.htTicks > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(244,206,88,' + (0.45 + 0.25 * Math.abs(Math.sin(tm / 130))) + ')';
+      ctx.lineWidth = Math.max(1.8, s * 0.05);
+      ctx.beginPath(); ctx.ellipse(x, y, s * 1.24, s * 0.96, 0, 0, TWO_PI); ctx.stroke();
+      for (var hti = 0; hti < 4; hti++) {
+        var hta = tm / 380 + hti * TWO_PI / 4;
+        ctx.fillStyle = 'rgba(250,218,110,0.75)';
+        rr(ctx, x + Math.cos(hta) * s * 1.18 - s * 0.07, y + Math.sin(hta) * s * 0.9 - s * 0.10, s * 0.14, s * 0.20, 1);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+};
+
+// 2026-12-27 守关将预警法阵：在目标（小兵/空格/路径位置）脚下画脉动圈 + 四角刻线，提示玩家可躲避/打断
+Draw.prototype.bossCastMark = function (ctx, R, e, tm, s) {
+  var c = e.cast, pts = c && c.pts ? c.pts : [], i, x, y, k, col;
+  if (!pts.length) return;
+  k = c.kind;
+  col = k === 'meihuo' ? 'rgba(232,120,160,' : k === 'fengyin' ? 'rgba(200,204,210,' :
+    k === 'suoge' ? 'rgba(120,150,180,' : k === 'fuhuo' ? 'rgba(160,116,72,' :
+    k === 'jushou' ? 'rgba(240,200,90,' : k === 'huoqong' ? 'rgba(240,120,40,' :
+    k === 'hunluan' ? 'rgba(150,90,200,' : k === 'xuanyun' ? 'rgba(240,210,90,' :
+    k === 'qixi' ? 'rgba(110,120,130,' : k === 'shibing' ? 'rgba(170,50,50,' : 'rgba(200,60,44,';
+  for (i = 0; i < pts.length; i++) {
+    x = layout.px(R, pts[i][0]); y = layout.py(R, pts[i][1]);
+    var pulse = 0.5 + 0.5 * Math.abs(Math.sin(tm / 120 + i));
+    ctx.save();
+    ctx.strokeStyle = col + (0.55 + 0.30 * pulse) + ')';
+    ctx.lineWidth = Math.max(2, R.cell * 0.05);
+    ctx.beginPath();
+    ctx.ellipse(x, y, R.cell * (0.34 + 0.12 * pulse), R.cell * (0.26 + 0.10 * pulse), 0, 0, TWO_PI);
+    ctx.stroke();
+    ctx.strokeStyle = col + '0.45)';
+    ctx.lineWidth = Math.max(1.2, R.cell * 0.025);
+    var rr2 = R.cell * 0.42;
+    seg(ctx, x - rr2, y - rr2 * 0.72, x - rr2 * 0.62, y - rr2 * 0.72);
+    seg(ctx, x + rr2, y + rr2 * 0.72, x + rr2 * 0.62, y + rr2 * 0.72);
+    ctx.restore();
+  }
+};
+
+// 2026-12-24 赵云专武·枪出如龙：
+// 赵云形态短暂变化（银白龙鳞龙甲卡约 0.62 秒，不染红卡框）→ 枪尖变红、枪身变大、赵字向外刺出、火龙环绕 →
+// 600ms 火焰沿真实敌军点位（全部在路径上）扫过；首击与 5 秒灼烧由 core 结算，敌方只显示低调火苗（见 draw.enemies）。
+Draw.prototype.drawQiangchuLong = function (ctx, s, an, cell, R) {
+  var tl = animCfg.timeline.qiangchurulong || { total: 920, hitAt: 600 };
+  var tt = s.clock || 0, hitAt = tl.hitAt || 600;
+  var sx = layout.px(R, an.x1), sy = layout.py(R, an.y1);
+  var W = [], pts = an.pts || [], i, k, wp, qLerp = function (a, b, p) { return a + (b - a) * p; };
+  for (i = 0; i < pts.length; i++) W.push([layout.px(R, pts[i][0]), layout.py(R, pts[i][1])]);
+  // 主刺方向：取离赵云最近的敌人（与真实普攻选最近目标一致），没有敌人则朝左
+  var near = null, nd = 1e18, ddx, ddy, dd;
+  for (i = 0; i < W.length; i++) {
+    ddx = W[i][0] - sx; ddy = W[i][1] - sy; dd = ddx * ddx + ddy * ddy;
+    if (dd < nd) { nd = dd; near = W[i]; }
+  }
+  var tx0 = near ? near[0] : sx - cell * 3, ty0 = near ? near[1] : sy;
+  var ax = tx0 - sx, ay = ty0 - sy, al = Math.sqrt(ax * ax + ay * ay) || 1;
+  var dirx = ax / al, diry = ay / al, ang = Math.atan2(diry, dirx);
+  var gripX = sx + dirx * cell * 0.88, gripY = sy + diry * cell * 0.88;
+
+  // ① 赵云形态短暂变化：银白龙鳞龙甲卡（0–620ms），随后自然恢复原金色卡
+  var tf = 0;
+  if (tt < 140) tf = strokeGeom.easeOut(tt / 140);
+  else if (tt < 540) tf = 1;
+  else if (tt < 620) tf = 1 - strokeGeom.easeOut((tt - 540) / 80);
+  if (tf > 0.01) {
+    var rx = sx - cell, ry = sy - cell * 0.5, cw = cell * 2, ch = cell;
+    ctx.save(); ctx.globalAlpha *= clamp01(tf);
+    ctx.fillStyle = '#eaf4fd';
+    ctx.fillRect(rx + cell * 0.035, ry + cell * 0.035, cw - cell * 0.07, ch - cell * 0.07);
+    ctx.save(); ctx.beginPath(); ctx.rect(rx + cell * 0.035, ry + cell * 0.035, cw - cell * 0.07, ch - cell * 0.07); ctx.clip();
+    ctx.strokeStyle = 'rgba(92,160,220,0.34)'; ctx.lineWidth = Math.max(1, cell * 0.022);
+    for (i = 0; i < 4; i++) {
+      for (k = 0; k < 7; k++) {
+        var scx = rx + cell * 0.14 + k * cw / 6.4 + ((i % 2) ? cell * 0.10 : 0), scy = ry + cell * 0.11 + i * cell * 0.27;
+        ctx.beginPath(); ctx.arc(scx, scy, cell * 0.14, 0.12 * Math.PI, 0.88 * Math.PI); ctx.stroke();
+      }
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(138,204,255,0.98)'; ctx.lineWidth = Math.max(2, cell * 0.055);
+    ctx.shadowColor = 'rgba(128,200,255,0.95)'; ctx.shadowBlur = cell * 0.18;
+    ctx.strokeRect(rx + cell * 0.04, ry + cell * 0.04, cw - cell * 0.08, ch - cell * 0.08);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = Math.max(1, cell * 0.020);
+    ctx.strokeRect(rx + cell * 0.095, ry + cell * 0.095, cw - cell * 0.19, ch - cell * 0.19);
+    ctx.font = 'bold ' + Math.round(cell * 0.48) + 'px "KaiTi","STKaiti","SimSun",serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1.5, cell * 0.03); ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.fillStyle = '#1e456b';
+    var cx1 = rx + cw * 0.25, cx2 = rx + cw * 0.75, ccy = sy + cell * 0.015;
+    if (tt < 205) {
+      ctx.strokeText('赵', cx1, ccy); ctx.fillText('赵', cx1, ccy);
+    } else {
+      ctx.strokeStyle = 'rgba(86,160,225,0.62)'; ctx.lineWidth = Math.max(1.4, cell * 0.03);
+      var sw = (tt / 90) % (Math.PI * 2);
+      ctx.beginPath(); ctx.arc(cx1, ccy, cell * 0.19, sw, sw + Math.PI * 1.35); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx1, ccy, cell * 0.10, -sw, -sw + Math.PI * 1.15); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.88)'; ctx.lineWidth = Math.max(1.1, cell * 0.03);
+    }
+    ctx.strokeText('云', cx2, ccy); ctx.fillText('云', cx2, ccy);
+    ctx.restore();
+  }
+
+  // ② 路径火焰带：从卡面握把沿全部被命中的敌军（按由近到远排序）推进；600ms 命中后淡出
+  var sorted = W.slice();
+  sorted.sort(function (a, b) { return ((a[0] - sx) * (a[0] - sx) + (a[1] - sy) * (a[1] - sy)) - ((b[0] - sx) * (b[0] - sx) + (b[1] - sy) * (b[1] - sy)); });
+  var segs = [], fx0 = gripX, fy0 = gripY;
+  for (i = 0; i < sorted.length; i++) {
+    var qx = sorted[i][0], qy = sorted[i][1], qdx = qx - fx0, qdy = qy - fy0;
+    segs.push({ x0: fx0, y0: fy0, x1: qx, y1: qy, len: Math.sqrt(qdx * qdx + qdy * qdy) });
+    fx0 = qx; fy0 = qy;
+  }
+  function traceQFire(ctx2, segList, limit) {
+    var rem = limit, j, sg, frac, ex, ey;
+    ctx2.moveTo(segList[0].x0, segList[0].y0); ex = segList[0].x0; ey = segList[0].y0;
+    for (j = 0; j < segList.length; j++) {
+      sg = segList[j];
+      if (rem >= sg.len) { ctx2.lineTo(sg.x1, sg.y1); ex = sg.x1; ey = sg.y1; rem -= sg.len; }
+      else {
+        frac = sg.len > 0 ? rem / sg.len : 0;
+        ex = qLerp(sg.x0, sg.x1, frac); ey = qLerp(sg.y0, sg.y1, frac);
+        ctx2.lineTo(ex, ey); break;
+      }
+    }
+    return { x: ex, y: ey };
+  }
+  if (segs.length) {
+    var qProg = -1, qAlpha = 0;
+    if (tt >= 260 && tt < hitAt) { qProg = strokeGeom.easeInOut((tt - 260) / (hitAt - 260)); qAlpha = 0.95; }
+    else if (tt >= hitAt && tt < hitAt + 240) { qProg = 1; qAlpha = 0.9 * (1 - (tt - hitAt) / 240); }
+    if (qProg >= 0 && qAlpha > 0.01) {
+      var qTotal = 0, qLimit, qEnd;
+      for (i = 0; i < segs.length; i++) qTotal += segs[i].len;
+      qLimit = qTotal * clamp01(qProg);
+      ctx.save(); ctx.globalAlpha *= clamp01(qAlpha); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      var qStrokes = [
+        { w: cell * 0.34, c: 'rgba(255,92,32,0.22)' },
+        { w: cell * 0.16, c: 'rgba(255,116,42,0.62)' },
+        { w: cell * 0.06, c: 'rgba(255,234,170,0.90)' }
+      ];
+      for (i = 0; i < qStrokes.length; i++) {
+        ctx.strokeStyle = qStrokes[i].c; ctx.lineWidth = Math.max(1.4, qStrokes[i].w);
+        ctx.beginPath(); qEnd = traceQFire(ctx, segs, qLimit); ctx.stroke();
+      }
+      if (qEnd) {
+        ctx.fillStyle = 'rgba(255,110,40,0.55)'; circle(ctx, qEnd.x, qEnd.y, cell * 0.20); ctx.fill();
+        ctx.fillStyle = 'rgba(255,238,180,0.92)'; circle(ctx, qEnd.x, qEnd.y, cell * 0.085); ctx.fill();
+        for (k = 0; k < 5; k++) {
+          var qfp = tt / 420 + k * 0.21; qfp = qfp - Math.floor(qfp);
+          ctx.globalAlpha = (1 - qfp) * 0.6 * qAlpha;
+          ctx.fillStyle = k % 2 ? '#ffd882' : '#ff8a3c';
+          circle(ctx, qEnd.x + Math.sin(tt / 80 + k * 2.0) * cell * 0.16, qEnd.y - qfp * cell * 0.26, cell * (0.04 - 0.018 * qfp));
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  // ③ 枪身变大 + 枪尖变红 + 火龙环绕 + 赵字向外刺出
+  var fadeOut = tt > hitAt ? clamp01(1 - (tt - (hitAt + 30)) / 230) : 1;
+  if (fadeOut > 0.01) {
+    var grow = strokeGeom.easeOut(clamp01((tt - 30) / 430));
+    var lenPx = cell * qLerp(1.25, 2.96, grow);
+    if (tt >= hitAt && tt < hitAt + 160) lenPx += Math.sin((tt - hitAt) / 17) * cell * 0.045;
+    var alpha = clamp01((tt - 16) / 50) * fadeOut;
+    if (alpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.translate(gripX, gripY); ctx.rotate(ang);
+      var sw2 = Math.max(3, lenPx * 0.060), bh2 = lenPx * 0.080;
+      // 加粗的大枪身（龙胆亮银枪原型放大）
+      ctx.save();
+      ctx.shadowColor = 'rgba(140,208,255,0.9)'; ctx.shadowBlur = cell * 0.20; ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(206,227,244,0.98)'; ctx.lineWidth = sw2;
+      ctx.beginPath(); ctx.moveTo(lenPx * 0.03, 0); ctx.lineTo(lenPx * 0.79, 0); ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(252,254,255,0.86)'; ctx.lineWidth = Math.max(1.2, sw2 * 0.26); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(lenPx * 0.05, -sw2 * 0.18); ctx.lineTo(lenPx * 0.79, -sw2 * 0.18); ctx.stroke();
+      ctx.fillStyle = '#e8be62';
+      for (i = 0; i < 4; i++) {
+        var qbx = lenPx * (0.16 + 0.17 * i);
+        ctx.fillRect(qbx - lenPx * 0.012, -sw2 * 0.62, lenPx * 0.024, sw2 * 1.24);
+      }
+      // 枪尖变红：银叶枪头赤红炽热渐变 + 红芒
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,70,30,0.98)'; ctx.shadowBlur = cell * 0.24 * (0.85 + 0.15 * Math.sin(tt / 45));
+      var qgr = ctx.createLinearGradient(lenPx * 0.77, 0, lenPx, 0);
+      qgr.addColorStop(0, 'rgba(255,156,72,0.96)');
+      qgr.addColorStop(0.52, 'rgba(255,56,30,0.98)');
+      qgr.addColorStop(1, 'rgba(255,236,194,0.98)');
+      ctx.fillStyle = qgr;
+      ctx.beginPath();
+      ctx.moveTo(lenPx * 0.995, 0);
+      ctx.quadraticCurveTo(lenPx * 0.93, -bh2, lenPx * 0.80, -bh2 * 0.55);
+      ctx.lineTo(lenPx * 0.775, 0);
+      ctx.lineTo(lenPx * 0.80, bh2 * 0.55);
+      ctx.quadraticCurveTo(lenPx * 0.93, bh2, lenPx * 0.995, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255,244,214,0.9)'; ctx.lineWidth = Math.max(1.1, lenPx * 0.009);
+      ctx.beginPath(); ctx.moveTo(lenPx * 0.80, 0); ctx.lineTo(lenPx * 0.98, 0); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,94,40,0.32)';
+      circle(ctx, lenPx, 0, cell * 0.15 * (0.9 + 0.1 * Math.sin(tt / 42))); ctx.fill();
+      ctx.fillStyle = 'rgba(255,238,196,0.72)';
+      circle(ctx, lenPx, 0, cell * 0.065); ctx.fill();
+
+      // 火龙环绕枪身（本地坐标：+x 朝目标方向）
+      if (tt >= 200) {
+        var da = clamp01((tt - 200) / 160);
+        ctx.save(); ctx.globalAlpha *= da;
+        var dn = 24, dpts = [], dph = tt / 150, df, dpos, doff;
+        for (i = 0; i <= dn; i++) {
+          df = i / dn;
+          dpos = lenPx * (0.20 + 0.68 * df);
+          doff = Math.sin(df * Math.PI * 4.6 - dph) * cell * (0.07 + 0.13 * df);
+          dpts.push({ x: dpos, y: doff });
+        }
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        var dpass = [
+          { w: cell * 0.20, c: 'rgba(255,92,32,0.26)' },
+          { w: cell * 0.090, c: '#ff6a2a' },
+          { w: cell * 0.036, c: '#ffe08a' }
+        ];
+        for (k = 0; k < dpass.length; k++) {
+          ctx.strokeStyle = dpass[k].c; ctx.lineWidth = Math.max(1.6, dpass[k].w);
+          ctx.beginPath();
+          for (i = 0; i < dpts.length; i++) { if (i === 0) ctx.moveTo(dpts[i].x, dpts[i].y); else ctx.lineTo(dpts[i].x, dpts[i].y); }
+          ctx.stroke();
+        }
+        // 背鳍火刺
+        ctx.fillStyle = 'rgba(255,196,92,0.85)';
+        for (i = 3; i < dpts.length - 2; i += 3) {
+          var pnx = dpts[i].x - dpts[i - 1].x, pny = dpts[i].y - dpts[i - 1].y;
+          var pnl = Math.sqrt(pnx * pnx + pny * pny) || 1;
+          var ppx = -pny / pnl, ppy = pnx / pnl, psd = (Math.sin(i * 1.7) > 0) ? 1 : -1;
+          ctx.beginPath();
+          ctx.moveTo(dpts[i].x + pnx / pnl * cell * 0.06, dpts[i].y + pny / pnl * cell * 0.06);
+          ctx.lineTo(dpts[i].x + ppx * psd * cell * 0.16, dpts[i].y + ppy * psd * cell * 0.16);
+          ctx.lineTo(dpts[i].x - pnx / pnl * cell * 0.05, dpts[i].y - pny / pnl * cell * 0.05);
+          ctx.closePath(); ctx.fill();
+        }
+        // 龙首（在螺旋前端，面向目标方向）
+        var dhp = dpts[dpts.length - 1];
+        ctx.save(); ctx.translate(dhp.x, dhp.y);
+        ctx.shadowColor = 'rgba(255,82,32,0.95)'; ctx.shadowBlur = cell * 0.20;
+        ctx.fillStyle = '#ff6a2a';
+        ctx.beginPath();
+        ctx.moveTo(-cell * 0.20, cell * 0.03);
+        ctx.quadraticCurveTo(-cell * 0.02, -cell * 0.16, cell * 0.22, -cell * 0.07);
+        ctx.lineTo(cell * 0.34, 0);
+        ctx.lineTo(cell * 0.22, cell * 0.07);
+        ctx.quadraticCurveTo(-cell * 0.02, cell * 0.15, -cell * 0.20, cell * 0.03);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = Math.max(1.6, cell * 0.036); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, -cell * 0.09); ctx.quadraticCurveTo(-cell * 0.11, -cell * 0.25, -cell * 0.25, -cell * 0.20); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cell * 0.08, -cell * 0.10); ctx.quadraticCurveTo(cell * 0.00, -cell * 0.26, -cell * 0.16, -cell * 0.28); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fff3b0'; circle(ctx, cell * 0.14, -cell * 0.035, cell * 0.032); ctx.fill();
+        ctx.fillStyle = '#5a1708'; circle(ctx, cell * 0.148, -cell * 0.035, cell * 0.014); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,226,144,0.92)'; ctx.lineWidth = Math.max(1.0, cell * 0.018);
+        ctx.beginPath(); ctx.moveTo(cell * 0.29, -cell * 0.02); ctx.quadraticCurveTo(cell * 0.42, -cell * 0.10, cell * 0.46, cell * 0.02); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,236,164,0.92)';
+        ctx.beginPath(); ctx.moveTo(cell * 0.25, 0);
+        ctx.lineTo(cell * 0.47 + Math.sin(tt / 55) * cell * 0.04, cell * 0.05);
+        ctx.lineTo(cell * 0.39, 0); ctx.lineTo(cell * 0.44, -cell * 0.035);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+        // 外飘火星
+        for (k = 0; k < 10; k++) {
+          var qfp2 = ((tt / 760 + k * 0.137) % 1 + 1) % 1;
+          var qbi = (k * 7) % 21;
+          ctx.fillStyle = k % 3 === 0 ? '#ffe38e' : '#ff8a3c';
+          ctx.globalAlpha = (1 - qfp2) * 0.65 * da * alpha;
+          circle(ctx, dpts[qbi].x + Math.sin(tt / 90 + k * 1.9) * cell * 0.16, dpts[qbi].y + Math.cos(tt / 110 + k * 2.3) * cell * 0.12 - qfp2 * cell * 0.18, cell * (0.026 - 0.012 * qfp2));
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // 赵字向外（朝目标方向）刺出，压在火龙上层
+      if (tt >= 190) {
+        var maxProj = cell * 2;
+        for (i = 0; i < W.length; i++) {
+          var proj = (W[i][0] - sx) * dirx + (W[i][1] - sy) * diry;
+          if (proj > maxProj) maxProj = proj;
+        }
+        var gp = clamp01((tt - 190) / (hitAt - 190)), ge = strokeGeom.easeOut(gp);
+        var gdist = qLerp(cell * 0.5, maxProj + cell * 0.45, ge);
+        var gx = sx + dirx * gdist, gy = sy + diry * gdist, gsz = cell * qLerp(0.58, 1.42, ge);
+        // 赵字不能刺出棋盘/画布被裁切（敌人在最左路径格时按字号半宽收回到棋盘内）
+        var ghalf = gsz * 0.56;
+        if (gx < R.x + ghalf) gx = R.x + ghalf;
+        if (gx > R.x + R.w - ghalf) gx = R.x + R.w - ghalf;
+        if (gy < R.y + ghalf) gy = R.y + ghalf;
+        if (gy > R.y + R.h - ghalf) gy = R.y + R.h - ghalf;
+        ctx.save(); ctx.globalAlpha *= alpha; ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(255,226,150,0.38)'; ctx.lineWidth = Math.max(4, cell * 0.14);
+        ctx.beginPath(); ctx.moveTo(gx - dirx * gsz * 0.45, gy - diry * gsz * 0.45); ctx.lineTo(gripX, gripY); ctx.stroke();
+        ctx.restore();
+        ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(gx, gy); ctx.rotate(-0.04);
+        ctx.font = 'bold ' + Math.round(gsz) + 'px "KaiTi","STKaiti","SimSun",serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+        ctx.shadowColor = 'rgba(255,128,44,0.95)'; ctx.shadowBlur = gsz * 0.32;
+        ctx.lineWidth = Math.max(2.2, gsz * 0.105); ctx.strokeStyle = 'rgba(140,58,18,0.90)'; ctx.strokeText('赵', 0, 0);
+        var qg = ctx.createLinearGradient(0, -gsz * 0.55, 0, gsz * 0.55);
+        qg.addColorStop(0, '#fffbe8'); qg.addColorStop(0.55, '#ffe6a6'); qg.addColorStop(1, '#ffb75c');
+        ctx.fillStyle = qg; ctx.fillText('赵', 0, 0);
+        ctx.shadowBlur = 0; ctx.lineWidth = Math.max(1.1, gsz * 0.028); ctx.strokeStyle = 'rgba(255,248,220,0.88)'; ctx.strokeText('赵', 0, 0);
+        ctx.restore();
+      }
+    }
+  }
+};
+
+// v0.6.26：敌将掉落的武器碎片小签。我方掉落（b=0）亮色可点；对手掉落（b=1）灰暗并标「对手」，点了也捡不了。
+// 底部红条是剩余存在时间（ttlTicks），到 0 就消失。
+Draw.prototype.drops = function (ctx, L, game, alpha) {
+  var R = L.board, bt = game.battle, list = bt.drops || [], i, dr, x, y, def, name, own, w, h, fs, remain, bob, g, sealR, sx, bw, pulse, S = metaCfg.SHARDS;
+  var cell = R.cell;
+  for (i = 0; i < list.length; i++) {
+    dr = list[i];
+    if (dr.picked || bt.tick >= dr.expireTick) continue;
+    x = layout.px(R, dr.x);
+    y = layout.py(R, dr.y) - cell * 0.42;
+    def = cfg.units.WEAPONS[dr.d];
+    name = def ? def.name : '武器';
+    own = dr.b === 0;
+    h = Math.max(28, Math.round(cell * 0.36));
+    fs = Math.max(12, Math.min(19, Math.round(h * 0.5)));
+    w = Math.max(h + 20, name.length * fs + h + 18);
+    remain = Math.max(0, (dr.expireTick - bt.tick) / (S.ttlTicks || 300));
+    bob = own ? Math.sin((game.time || 0) / 260 + i * 1.7) * 2 : 0;
+    y += bob;
+    ctx.save();
+    ctx.globalAlpha = own ? 1 : 0.62;
+    rr(ctx, x - w / 2 + 2, y - h / 2 + 3, w, h, 7);
+    ctx.fillStyle = 'rgba(20,14,8,0.28)';
+    ctx.fill();
+    rr(ctx, x - w / 2, y - h / 2, w, h, 7);
+    g = ctx.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+    g.addColorStop(0, own ? '#fff8e2' : '#d8d0be');
+    g.addColorStop(1, own ? '#f0dfb4' : '#b8ac96');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = own ? '#8a4a22' : '#4a463c';
+    ctx.lineWidth = own ? 2.6 : 2;
+    ctx.stroke();
+    sealR = h * 0.32;
+    sx = x - w / 2 + h * 0.42;
+    circle(ctx, sx, y, sealR);
+    ctx.fillStyle = own ? '#a8382c' : '#55524a';
+    ctx.fill();
+    ctx.strokeStyle = own ? '#5e1c14' : '#2c2a24';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    this.line(ctx, '碎', sx, y + 1, Math.round(sealR * 1.25), '#fff4d8', 'center', null, 'kai');
+    this.line(ctx, name, x - w / 2 + h * 0.72 + (w - h * 0.72) / 2 - 4, y + 1, fs, own ? '#3a2a18' : '#3c3830', 'center', null, 'kai');
+    if (!own) this.dyn(ctx, '对手', x, y - h / 2 - 11, 14, '#4a463c');
+    bw = w - 12;
+    rr(ctx, x - bw / 2, y + h / 2 - 5, bw, 4, 2);
+    ctx.fillStyle = 'rgba(70,50,30,0.22)';
+    ctx.fill();
+    rr(ctx, x - bw / 2, y + h / 2 - 5, Math.max(1, bw * remain), 4, 2);
+    ctx.fillStyle = own ? '#c0392b' : '#6a665c';
+    ctx.fill();
+    if (own) {
+      pulse = 0.55 + 0.35 * Math.abs(Math.sin((game.time || 0) / 240 + i));
+      ctx.strokeStyle = 'rgba(240,190,80,' + pulse.toFixed(3) + ')';
+      ctx.lineWidth = 2;
+      circle(ctx, x, y, Math.max(w, h) * 0.56);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 };
 
 Draw.prototype.dou = function (ctx, R, game, bi) {
   var B = game.battle.boards[bi], map = game.battle.map, p = map.dou[bi];
   var x = layout.px(R, p[0]), y = layout.py(R, p[1]);
-  var s = R.cell * 0.44;
-  // 底座
-  ovalFill(ctx, x, y + s * 0.45, s * 0.7, s * 0.26, 'rgba(60,48,36,0.3)');
-  // 斗旗顶部的金色冠饰（原版斗字上方有金色小件，32 文档事实 23）
-  crown(ctx, x, y - s * 0.95, s * 0.34, '#d9a63c');
-  this.line(ctx, '斗', x, y, Math.round(s * 1.15), '#2f241a');
-  // 心（红心形，带描边和高光；掉心时从下排最右边开始变暗）
-  // 注：原版视频每边 3 颗、文档 21 v0.5 是 10 颗，冲突登记为 WD-B1 待裁决，数量暂跟配置
-  var full = cfg.eco.maxHearts || 10, per = 5, i, row, col, hx, hy;
-  var r = Math.max(2.6, R.cell * 0.06), gapX = R.cell * 0.125, gapY = R.cell * 0.13;
-  var cx0 = x + (bi === 1 ? -0.06 : 0.07) * R.cell;
-  for (i = 0; i < full; i++) {
-    row = Math.floor(i / per); col = i % per;
-    hx = cx0 - (per - 1) * gapX / 2 + col * gapX;
-    hy = y - s * 1.25 - (1 - row) * gapY;
-    if (i < B.hearts) heart(ctx, hx, hy, r);
-    else {
-      heart(ctx, hx, hy, r, true);
-    }
+  var cell = R.cell;
+  // 2026-12-23 用户要求严格参考原版：
+  // ① “斗”字和上方红心都要够大；② 只显示 3 颗爱心表示血量，不再画上限 9 的额外空白心。
+  ovalFill(ctx, x, y + cell * 0.36, cell * 0.27, cell * 0.09, 'rgba(60,48,36,0.25)');
+  // 2026-12-24 张飞 Lv5 雷蛇预兆：阿斗危急（只剩 1 心）时斗周围脉动红圈（UI 警示，不是敌方状态）
+  if (bi === 0 && B.hearts <= 1 && !B.dead) {
+    var up = 0.5 + 0.5 * Math.abs(Math.sin((game.time || 0) / 220));
+    ctx.save();
+    ctx.strokeStyle = 'rgba(201,48,44,' + (0.55 + 0.35 * up) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.06);
+    ctx.beginPath(); ctx.ellipse(x, y + cell * 0.06, cell * (0.62 + 0.08 * up), cell * (0.66 + 0.08 * up), 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  crown(ctx, x, y - cell * 0.06, cell * 0.17, '#d9a63c');
+  this.line(ctx, '斗', x, y + cell * 0.13, Math.round(cell * 0.58), '#2f241a');
+  var show = 3, i, hx, hy;
+  var r = Math.max(4, cell * 0.072), gapX = cell * 0.205;
+  var cur = Math.min(B.hearts, show);
+  for (i = 0; i < show; i++) {
+    hx = x + (i - (show - 1) / 2) * gapX;
+    hy = y - cell * 0.33;
+    if (i < cur) heart(ctx, hx, hy, r);
+    else heart(ctx, hx, hy, r, true);
   }
 };
 
 Draw.prototype.bench = function (ctx, L, game, buttons) {
-  var B = game.battle.boards[0], i, r, it, card;
+  // 2026-12-27 征兵刷新逐个出现：新补的格子按 slots 顺序，每张延迟 65ms、弹出 170ms；
+  // 5 张全空时最后一张在 4×65+170 = 430ms 完成，满足“整体 ≤0.5 秒”。已有牌不参与动画。
+  var B = game.battle.boards[0], i, r, it, rv = game.benchReveal, vis, k, rt, pp, sc, al, cx, cy;
   for (i = 0; i < L.hand.length; i++) {
     r = L.hand[i];
     // 手牌格与棋盘白格同一套白瓦片材质（33 文档事实 7）
     this.whiteTile(ctx, r);
     it = B.bench[i];
     if (it) {
-      this.cardFace(ctx, r, it, game);
-      if (game.selected && game.selected.from === 'bench' && game.selected.idx === i) {
-        ctx.strokeStyle = GOLD;
-        ctx.lineWidth = 3;
-        rr(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 6);
-        ctx.stroke();
+      vis = true; sc = 1; al = 1;
+      if (rv && rv.slots && rv.slots.length) {
+        k = rv.slots.indexOf(i);
+        if (k >= 0) {
+          rt = game.time - rv.at - k * 65;
+          if (rt < 0) vis = false;
+          else if (rt < 170) {
+            pp = rt / 170;
+            sc = 0.68 + 0.32 * easeOutBack(pp);
+            al = Math.min(1, pp * 2.4);
+          }
+        }
+      }
+      if (vis) {
+        cx = r.x + r.w / 2; cy = r.y + r.h / 2;
+        if (sc !== 1 || al < 1) {
+          ctx.save();
+          ctx.globalAlpha *= al;
+          ctx.translate(cx, cy);
+          ctx.scale(sc, sc);
+          ctx.translate(-cx, -cy);
+          this.cardFace(ctx, r, it, game);
+          ctx.restore();
+        } else {
+          this.cardFace(ctx, r, it, game);
+        }
+        if (game.selected && game.selected.from === 'bench' && game.selected.idx === i) {
+          ctx.strokeStyle = GOLD;
+          ctx.lineWidth = 3;
+          rr(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 6);
+          ctx.stroke();
+        }
       }
     }
     buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'bench:' + i });
   }
+};
+
+// 2026-12-21 用户第 9 条：征兵栏 5/5 全满、且己方还有荒地时，手牌右侧显示
+// "看广告 +2 铲子"按钮；否则不画、也不注册点击。
+// 2026-12-28 审查 E3：广告位只有在平台真正接入 SDK（p.adReady=true）时才出现；
+// 原型（web/微信未接广告）不画按钮，避免玩家点 0 秒假广告白拿奖励。
+Draw.prototype.adShovelBtn = function (ctx, L, game, buttons) {
+  var B = game.battle.boards[0], r = L.adShovel, i, full = true, hasWaste = B.wasteCells().length > 0;
+  if (!game.p || !game.p.adReady) return;
+  for (i = 0; i < B.bench.length; i++) if (!B.bench[i]) full = false;
+  if (!full || !hasWaste || game.battle.ended) return;
+  var cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  rr(ctx, r.x, r.y, r.w, r.h, Math.max(6, r.w * 0.14));
+  ctx.fillStyle = '#c99a3a';
+  ctx.fill();
+  ctx.strokeStyle = '#6a4a18';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  this.shovelIcon(ctx, cx, cy - r.h * 0.2, r.w * 0.38);
+  this.line(ctx, '看广告', cx, cy + r.h * 0.02, Math.max(11, Math.round(r.w * 0.19)), '#fff4d8', 'center', '#5a3a12');
+  this.line(ctx, '+2 铲子', cx, cy + r.h * 0.2, Math.max(10, Math.round(r.w * 0.165)), '#fff4d8', 'center', '#5a3a12');
+  buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'adShovel' });
 };
 
 Draw.prototype.cardFace = function (ctx, r, it, game) {
@@ -6630,7 +15313,12 @@ Draw.prototype.cardFace = function (ctx, r, it, game) {
     return;
   }
   var ch = it.kind === 'char' ? it.ch : cfg.units.TROOPS[it.type].char;
-  this.line(ctx, ch, cx, cy - 2, Math.round(r.h * 0.6), it.kind === 'char' ? '#8a2a20' : INK);
+  // v0.6.15：手牌/征兵牌兵种字与棋盘一致，改用行楷不加粗（troop 栈）；char 字保持原样。
+  if (it.kind === 'troop') {
+    this.line(ctx, ch, cx, cy - 2, Math.round(r.h * 0.64), INK, 'center', null, 'troop');
+  } else {
+    this.line(ctx, ch, cx, cy - 2, Math.round(r.h * 0.6), '#8a2a20');
+  }
   this.dyn(ctx, String(it.level), r.x + r.w - 9, r.y + 12, Math.round(r.h * 0.2), INK2);
   if (it.kind === 'char' && game) {
     var mates = game.partners(it.ch), i;
@@ -6642,22 +15330,64 @@ Draw.prototype.cardFace = function (ctx, r, it, game) {
   }
 };
 Draw.prototype.shovelIcon = function (ctx, x, y, s) {
+  // 2026-12-23 重画铲子：木柄 + D 形握把 + 铁箍 + 圆肩钢铲头（带中脊高光），
+  // 不再是旧版一根细棍加三角铁片。
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(-0.5);
-  ctx.strokeStyle = '#7a5a2a';
-  ctx.lineWidth = s * 0.12;
-  seg(ctx, 0, -s * 0.55, 0, s * 0.12);
+  ctx.rotate(-0.42);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#6b4520';
+  ctx.lineWidth = Math.max(2, s * 0.13);
+  seg(ctx, 0, -s * 0.62, 0, s * 0.20);
+  ctx.strokeStyle = '#b47c3c';
+  ctx.lineWidth = Math.max(1.2, s * 0.07);
+  seg(ctx, 0, -s * 0.60, 0, s * 0.18);
+  // D 形握把
+  ctx.strokeStyle = '#6b4520';
+  ctx.lineWidth = Math.max(2, s * 0.11);
   ctx.beginPath();
-  ctx.moveTo(-s * 0.28, s * 0.05);
-  ctx.lineTo(s * 0.28, s * 0.05);
-  ctx.lineTo(s * 0.16, s * 0.55);
-  ctx.lineTo(-s * 0.16, s * 0.55);
+  ctx.arc(0, -s * 0.68, s * 0.15, Math.PI * 1.02, Math.PI * 1.98);
+  ctx.stroke();
+  ctx.strokeStyle = '#b47c3c';
+  ctx.lineWidth = Math.max(1.2, s * 0.055);
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.68, s * 0.15, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.stroke();
+  // 铁箍
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.13, s * 0.14);
+  ctx.lineTo(s * 0.13, s * 0.14);
+  ctx.lineTo(s * 0.13, s * 0.27);
+  ctx.lineTo(-s * 0.13, s * 0.27);
   ctx.closePath();
-  ctx.fillStyle = '#b8b0a0';
+  ctx.fillStyle = '#8e979c';
   ctx.fill();
-  ctx.strokeStyle = '#5a5248';
-  ctx.lineWidth = s * 0.08;
+  ctx.strokeStyle = '#4e565a';
+  ctx.lineWidth = Math.max(1, s * 0.04);
+  ctx.stroke();
+  // 宽肩圆尖钢铲头
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.27, s * 0.24);
+  ctx.lineTo(s * 0.27, s * 0.24);
+  ctx.lineTo(s * 0.31, s * 0.52);
+  ctx.quadraticCurveTo(s * 0.26, s * 0.76, 0, s * 0.86);
+  ctx.quadraticCurveTo(-s * 0.26, s * 0.76, -s * 0.31, s * 0.52);
+  ctx.closePath();
+  ctx.fillStyle = '#cfd7db';
+  ctx.fill();
+  ctx.strokeStyle = '#4e565a';
+  ctx.lineWidth = Math.max(1.2, s * 0.06);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = Math.max(1, s * 0.045);
+  ctx.beginPath();
+  ctx.moveTo(0, s * 0.27);
+  ctx.lineTo(0, s * 0.76);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.17, s * 0.31);
+  ctx.lineTo(-s * 0.19, s * 0.53);
   ctx.stroke();
   ctx.restore();
 };
@@ -6676,7 +15406,8 @@ Draw.prototype.hints = function (ctx, L, game) {
         var scr = this.unitRect(R, su, cols);
         var pw = Math.min(360, R.cell * 4.4);
         var cpl = Math.max(8, Math.floor((pw - 24) / 14));
-        var ph = 30 + Math.ceil(w.desc.length / cpl) * 17 + 8;
+        var wShort = w.short || w.desc;
+        var ph = 30 + Math.ceil(wShort.length / cpl) * 17 + 8;
         var px2 = Math.max(8, Math.min(W - pw - 8, scr.x + scr.w / 2 - pw / 2));
         var py2 = Math.max(L.safeTop + 4, scr.y - ph - 8);
         ctx.save();
@@ -6687,7 +15418,7 @@ Draw.prototype.hints = function (ctx, L, game) {
         ctx.lineWidth = 1.5;
         ctx.stroke();
         this.line(ctx, w.name, px2 + 12, py2 + 18, 20, '#f5d76a', 'left');
-        this.para(ctx, w.desc, px2 + 12, py2 + 34, pw - 24, 14, 'rgba(244,234,208,0.9)', 17);
+        this.para(ctx, wShort, px2 + 12, py2 + 34, pw - 24, 14, 'rgba(244,234,208,0.9)', 17);
         ctx.restore();
       }
     }
@@ -6715,13 +15446,120 @@ Draw.prototype.hints = function (ctx, L, game) {
   }
 };
 
+// 拖动时的攻击范围预览：以悬停格为圆心画圆，半径 = 这个单位的有效射程 + 半格（与 core 命中距离同口径）。
+// 原版 64/87 秒实机帧实测：枪的圆半径 135px = 2.5 格（射程 2 格 + 半格），圆内提亮约 +13%、圆边一道灰线；
+// 所有兵种与武将都画圆（含枪/矛这种直线穿透，用户 2026-12-20 裁决"所有武器攻击都呈现圆形范围"）。
+Draw.prototype.rangeRing = function (ctx, L, game) {
+  var d = game.drag, sel = game.selected, bt = game.battle, B, it, ext, cells, r, cx, cy, cr, pick;
+  if (!bt || bt.ended || game.overlay) return;
+  B = bt.boards[0];
+  it = null;
+  if (d && d.moved && d.cell >= 0) {
+    // 拖动中：按悬停落点预览（原逻辑）
+    pick = d;
+    it = pick.from === 'board' ? B.cellUnit[pick.idx] : B.bench[pick.idx];
+    // 2026-12-26 用户裁决：从棋盘武将某一格拖出只是单个名字字（会拆开武将），不显示整张武将的射程圆
+    if (pick.from === 'board' && it && it.kind === 'hero') return;
+    cells = hints.rangeCircle(bt, pick);
+    if (cells <= 0 && !hints.rangeRays(bt, pick)) return;
+    // 武将宽牌（2~3 格）落点从悬停格起横排/竖排铺开，攻击中心要跟着占格中点走
+    ext = it && it.kind === 'hero' ? Math.max(1, it.ext || 1) : 1;
+    r = layout.cellRect(L.board, pick.cell, layout.COLS);
+    cx = r.x + r.w / 2 + ((it && it.dir === 1) ? 0 : (ext - 1) * r.w / 2);
+    cy = r.y + r.h / 2 + ((it && it.dir === 1) ? (ext - 1) * r.h / 2 : 0);
+  } else if (!d && sel && sel.from === 'board') {
+    // 点击选中（未拖动）：也显示该兵种/武将的攻击范围；散字没有攻击范围（rangeCircle=0）
+    pick = sel;
+    it = B.cellUnit[sel.idx];
+    if (!it) return;
+    cells = hints.rangeCircle(bt, pick);
+    if (cells <= 0 && !hints.rangeRays(bt, pick)) return;
+    cr = this.unitRect(L.board, it, B.map.cols);
+    cx = cr.x + cr.w / 2;
+    cy = cr.y + cr.h / 2;
+  } else return;
+  // 2026-12-27 弩兵：贯穿棋盘的一横一竖高亮带（同行/同列不限格数）；
+  // 2026-12-28：补射 3 格（+半格 = 3.5 格）也画一个淡圆，让玩家知道放在哪里都能射
+  if (hints.rangeRays(bt, pick)) {
+    var RR = L.board, band = RR.cell * 0.94;
+    if (cells > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, cells * RR.cell, 0, TWO_PI);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(60,50,42,0.28)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(RR.x, cy - band / 2, RR.w, band);
+    ctx.fillRect(cx - band / 2, RR.y, band, RR.h);
+    ctx.strokeStyle = 'rgba(60,50,42,0.32)';
+    ctx.lineWidth = 2;
+    seg(ctx, RR.x, cy - band / 2, RR.x + RR.w, cy - band / 2);
+    seg(ctx, RR.x, cy + band / 2, RR.x + RR.w, cy + band / 2);
+    seg(ctx, cx - band / 2, RR.y, cx - band / 2, RR.y + RR.h);
+    seg(ctx, cx + band / 2, RR.y, cx + band / 2, RR.y + RR.h);
+    ctx.restore();
+    return;
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, cells * L.board.cell, 0, TWO_PI);
+  ctx.fillStyle = 'rgba(255,255,255,0.20)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(60,50,42,0.42)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.restore();
+};
+
 Draw.prototype.ghost = function (ctx, L, game) {
-  var d = game.drag;
+  var d = game.drag, B, it, ext, cw, ch, w, h, r, k, cur, hero, htier, hw, hh, ch2, kk;
   if (!d || !d.moved) return;
-  var it = d.from === 'board' ? game.battle.boards[0].cellUnit[d.idx] : game.battle.boards[0].bench[d.idx];
+  B = game.battle.boards[0];
+  it = d.from === 'board' ? B.cellUnit[d.idx] : B.bench[d.idx];
   if (!it) return;
-  var ext = it.ext || 1, cw = 84, ch = 104, w = it.dir === 1 ? cw : cw * ext, h = it.dir === 1 ? ch * ext : ch;
-  var r = { x: d.x - w / 2, y: d.y - h / 2, w: w, h: h };
+  // 2026-12-26 用户裁决：从武将宽牌上拖出只能一个字一个字地动，影子始终只画被拖的那一个字
+  //（悬停空地、其他单位、武将格或没悬停在棋盘格上都一样），所见即所得。
+  if (d.from === 'board' && it.kind === 'hero') {
+    hero = cfg.units.HEROES[it.hero];
+    var cols = B.map.cols, chIdx = -1, cells = [];
+    for (k = 0; k < (it.ext || 1); k++) cells.push(it.dir === 1 ? it.cell + k * cols : it.cell + k);
+    for (k = 0; k < cells.length; k++) if (cells[k] === d.idx) chIdx = k;
+    if (chIdx >= 0) {
+      ch2 = hero.name.charAt(chIdx);
+      cw = 84; ch = 104;
+      r = { x: d.x - cw / 2, y: d.y - ch / 2, w: cw, h: ch };
+      htier = heroTier(hero.quality);
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      rr(ctx, r.x, r.y, r.w, r.h, 8);
+      ctx.fillStyle = '#faf6ea';
+      ctx.fill();
+      ctx.strokeStyle = htier ? htier.main : GOLD;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      this.line(ctx, ch2, r.x + r.w / 2 - r.w * 0.09, r.y + r.h * 0.49, Math.round(r.h * 0.52), htier ? htier.dark : '#b8862a');
+      hw = r.w; hh = r.w;
+      kk = Math.max(7, Math.min(hw, hh) * 0.155);
+      ctx.beginPath();
+      ctx.arc(r.x + r.w - hw * 0.185, r.y + hh * 0.185, kk, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,247,218,0.97)';
+      ctx.fill();
+      ctx.strokeStyle = htier ? htier.main : '#a8731e';
+      ctx.lineWidth = Math.max(1.2, hw * 0.022);
+      ctx.stroke();
+      this.dyn(ctx, String(it.level), r.x + r.w - hw * 0.185, r.y + hh * 0.185, Math.max(9, Math.round(hw * 0.23)), htier ? htier.ink : '#6e3a0c', 'center');
+      ctx.restore();
+      return;
+    }
+  }
+  ext = it.ext || 1; cw = 84; ch = 104; w = it.dir === 1 ? cw : cw * ext; h = it.dir === 1 ? ch * ext : ch;
+  r = { x: d.x - w / 2, y: d.y - h / 2, w: w, h: h };
   ctx.save();
   ctx.globalAlpha = 0.88;
   rr(ctx, r.x, r.y, r.w, r.h, 8);
@@ -6734,11 +15572,770 @@ Draw.prototype.ghost = function (ctx, L, game) {
   ctx.restore();
 };
 
+// 2026-12-22 骑（定稿）：求敌人路径在“攻击圆（圆心=骑字格心，半径≈1.15格）”内的那一段弦。
+// 返回按敌人行进方向（入口→斗）排列的折线点 [[x,y],...]；找不到时返回 null。
+function qiClipSeg(ax, ay, bx, by, cx, cy, R) {
+  var dx = bx - ax, dy = by - ay, fx = ax - cx, fy = ay - cy;
+  var a = dx * dx + dy * dy, b = 2 * (fx * dx + fy * dy), c = fx * fx + fy * fy - R * R;
+  if (a < 1e-6) return null;
+  var disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  var sq = Math.sqrt(disc), t0 = (-b - sq) / (2 * a), t1 = (-b + sq) / (2 * a);
+  t0 = Math.max(0, t0); t1 = Math.min(1, t1);
+  if (t1 <= t0) return null;
+  return [t0, t1];
+}
+Draw.prototype.qiChord = function (game, an) {
+  var map = game && game.battle && game.battle.map, cols = map ? map.cols : 8, rows = map ? map.rows : 10;
+  var pts = map && map.paths ? map.paths[an.b || 0] : null, cell = strokeGeom.sourceCell(an), R = 1150;
+  if (!pts || pts.length < 2) return null;
+  var pieces = [], cur = null, i, r, ax, ay, bx, by, p0, p1, last;
+  for (i = 0; i + 1 < pts.length; i++) {
+    ax = pts[i][0]; ay = pts[i][1]; bx = pts[i + 1][0]; by = pts[i + 1][1];
+    r = qiClipSeg(ax, ay, bx, by, cell.x, cell.y, R);
+    if (!r) { cur = null; continue; }
+    p0 = [ax + (bx - ax) * r[0], ay + (by - ay) * r[0]];
+    p1 = [ax + (bx - ax) * r[1], ay + (by - ay) * r[1]];
+    if (!cur || r[0] > 0.001) { cur = []; pieces.push(cur); }
+    last = cur.length ? cur[cur.length - 1] : null;
+    if (!last || Math.abs(last[0] - p0[0]) + Math.abs(last[1] - p0[1]) > 1) cur.push(p0);
+    cur.push(p1);
+    if (r[1] < 0.999) cur = null;
+  }
+  if (!pieces.length) return null;
+  // 选离本次目标最近的那段弦（如果路径多次穿过攻击圆）
+  var best = null, bestD = 1e18, d, mx, my, j;
+  for (i = 0; i < pieces.length; i++) {
+    d = 1e18;
+    for (j = 0; j < pieces[i].length; j++) {
+      mx = pieces[i][j][0] - an.x2; my = pieces[i][j][1] - an.y2;
+      if (mx * mx + my * my < d) d = mx * mx + my * my;
+    }
+    if (d < bestD) { bestD = d; best = pieces[i]; }
+  }
+  // 骑（用户 2026-12-22 修正）：必须逆时针绕骑字格冲锋（从最远冲到最近）。
+  // 屏幕坐标 y 向下：底边从左向右是逆时针；用 (中点-圆心) × (路径方向) 判断，>0 为顺时针，需要反转。
+  if (best && best.length >= 2) {
+    var sx = 0, sy = 0, cnt = best.length;
+    for (i = 0; i < cnt; i++) { sx += best[i][0]; sy += best[i][1]; }
+    sx = sx / cnt - cell.x; sy = sy / cnt - cell.y;
+    var ddx = best[cnt - 1][0] - best[0][0], ddy = best[cnt - 1][1] - best[0][1];
+    if (sx * ddy - sy * ddx > 0) best.reverse();
+  }
+  return best;
+};
+// 在路径折线上按进度 p(0..1) 取点与切线方向（毫格坐标）
+function qiPointOn(pts, p) {
+  var i, d, total = 0, acc = 0, segLens = [];
+  for (i = 0; i + 1 < pts.length; i++) {
+    d = Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1]);
+    segLens.push(d); total += d;
+  }
+  if (total <= 0) return { x: pts[0][0], y: pts[0][1], ang: 0 };
+  acc = total * Math.max(0, Math.min(1, p));
+  for (i = 0; i < segLens.length; i++) {
+    if (acc <= segLens[i] || i === segLens.length - 1) {
+      var t = segLens[i] > 0 ? Math.min(1, acc / segLens[i]) : 0;
+      return {
+        x: pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+        y: pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+        ang: Math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0])
+      };
+    }
+    acc -= segLens[i];
+  }
+  return { x: pts[pts.length - 1][0], y: pts[pts.length - 1][1], ang: 0 };
+}
+// 画路径上的“马”字奔马 + 骑兵人形 + 朝前金尖长矛（与定稿效果图一致；同一系统行楷马字）
+Draw.prototype.drawQiRider = function (ctx, px, py, ang, cell, run, bounce) {
+  var g = this.g.get('马', Math.round(cell * 0.74), INK, null, 'troop');
+  var dir = Math.cos(ang) < 0 ? -1 : 1;
+  var sw = Math.sin(run * Math.PI * 22) * cell * 0.06;
+  ctx.save();
+  ctx.translate(px, py + bounce);
+  // 浅色底晕，把骑兵和路径/敌人分开
+  ctx.fillStyle = 'rgba(247,242,226,0.90)';
+  ctx.beginPath();
+  ctx.ellipse(0, -cell * 0.13, cell * 0.50, cell * 0.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.scale(dir, 1);
+  ctx.rotate(0.10);
+  // 速度线（身后）
+  ctx.strokeStyle = 'rgba(70,58,45,0.5)';
+  ctx.lineWidth = Math.max(2, cell * 0.028);
+  ctx.lineCap = 'round';
+  var q;
+  for (q = 0; q < 4; q++) {
+    ctx.beginPath();
+    ctx.moveTo(-cell * (0.46 + q * 0.06), -cell * (0.26 - q * 0.10));
+    ctx.lineTo(-cell * 0.26, -cell * (0.26 - q * 0.10));
+    ctx.stroke();
+  }
+  // 四条马腿（在“马”字下方，大跨步摆动）
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = Math.max(2.4, cell * 0.05);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-cell * 0.13, cell * 0.22); ctx.lineTo(-cell * 0.28 + sw, cell * 0.42); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-cell * 0.05, cell * 0.25); ctx.lineTo(-cell * 0.08 - sw, cell * 0.45); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cell * 0.10, cell * 0.23); ctx.lineTo(cell * 0.26 - sw, cell * 0.41); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cell * 0.16, cell * 0.20); ctx.lineTo(cell * 0.28 + sw * 0.8, cell * 0.40); ctx.stroke();
+  // 马尾两笔
+  ctx.beginPath(); ctx.moveTo(-cell * 0.19, -cell * 0.02); ctx.quadraticCurveTo(-cell * 0.34, -cell * 0.10 + sw * 0.4, -cell * 0.44, cell * 0.02); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-cell * 0.18, cell * 0.04); ctx.quadraticCurveTo(-cell * 0.30, cell * 0.08 + sw * 0.4, -cell * 0.36, cell * 0.16); ctx.stroke();
+  // “马”字本体（系统行楷缓存图）
+  ctx.drawImage(g.canvas, -cell * 0.37, -cell * 0.29, cell * 0.74, cell * 0.74);
+  // 鬃毛两笔
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = Math.max(2, cell * 0.035);
+  ctx.beginPath(); ctx.moveTo(cell * 0.10, -cell * 0.22); ctx.quadraticCurveTo(cell * 0.22, -cell * 0.32, cell * 0.34, -cell * 0.26); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cell * 0.18, -cell * 0.17); ctx.quadraticCurveTo(cell * 0.28, -cell * 0.25, cell * 0.38, -cell * 0.19); ctx.stroke();
+  // 金色鞍带
+  ctx.strokeStyle = animCfg.colors.gold;
+  ctx.lineWidth = Math.max(2.2, cell * 0.04);
+  ctx.beginPath(); ctx.moveTo(-cell * 0.22, -cell * 0.15); ctx.lineTo(cell * 0.12, -cell * 0.18); ctx.stroke();
+  // 骑兵人形：金盔头、前倾躯干、持矛双臂、跨马腿
+  ctx.fillStyle = INK;
+  ctx.beginPath(); ctx.arc(-cell * 0.01, -cell * 0.43, cell * 0.075, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = animCfg.colors.gold;
+  ctx.beginPath(); ctx.arc(-cell * 0.01, -cell * 0.43, cell * 0.075, -Math.PI, 0); ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(3, cell * 0.075);
+  ctx.beginPath(); ctx.moveTo(-cell * 0.07, -cell * 0.35); ctx.lineTo(cell * 0.03, -cell * 0.15); ctx.stroke();
+  ctx.lineWidth = Math.max(2.2, cell * 0.05);
+  ctx.beginPath(); ctx.moveTo(cell * 0.0, -cell * 0.31); ctx.lineTo(cell * 0.19, -cell * 0.28); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-cell * 0.04, -cell * 0.17); ctx.lineTo(cell * 0.10, -cell * 0.06); ctx.lineTo(cell * 0.07, cell * 0.04); ctx.stroke();
+  // 骑手长矛（指向冲锋前方，金尖）
+  ctx.lineWidth = Math.max(2.2, cell * 0.038);
+  ctx.beginPath(); ctx.moveTo(cell * 0.12, -cell * 0.33); ctx.lineTo(cell * 0.48, -cell * 0.26); ctx.stroke();
+  ctx.fillStyle = animCfg.colors.gold;
+  ctx.beginPath();
+  ctx.moveTo(cell * 0.61, -cell * 0.24);
+  ctx.lineTo(cell * 0.47, -cell * 0.30);
+  ctx.lineTo(cell * 0.48, -cell * 0.22);
+  ctx.closePath();
+  ctx.fill();
+  // 缰绳
+  ctx.strokeStyle = '#8a5a22';
+  ctx.lineWidth = Math.max(1.4, cell * 0.02);
+  ctx.beginPath(); ctx.moveTo(cell * 0.16, -cell * 0.29); ctx.quadraticCurveTo(cell * 0.34, -cell * 0.18, cell * 0.37, cell * 0.04); ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+};
+Draw.prototype.drawQiCharge = function (ctx, L, game, an, p, cell) {
+  var R = L.board, chord = this.qiChord(game, an), cellC = strokeGeom.sourceCell(an), pts, pos, i;
+  if (!chord || chord.length < 2) {
+    pts = [[cellC.x, cellC.y], [an.x2, an.y2]];
+  } else pts = chord;
+  var px0, py0, px1, py1;
+  // 路径弦淡金轨迹
+  ctx.save();
+  ctx.globalAlpha = 0.38;
+  ctx.strokeStyle = animCfg.colors.gold;
+  ctx.lineWidth = Math.max(3, cell * 0.07);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (i = 0; i < pts.length; i++) {
+    px0 = layout.px(R, pts[i][0]); py0 = layout.py(R, pts[i][1]);
+    if (i === 0) ctx.moveTo(px0, py0); else ctx.lineTo(px0, py0);
+  }
+  ctx.stroke();
+  ctx.restore();
+  pos = qiPointOn(pts, p);
+  var sx = layout.px(R, pos.x), sy = layout.py(R, pos.y);
+  // 起跑/沿途尘土
+  var dustA = Math.sin(Math.min(1, p * 1.15) * Math.PI) * 0.45;
+  ctx.save();
+  ctx.globalAlpha = dustA;
+  ctx.fillStyle = '#8c7b65';
+  ctx.beginPath();
+  ctx.ellipse(sx - cell * 0.30, sy + cell * 0.30, cell * 0.18, cell * 0.08, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(sx - cell * 0.50, sy + cell * 0.24, cell * 0.12, cell * 0.06, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  var bounce = Math.sin(p * Math.PI * 8) * cell * 0.055;
+  // 缩小到 0.78 倍并压在路径格内，避免骑兵向上盖住上一行“骑”字格
+  ctx.save();
+  ctx.translate(sx, sy + cell * 0.10);
+  ctx.scale(0.78, 0.78);
+  ctx.translate(-sx, -sy);
+  this.drawQiRider(ctx, sx, sy - cell * 0.02, pos.ang, cell, p, bounce);
+  ctx.restore();
+};
+
+// 2026-12-24 张飞 Lv5 雷蛇（每局仅一次）：照着已确认预览实现——
+// 0-520 卡面金光觉醒+蛇矛蓄电 → 400-760 落雷从蛇矛劈向路径入口 → 520-1480 蓝白电光雷蛇沿路径扫过
+// → 途经敌人爆闪 → 1480-1740 斗前爆闪、危急解除；之后仅状态显示本局已用（由常规 UI 表现）。
+Draw.prototype.drawThunderSnake = function (ctx, L, game, an, tt, s, cell) {
+  var R = L.board, pathW = an.path || [], i, k, pts = [], cum = [], total, map, dp, douX, douY;
+  if (!s || !s.show) {
+    // 结束后不再绘制（状态已用完，不常驻覆盖屏幕）
+    if (tt >= animCfg.timeline.thunderSnake.total) return;
+  }
+  if (pathW.length < 2) return;
+  for (i = 0; i < pathW.length; i++) pts.push([layout.px(R, pathW[i][0]), layout.py(R, pathW[i][1])]);
+  cum.push(0);
+  for (i = 1; i < pts.length; i++) {
+    var ddx = pts[i][0] - pts[i - 1][0], ddy = pts[i][1] - pts[i - 1][1];
+    cum.push(cum[i - 1] + Math.sqrt(ddx * ddx + ddy * ddy));
+  }
+  total = cum[cum.length - 1] || 1;
+  function pointAt(f) {
+    var d = Math.max(0, Math.min(1, f)) * total, j;
+    for (j = 1; j < pts.length; j++) {
+      if (d <= cum[j] || j === pts.length - 1) {
+        var segD = cum[j] - cum[j - 1] || 1, u = Math.max(0, Math.min(1, (d - cum[j - 1]) / segD));
+        return {
+          x: pts[j - 1][0] + (pts[j][0] - pts[j - 1][0]) * u,
+          y: pts[j - 1][1] + (pts[j][1] - pts[j - 1][1]) * u,
+          ang: Math.atan2(pts[j][1] - pts[j - 1][1], pts[j][0] - pts[j - 1][0])
+        };
+      }
+    }
+    return { x: pts[0][0], y: pts[0][1], ang: 0 };
+  }
+  function fracOfPoint(px, py) {
+    var best = 0, bestD = 1e18, j, ax, ay, bx, by, vx, vy, vlen, u, qx, qy, d2, f;
+    for (j = 1; j < pts.length; j++) {
+      ax = pts[j - 1][0]; ay = pts[j - 1][1]; bx = pts[j][0]; by = pts[j][1];
+      vx = bx - ax; vy = by - ay; vlen = vx * vx + vy * vy || 1;
+      u = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / vlen));
+      qx = ax + vx * u; qy = ay + vy * u;
+      d2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+      if (d2 < bestD) { bestD = d2; f = (cum[j - 1] + Math.sqrt(vlen) * u) / total; best = f; }
+    }
+    return best;
+  }
+  function drawPill(text, px, py, fs, bg, fg, border) {
+    var w = text.length * fs * 1.02 + fs * 0.9, h = fs * 1.62;
+    // 斗在棋盘右下角，提示气泡不能超出画面右缘（贴边时向内收）
+    if (px > W - w / 2 - 12) px = W - w / 2 - 12;
+    if (px < w / 2 + 12) px = w / 2 + 12;
+    ctx.save();
+    rr(ctx, px - w / 2, py - h / 2, w, h, h / 2);
+    ctx.fillStyle = bg; ctx.fill();
+    ctx.strokeStyle = border; ctx.lineWidth = Math.max(1.5, fs * 0.075); ctx.stroke();
+    ctx.font = 'bold ' + Math.round(fs) + 'px "STXingkai","Kaiti SC","KaiTi",serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = fg;
+    ctx.fillText(text, px, py + 1);
+    ctx.restore();
+  }
+  function lightning(x0, y0, x1, y1, seed, amp, alpha, lw) {
+    var segs = 9, ax, ay, bx, by, dx = x1 - x0, dy = y1 - y0, len = Math.sqrt(dx * dx + dy * dy) || 1;
+    var nx = -dy / len, ny = dx / len;
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(120,205,255,0.55)';
+    ctx.lineWidth = lw * 2.2;
+    ctx.beginPath();
+    for (i = 0; i <= segs; i++) {
+      var t = i / segs, off = Math.sin(i * 2.7 + seed) * amp * Math.sin(t * Math.PI);
+      ax = x0 + dx * t + nx * off; ay = y0 + dy * t + ny * off;
+      if (i === 0) ctx.moveTo(ax, ay); else ctx.lineTo(ax, ay);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#eaf7ff';
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (i = 0; i <= segs; i++) {
+      var t2 = i / segs, off2 = Math.sin(i * 2.7 + seed) * amp * Math.sin(t2 * Math.PI);
+      bx = x0 + dx * t2 + nx * off2; by = y0 + dy * t2 + ny * off2;
+      if (i === 0) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  var sx = layout.px(R, an.x1), sy = layout.py(R, an.y1);
+  // 卡面金光（Lv5 觉醒）
+  var cardA = Math.max(0, 1 - Math.max(0, tt - 900) / 500);
+  if (cardA > 0.02) {
+    ctx.save();
+    ctx.globalAlpha *= cardA * (0.55 + 0.25 * Math.abs(Math.sin(tt / 120)));
+    ctx.strokeStyle = '#f2c23e';
+    ctx.lineWidth = Math.max(3, cell * 0.085);
+    rr(ctx, sx - cell * 0.98, sy - cell * 0.48, cell * 1.96, cell * 0.96, cell * 0.14);
+    ctx.stroke();
+    ctx.restore();
+    // 蛇矛蓄电（卡面左上的电光折线）
+    if (tt < 700) {
+      ctx.save();
+      ctx.globalAlpha *= 0.85;
+      lightning(sx - cell * 0.75, sy + cell * 0.35, sx - cell * 0.35, sy - cell * 0.45, 1.7, cell * 0.12, 0.9, Math.max(1.6, cell * 0.032));
+      ctx.restore();
+    }
+  }
+  // 落雷：从蛇矛劈到路径入口（400-760ms）
+  if (tt >= 380 && tt < 800) {
+    var bA = Math.min(1, (tt - 380) / 80) * (1 - Math.max(0, Math.min(1, (tt - 640) / 160)));
+    if (bA > 0.02) {
+      var p0 = pointAt(0);
+      ctx.save();
+      ctx.globalAlpha *= bA;
+      lightning(sx - cell * 0.4, sy - cell * 0.3, p0.x, p0.y, 0.9, cell * 0.34, 1, Math.max(2.4, cell * 0.06));
+      lightning(sx - cell * 0.4, sy - cell * 0.3, p0.x, p0.y, 2.6, cell * 0.5, 0.55, Math.max(1.4, cell * 0.03));
+      ctx.fillStyle = 'rgba(210,240,255,0.75)';
+      circle(ctx, p0.x, p0.y, cell * (0.22 + 0.18 * Math.abs(Math.sin(tt / 40))));
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  // 雷蛇沿路径扫过（520-1480ms）
+  var sp = Math.max(0, Math.min(1, (tt - 520) / 960));
+  var ep = sp < 0.5 ? 2 * sp * sp : 1 - Math.pow(-2 * sp + 2, 2) / 2;
+  if (tt >= 520) {
+    // 路径底光（已扫过的部分）
+    ctx.save();
+    ctx.globalAlpha *= 0.24;
+    ctx.strokeStyle = '#7fd0ff';
+    ctx.lineWidth = Math.max(4, cell * 0.24);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (k = 0; k <= 24; k++) {
+      var qp = pointAt(ep * k / 24);
+      if (k === 0) ctx.moveTo(qp.x, qp.y); else ctx.lineTo(qp.x, qp.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (tt >= 520 && tt < 1500 && ep > 0.001 && ep < 1) {
+    var head = pointAt(ep), body = [], body2 = [], bn = 20;
+    for (k = 0; k < bn; k++) {
+      var bf = ep - k * 0.014;
+      if (bf < 0) break;
+      var bp = pointAt(bf);
+      var wa = Math.sin(tt / 55 + k * 0.95) * cell * 0.12 * Math.sin(Math.min(1, k / 5) * Math.PI * 0.5);
+      var perpX = -Math.sin(bp.ang), perpY = Math.cos(bp.ang);
+      body.push([bp.x + perpX * wa, bp.y + perpY * wa]);
+      body2.push([bp.x + perpX * wa * 0.4, bp.y + perpY * wa * 0.4]);
+    }
+    // 外层蓝光
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(90,180,255,0.35)';
+    ctx.lineWidth = Math.max(8, cell * 0.42);
+    ctx.beginPath();
+    for (k = 0; k < body.length; k++) { if (k === 0) ctx.moveTo(body[k][0], body[k][1]); else ctx.lineTo(body[k][0], body[k][1]); }
+    ctx.stroke();
+    // 中层青白蛇身
+    ctx.strokeStyle = 'rgba(170,230,255,0.88)';
+    ctx.lineWidth = Math.max(4.5, cell * 0.22);
+    ctx.beginPath();
+    for (k = 0; k < body.length; k++) { if (k === 0) ctx.moveTo(body[k][0], body[k][1]); else ctx.lineTo(body[k][0], body[k][1]); }
+    ctx.stroke();
+    // 内层白色电芯
+    ctx.strokeStyle = '#f4fbff';
+    ctx.lineWidth = Math.max(2, cell * 0.085);
+    ctx.beginPath();
+    for (k = 0; k < body2.length; k++) { if (k === 0) ctx.moveTo(body2[k][0], body2[k][1]); else ctx.lineTo(body2[k][0], body2[k][1]); }
+    ctx.stroke();
+    // 蛇头：发光核心 + 两侧电须 + 红眼
+    ctx.fillStyle = 'rgba(150,220,255,0.45)';
+    circle(ctx, head.x, head.y, cell * 0.30); ctx.fill();
+    ctx.fillStyle = '#f7fcff';
+    circle(ctx, head.x, head.y, cell * 0.16); ctx.fill();
+    ctx.strokeStyle = 'rgba(150,225,255,0.85)';
+    ctx.lineWidth = Math.max(1.5, cell * 0.035);
+    for (k = -1; k <= 1; k += 2) {
+      var ha = head.ang + k * 0.62;
+      ctx.beginPath();
+      ctx.moveTo(head.x, head.y);
+      ctx.lineTo(head.x + Math.cos(ha) * cell * 0.36, head.y + Math.sin(ha) * cell * 0.36);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ff5a3c';
+    for (k = -1; k <= 1; k += 2) {
+      var ea = head.ang + k * 0.4;
+      circle(ctx, head.x + Math.cos(ea) * cell * 0.1, head.y + Math.sin(ea) * cell * 0.1, Math.max(1.2, cell * 0.035));
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // 途经敌人：雷蛇扫到时爆闪（pts 是触发瞬间的位置快照）
+  if (an.pts && an.pts.length) {
+    for (i = 0; i < an.pts.length; i++) {
+      var ex = layout.px(R, an.pts[i][0]), ey = layout.py(R, an.pts[i][1]);
+      var ef = fracOfPoint(ex, ey);
+      var eu = ef < 0.5 ? Math.sqrt(ef / 2) : 1 - Math.sqrt((1 - ef) * 2) / 2;
+      var et = 520 + eu * 960;
+      var eb = tt - et;
+      if (eb < 0 || eb > 320) continue;
+      var ep2 = eb / 320, eal = 1 - ep2;
+      ctx.save();
+      ctx.globalAlpha *= eal;
+      ctx.strokeStyle = 'rgba(190,240,255,0.95)';
+      ctx.lineWidth = Math.max(2, cell * 0.055 * eal);
+      ctx.lineCap = 'round';
+      for (k = 0; k < 6; k++) {
+        var ba = k * Math.PI / 3 + 0.3;
+        ctx.beginPath();
+        ctx.moveTo(ex + Math.cos(ba) * cell * (0.1 + ep2 * 0.3), ey + Math.sin(ba) * cell * (0.1 + ep2 * 0.3));
+        ctx.lineTo(ex + Math.cos(ba) * cell * (0.32 + ep2 * 0.5), ey + Math.sin(ba) * cell * (0.32 + ep2 * 0.5));
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(230,250,255,' + (0.75 * eal) + ')';
+      circle(ctx, ex, ey, cell * (0.16 + 0.2 * ep2)); ctx.fill();
+      ctx.restore();
+    }
+  }
+  // 抵达斗前：爆闪 + 危急解除（1480-1740ms）
+  if (tt >= 1440) {
+    var fEnd = pointAt(1), fx2 = fEnd.x, fy2 = fEnd.y;
+    var fT = Math.max(0, Math.min(1, (tt - 1480) / 260));
+    if (fT < 1) {
+      ctx.save();
+      ctx.globalAlpha *= 1 - fT;
+      ctx.fillStyle = 'rgba(210,245,255,0.65)';
+      circle(ctx, fx2, fy2, cell * (0.3 + 1.1 * strokeGeom.easeOut(fT))); ctx.fill();
+      ctx.strokeStyle = '#f2c23e';
+      ctx.lineWidth = Math.max(2.5, cell * 0.08 * (1 - fT));
+      ctx.beginPath(); ctx.arc(fx2, fy2, cell * (0.4 + 1.3 * strokeGeom.easeOut(fT)), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  // 文字提示（UI 层，不算敌方状态显示）
+  map = game.battle.map; dp = map.dou[an.b];
+  douX = layout.px(R, dp[0]); douY = layout.py(R, dp[1]);
+  if (tt >= 120 && tt < 1400) {
+    drawPill('阿斗危急！', douX, douY - cell * 0.82, Math.max(14, cell * 0.27), 'rgba(142,30,24,0.92)', '#ffe9c9', 'rgba(255,214,170,0.9)');
+  }
+  if (tt >= 1500 && tt < 1740) {
+    drawPill('危机解除', douX, douY - cell * 0.82, Math.max(14, cell * 0.27), 'rgba(44,106,64,0.92)', '#eaffef', 'rgba(190,245,205,0.9)');
+  }
+  if (tt < 1150) {
+    drawPill('Lv5 · 丈八蛇矛觉醒', sx, sy - cell * 0.86, Math.max(12, cell * 0.22), 'rgba(74,50,16,0.9)', '#ffe6a8', 'rgba(255,214,120,0.9)');
+  }
+  if (tt >= 120 && tt < 1380) {
+    drawPill('雷蛇 · 本局仅限 1 次', sx, sy + cell * 0.86, Math.max(12, cell * 0.21), 'rgba(24,48,74,0.9)', '#d8f2ff', 'rgba(150,220,255,0.9)');
+  }
+};
+
+// v0.6.16 飞笔层：把 game.anims 中每条笔画幻化动画在「当前时刻」的月牙/飞笔/附着线/插地枪画出来。
+// 位置/角度/长度/透明度全部来自 stroke-geom 的纯函数（确定性），这里只做毫格→像素换算和画布调用。
+Draw.prototype.strokeShots = function (ctx, L, game) {
+  var list = game.anims, R = L.board, cell = R.cell, i, an, s, x, y, tx, ty, lenPx, kind, shape;
+  var haCfg, hm, tlB, cellB, bx0, by0, ppB, showArrow;
+  if (!list || !list.length) return;
+  for (i = 0; i < list.length; i++) {
+    an = list[i];
+    if (an.t < an.delay) continue;        // 多目标错开/齐射延迟未到先不画
+    var tt = an.t - an.delay;
+    kind = an.kind || 'peel';
+    s = strokeGeom.evalShot(an, tt);
+    haCfg = strokeGeom.heroAtkOf(kind);
+    hm = haCfg ? haCfg.motion : '';
+    // 2026-12-25 黄忠普攻（74 号设计图落地）：同原版一手 20 帧——完整两字卡静止不跃起、
+    // 卡左缘落日弓拉 V 弦、朝左射单箭、橙球爆 + 白烟，640ms 一轮（命中 470ms）。
+    if (an.heroId === 'huangzhong' && hm === 'bow') {
+      this.sk.drawHuangzhongAttack(ctx, an, tt, cell, R);
+      continue;
+    }
+    // 2026-12-23 v0.6.21 逐将普攻·弓（黄忠/黄祖）：90ms 待机 → 280ms 拉满 → 320ms 撒放 → 飞箭
+    if (hm === 'bow' && (s.phase === 'pull' || s.phase === 'release')) {
+      // 2026-12-27：持弓手位与待机武器同位（卡左缘），弦/箭不再画在两字牌正中间（马忠/黄祖普攻）
+      cellB = strokeGeom.heroHandOf(an);
+      bx0 = layout.px(R, cellB.x); by0 = layout.py(R, cellB.y);
+      ppB = 0; showArrow = false;
+      if (s.phase === 'pull') {
+        ppB = strokeGeom.easeOut((tt - 90) / (280 - 90));
+        showArrow = true;
+      } else {
+        ppB = 1 - strokeGeom.easeOut((tt - 280) / (320 - 280));
+      }
+      this.sk.drawBowString(ctx, bx0, by0, s.ang, cell * 0.66, ppB, showArrow, 1);
+      continue;
+    }
+    // 弓（定稿）：拉弯期/撒放期画墨弦 V 形 + 弦上墨箭（evalShot 不返回飞行物）
+    if (kind === 'bowWarp' && (s.phase === 'pull' || s.phase === 'release')) {
+      tlB = strokeGeom.timelineOf('bowWarp'); cellB = strokeGeom.sourceCell(an);
+      bx0 = layout.px(R, cellB.x); by0 = layout.py(R, cellB.y);
+      ppB = 0; showArrow = false;
+      if (s.phase === 'pull') {
+        ppB = strokeGeom.easeOut((tt - tlB.pullStart) / (tlB.pullEnd - tlB.pullStart));
+        showArrow = true;
+      } else {
+        ppB = 1 - strokeGeom.easeOut((tt - tlB.pullEnd) / (tlB.releaseEnd - tlB.pullEnd));
+      }
+      this.sk.drawBowString(ctx, bx0, by0, s.ang, cell, ppB, showArrow, 1);
+      continue;
+    }
+    // 骑（定稿）：字格内做骑马动画；路径上画“马+骑兵+长矛”沿攻击圆×路径弦冲锋
+    if (kind === 'attachedLine') {
+      if (s.phase === 'charge') this.drawQiCharge(ctx, L, game, an, s.p, cell);
+      continue;
+    }
+    // 2026-12-27 弩兵：飞行层只画飞出去的短直箭（轻弩）/削尖木桩（重弩）；弩身本身在 draw.nuTile 字格层画
+    if (kind === 'nuLight' || kind === 'nuHeavy') {
+      if (s.show) {
+        tx = layout.px(R, s.x) + Math.cos(s.ang) * (s.len / 1000 * cell);
+        ty = layout.py(R, s.y) + Math.sin(s.ang) * (s.len / 1000 * cell);
+        ctx.save();
+        if (kind === 'nuLight') this.sk.nuArrow(ctx, tx, ty, s.ang, cell);
+        else this.sk.nuLog(ctx, tx, ty, s.ang, cell, s.alpha);
+        ctx.restore();
+      }
+      continue;
+    }
+    if (kind === 'thunderSnake') {
+      // 2026-12-24 张飞 Lv5 雷蛇：从蛇矛劈到路径入口，蓝白雷蛇沿整条路径扫过（每局一次）
+      this.drawThunderSnake(ctx, L, game, an, tt, s, cell);
+      continue;
+    }
+    if (kind === 'qiangchurulong') {
+      // 2026-12-24 赵云专武·枪出如龙：形态短暂变化→枪尖变红/枪身变大/赵字刺出/火龙环绕→路径龙焰命中
+      this.drawQiangchuLong(ctx, s, an, cell, R);
+      continue;
+    }
+    if (!s.show) continue;
+    x = layout.px(R, s.x); y = layout.py(R, s.y);
+    tx = layout.px(R, an.x2); ty = layout.py(R, an.y2);
+    lenPx = s.len / 1000 * cell;
+    var sxPx = layout.px(R, an.x1), syPx = layout.py(R, an.y1);
+    // 2026-12-25 黄忠专项分镜（74 号设计图）：对天散射 18 支火箭 / 贯日箭蓄力巨箭，均按真实时钟绘制
+    if (kind === 'skyScatter') { this.sk.drawSkyScatter(ctx, s, cell, R, an); continue; }
+    if (kind === 'guanjian') { this.sk.drawGuanjian(ctx, s, cell, R, an); continue; }
+    if (HERO_SKILL_KINDS[kind]) {
+      // 2026-12-22 原版 12 将 + 2026-12-23 新设计 7 个独立技能分镜（同一字身、格宽硬约束）
+      // 2026-12-26 v3：多传牌面信息（an 与牌心像素 cx/cy），给 v3-skills.js 的新技能分镜用
+      this.sk.drawHeroSkill(ctx, kind, x, y, tx, ty, s, cell, sxPx, syPx, an,
+        an.cx !== undefined ? layout.px(R, an.cx) : NaN, an.cy !== undefined ? layout.py(R, an.cy) : NaN);
+      continue;
+    }
+    if (kind === 'morphSlash') {
+      // 刀：淡金→亮黄月牙斩痕只在源格朝目标一侧，无飞行物
+      this.sk.drawSlash(ctx, x, y, s.ang, s.r / 1000 * cell, s.slash, s.alpha);
+      continue;
+    }
+    if (hm === 'spinSweep' && s.phase === 'spin') {
+      if (an.heroId === 'guanyu') {
+        // 2026-12-24 关羽：绕卡旋转刀扫的绿金刀气（无黑色波浪条纹）；单骑激活时刀身冒红光+火花
+        var gyB = game.battle && game.battle.boards ? game.battle.boards[an.b] : null;
+        var gyU = gyB && gyB.cellUnit && an.c !== undefined ? gyB.cellUnit[an.c] : null;
+        if (gyU && gyU.cell !== an.c) gyU = null;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(s.ang);
+        ctx.lineCap = 'round';
+        ctx.globalAlpha *= 0.88 * (s.alpha || 1);
+        ctx.strokeStyle = 'rgba(86,200,120,0.82)';
+        ctx.lineWidth = Math.max(3, cell * 0.12);
+        ctx.beginPath(); ctx.arc(0, 0, cell * 1.0, -0.95, 0.15); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,224,130,0.85)';
+        ctx.lineWidth = Math.max(1.6, cell * 0.045);
+        ctx.beginPath(); ctx.arc(0, 0, cell * 1.05, -1.0, 0.05); ctx.stroke();
+        ctx.restore();
+        if (gyU && gyU.danqiTicks > 0) {
+          var gsx0 = x + Math.cos(s.ang) * lenPx * 0.25, gsy0 = y + Math.sin(s.ang) * lenPx * 0.25;
+          var gtx0 = x + Math.cos(s.ang) * lenPx * 0.98, gty0 = y + Math.sin(s.ang) * lenPx * 0.98;
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.globalAlpha *= 0.78;
+          ctx.strokeStyle = 'rgba(240,86,52,0.55)';
+          ctx.lineWidth = Math.max(4, cell * 0.13);
+          ctx.beginPath(); ctx.moveTo(gsx0, gsy0); ctx.lineTo(gtx0, gty0); ctx.stroke();
+          ctx.strokeStyle = 'rgba(255,190,120,0.85)';
+          ctx.lineWidth = Math.max(2.4, cell * 0.075);
+          ctx.beginPath(); ctx.moveTo(gsx0, gsy0); ctx.lineTo(gtx0, gty0); ctx.stroke();
+          // 确定性火花（按渲染时钟摆动）
+          for (var gsk = 0; gsk < 5; gsk++) {
+            var gsa2 = (game.time || 0) / 160 + gsk * 1.3;
+            var gxp = x + Math.cos(s.ang) * lenPx * (0.42 + 0.12 * gsk) + Math.cos(gsa2) * cell * 0.11;
+            var gyp = y + Math.sin(s.ang) * lenPx * (0.42 + 0.12 * gsk) + Math.sin(gsa2) * cell * 0.11;
+            ctx.fillStyle = 'rgba(255,150,80,' + (0.55 + 0.35 * Math.sin(gsa2 * 2)) + ')';
+            circle(ctx, gxp, gyp, Math.max(1.4, cell * (0.035 + 0.02 * (gsk % 2))));
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      } else {
+        // 其他横扫类普攻（关平）保留金色月牙拖尾
+        this.sk.drawSlash(ctx, x, y, s.ang, cell * 0.42, s.sweep || 0, s.alpha * 0.85);
+      }
+    } else if (hm === 'extendSweep' && s.phase === 'sweep') {
+      // 吕布方天画戟：伸长旋转横扫 + 月牙拖尾
+      this.sk.drawSlash(ctx, x, y, s.ang, cell * 0.45, s.sweep || 0, s.alpha * 0.85);
+    } else if (hm === 'bladeSlash' && s.phase === 'slash') {
+      // 吕蒙/黄盖：挥刀同帧出淡金月牙
+      this.sk.drawSlash(ctx, x, y, s.ang, cell * 0.4, s.slash || 0, s.alpha * 0.9);
+    } else if (hm === 'zySlash') {
+      // 2026-12-23 张翼/刘备：卡边长剑斜劈；挥斩期画金色龙形剑气 + 两道淡金剑影拖尾。
+      if (s.phase === 'slash' || s.phase === 'hit') {
+        this.sk.drawSwordDragon(ctx, x, y, s.startAng, s.ang, lenPx, tx, ty, cell, s.p || 0, s.alpha);
+        for (var zq = 2; zq >= 1; zq--) {
+          var zpv = strokeGeom.evalShot(an, Math.max(0, tt - zq * 55));
+          if (zpv && zpv.show && zpv.phase !== 'idle') {
+            this.sk.drawWeapon(ctx, an.shape || haCfg.shape || 'jian', layout.px(R, zpv.x), layout.py(R, zpv.y),
+              zpv.ang, zpv.len / 1000 * cell, { gold: true, alpha: zpv.alpha * 0.13 / zq, scale: zpv.scale, cell: cell, hero: true,
+                tone: heroStrokeTone(an) });
+          }
+        }
+      }
+    } else if (hm === 'swordQi') {
+      // 刘备（2026-12-23 二次修订，同张翼普攻）：右缘长剑竖直长出→后仰蓄势→竖劈金色剑气。
+      if (s.phase === 'grow' || s.phase === 'hold') {
+        this.sk.drawLeapWindup(ctx, x, y, s.ang, lenPx, s.alpha, s.p || 0);
+      } else if (s.phase === 'slash' || s.phase === 'hit') {
+        this.sk.drawSwordDragon(ctx, x, y, s.startAng, s.ang, lenPx, tx, ty, cell, s.p || 0, s.alpha);
+        // 剑影拖尾：取 60ms 前同一分镜状态，淡画一把旧角度的轩辕剑（剑身留在卡边，只强化挥斩感）
+        var pv = strokeGeom.evalShot(an, Math.max(0, tt - 60));
+        if (pv && pv.show && pv.phase !== 'idle') {
+          this.sk.drawWeapon(ctx, an.shape || haCfg.shape || 'xuanyuan', layout.px(R, pv.x), layout.py(R, pv.y),
+            pv.ang, pv.len / 1000 * cell, { gold: true, alpha: pv.alpha * 0.18, scale: pv.scale, cell: cell, hero: true,
+              tone: heroStrokeTone(an) });
+        }
+      }
+    } else if (hm === 'leapSlash') {
+      // 旧版大跃劈分镜（已不再用于刘备，保留给以后可能的技能/武将复用）。
+      if (s.phase === 'windup') {
+        this.sk.drawLeapWindup(ctx, x, y, s.ang, lenPx, s.alpha, s.p || 0);
+      } else if (s.phase === 'strike' || s.phase === 'hit') {
+        this.sk.drawLeapSlash(ctx, tx, ty, s.ang, cell, s.p || 0, s.alpha, s.phase);
+        pv = strokeGeom.evalShot(an, Math.max(0, tt - 70));
+        if (pv && pv.show && pv.phase !== 'idle') {
+          this.sk.drawWeapon(ctx, an.shape || haCfg.shape || 'xuanyuan', layout.px(R, pv.x), layout.py(R, pv.y),
+            pv.ang, pv.len / 1000 * cell, { gold: true, alpha: pv.alpha * 0.22, scale: pv.scale, cell: cell, hero: true });
+        }
+      }
+    }
+    if (kind === 'seed' && an.skill && s.phase === 'hit') {
+      // 马超虎头湛金枪技能：枪尖插地碎土/尘点（目标格心，确定性）
+      this.sk.drawImpact(ctx, tx, ty, cell * 0.32, s.p, 1 - s.p * 0.5);
+    }
+    if (kind === 'hammer' && s.phase === 'impact') {
+      this.sk.drawImpact(ctx, tx, ty, cell * 0.42, s.impact, 1);
+    }
+    if (hm === 'rapidThrust' && (s.phase === 'thrust' || s.phase === 'retract')) {
+      // 2026-12-24 赵云：频繁戳刺贯穿的银白枪线（贴着枪身从卡侧贯穿到枪尖）
+      ctx.save();
+      ctx.globalAlpha *= (s.phase === 'thrust' ? 0.85 : 0.42) * (s.alpha || 1);
+      ctx.lineCap = 'round';
+      var rdx = Math.cos(s.ang), rdy = Math.sin(s.ang);
+      ctx.strokeStyle = 'rgba(160,218,255,0.55)';
+      ctx.lineWidth = Math.max(3, cell * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(x + rdx * cell * 0.35, y + rdy * cell * 0.35);
+      ctx.lineTo(x + rdx * lenPx * 0.99, y + rdy * lenPx * 0.99);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(246,252,255,0.90)';
+      ctx.lineWidth = Math.max(1.4, cell * 0.028);
+      ctx.beginPath();
+      ctx.moveTo(x + rdx * cell * 0.45, y + rdy * cell * 0.45);
+      ctx.lineTo(x + rdx * lenPx * 0.985, y + rdy * lenPx * 0.985);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (hm === 'zhanbaThrust' && (s.phase === 'thrust' || s.phase === 'hold' || s.phase === 'retract')) {
+      // 2026-12-24 张飞：丈八蛇矛伸长直刺时的淡金气浪尾（贴着矛身，不遮住直柄与蛇刃）
+      ctx.save();
+      ctx.globalAlpha *= s.phase === 'thrust' ? 0.65 : 0.42;
+      ctx.strokeStyle = 'rgba(255,236,170,0.55)';
+      ctx.lineWidth = Math.max(3, cell * 0.09);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(s.ang) * lenPx * 0.22, y + Math.sin(s.ang) * lenPx * 0.22);
+      ctx.lineTo(x + Math.cos(s.ang) * lenPx * 0.98, y + Math.sin(s.ang) * lenPx * 0.98);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (hm === 'spinBeam') {
+      // 2026-12-25 用户确认设计图落地（马超普攻）：绕卡三层金弧 + 卡缘金焰贯穿枪束（命中 480ms，总 900ms）。
+      // 逐帧画法统一收在 stroke-draw.drawMcSpinBeam，与设计图同式；射程规则（2000 + REACH 500）不变。
+      this.sk.drawMcSpinBeam(ctx, x, y, cell, s.ang, tt, cell, R);
+      // 被贯穿的敌人爆出放射金环（480~780ms）；通用 ink/hitburst 已在 animHit 里对本动作跳过，避免叠两层
+      if (tt >= 480 && an.targets) {
+        var sbAge = tt - 480;
+        if (sbAge < 300) {
+          for (var sbi = 0; sbi < an.targets.length; sbi++) {
+            this.sk.mcHitBurst(ctx, layout.px(R, an.targets[sbi][0]), layout.py(R, an.targets[sbi][1]), sbAge / 300, sbi === 0 ? 1.05 : 0.95, cell);
+          }
+        }
+      }
+      continue;
+    }
+    if (hm === 'v3Reach') {
+      // 2026-12-26 v3「出手必达」：细杆从握点连到兵器尾端（本体不够长的部分由杆补）；
+      // 挥砍类（抡砸/斜劈/回卷/横扫）带一道品阶色细弧残影；直刺/横扫的尖端带一段亮线（贯穿感）。
+      var vHpx = layout.px(R, s.handX), vHpy = layout.py(R, s.handY);
+      var vTone = heroStrokeTone(an) || GOLD;
+      if (s.dual && s.dual.alpha > 0.01) {
+        // 吕蒙·双股剑：第二把先画（压在主剑下面），同样按实际装备的剑外观
+        this.sk.drawWeapon(ctx, an.shape || haCfg.shape || 'jian', layout.px(R, s.dual.x), layout.py(R, s.dual.y),
+          s.dual.ang, s.dual.len / 1000 * cell, { gold: true, alpha: s.dual.alpha * 0.85, scale: 1, cell: cell, hero: true, tone: vTone });
+      }
+      if (s.aFrom !== undefined && s.phase === 'thrust') {
+        ctx.save();
+        ctx.globalAlpha *= 0.5 * (s.alpha || 1);
+        ctx.strokeStyle = vTone;
+        ctx.lineWidth = Math.max(2, cell * 0.028);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(vHpx, vHpy, lenPx * 0.95, s.aFrom, s.ang, s.ang < s.aFrom);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (s.rod > 0) {
+        ctx.save();
+        ctx.globalAlpha *= Math.min(1, s.rod / 200) * 0.9 * (s.alpha || 1);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(58,44,28,0.85)';
+        ctx.lineWidth = Math.max(1.6, cell * animCfg.bounds.v3ShaftW / 1000 * 2.2);
+        ctx.beginPath();
+        ctx.moveTo(vHpx, vHpy);
+        ctx.lineTo(x + Math.cos(s.ang) * cell * 0.03, y + Math.sin(s.ang) * cell * 0.03);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(242,194,62,0.55)';
+        ctx.lineWidth = Math.max(1, cell * animCfg.bounds.v3ShaftW / 1000);
+        ctx.beginPath(); ctx.moveTo(vHpx, vHpy); ctx.lineTo(x, y); ctx.stroke();
+        ctx.restore();
+      }
+      if ((haCfg.pose === 'thrust' || !haCfg.pose || haCfg.pose === 'sweep') && (s.phase === 'thrust' || s.phase === 'hold')) {
+        ctx.save();
+        ctx.globalAlpha *= 0.7 * (s.alpha || 1);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#fff6d8';
+        ctx.lineWidth = Math.max(1.4, cell * 0.016);
+        var vTipPx = x + Math.cos(s.ang) * lenPx * 0.99, vTipPy = y + Math.sin(s.ang) * lenPx * 0.99;
+        ctx.beginPath();
+        ctx.moveTo(vTipPx - Math.cos(s.ang) * cell * 0.2, vTipPy - Math.sin(s.ang) * cell * 0.2);
+        ctx.lineTo(vTipPx, vTipPy);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (hm) {
+      // 逐将普攻：优先用生成事件时带入的专属轮廓，缺省再查配置
+      // 2026-12-23 v0.6.22：an.shape 已在生成时按实际装备武器的 look 决定；这里只兜底
+      shape = an.shape || haCfg.shape || an.cls || 'jian';
+    } else if (kind === 'muArrow') {
+      // 枪兵（定稿）：木旁化作连体直矛（无箭羽）；只有装备非枪系武器时才换轮廓
+      shape = (!an.cls || an.cls === 'qiang') ? 'spearline' : an.cls;
+    } else if (kind === 'attachedLine') {
+      shape = 'qi';
+    } else if (kind === 'bowWarp') {
+      shape = an.cls || 'gong';
+    } else if (kind === 'thrust') {
+      shape = an.cls || 'maopie';
+    } else {
+      shape = an.cls || (kind === 'hammer' ? 'chui' : 'jian');
+    }
+    this.sk.drawWeapon(ctx, shape, x, y, s.ang, lenPx, {
+      gold: !!an.gold, big: !!an.big, alpha: s.alpha, scale: s.scale, cell: cell, hero: !!an.hero,
+      tone: heroStrokeTone(an)
+    });
+  }
+};
+
 // 战斗特效
 Draw.prototype.fx = function (ctx, L, game) {
   var fx = game.fx, i, f, b, alpha, R = L.board, x1, y1, x2, y2;
   for (i = 0; i < fx.length; i++) {
     f = fx[i];
+    if (f.t < 0) continue;                 // 多支飞射物按 delay 错开出手前先不画
     alpha = 1 - f.t / f.dur;
     if (alpha <= 0) continue;
     x1 = f.x1 !== undefined ? layout.px(R, f.x1) : 0;
@@ -6748,54 +16345,237 @@ Draw.prototype.fx = function (ctx, L, game) {
     ctx.save();
     ctx.globalAlpha = alpha;
     if (f.k === 'thrust') {
-      ctx.strokeStyle = '#3a3a42';
-      ctx.lineWidth = 4;
-      var t = 1 - alpha, ex = x1 + (x2 - x1) * Math.min(1, t * 1.8), ey = y1 + (y2 - y1) * Math.min(1, t * 1.8);
-      seg(ctx, x1, y1, ex, ey);
-      ctx.fillStyle = 'rgba(240,230,200,0.8)';
-      circle(ctx, ex, ey, 4);
-      ctx.fill();
+      // 旧兜底（无兵种/武将来源的旧事件）：v0.6.16 起不再画蓝杆金枪成品，
+      // 改成受 bounds 限制的细墨箭/矛撇（长度 ≤0.55 格、线宽 ≤0.06 格）
+      var px = x2 - x1, py = y2 - y1, pang = Math.atan2(py, px), pt = 1 - alpha;
+      var pfly = Math.min(1, pt * 1.7);
+      var sx = x1 + px * pfly, sy = y1 + py * pfly;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(pang);
+      this.sk.drawWeapon(ctx, f.heavy ? 'maopie' : 'inkarrow', 0, 0, 0, R.cell * 0.55, { gold: false, cell: R.cell });
+      ctx.restore();
     } else if (f.k === 'proj') {
-      var px2 = x1 + (x2 - x1) * (1 - alpha), py2 = y1 + (y2 - y1) * (1 - alpha);
-      ctx.strokeStyle = '#4a3a2a';
-      ctx.lineWidth = 3;
-      seg(ctx, px2 - (x2 - x1) * 0.06, py2 - (y2 - y1) * 0.06, px2, py2);
-      ctx.fillStyle = '#2f2a25';
-      circle(ctx, px2, py2, 3.2);
-      ctx.fill();
-    } else if (f.k === 'slash') {
-      ctx.strokeStyle = 'rgba(200,60,40,0.8)';
-      ctx.lineWidth = 5;
+      // 弓：黑色毛笔箭（原版 74.5–115.7s 多帧：粗黑笔触箭杆 + 黑三角箭头 + 尾羽，弧线很小）
+      var t3 = 1 - alpha, arc = Math.sin(t3 * Math.PI) * R.cell * 0.08;
+      var px2 = x1 + (x2 - x1) * t3, py2 = y1 + (y2 - y1) * t3 + arc;
+      var adx = x2 - x1, ady = y2 - y1, alen = Math.sqrt(adx * adx + ady * ady) || 1;
+      var ux = adx / alen, uy = ady / alen;
+      var shaft = R.cell * (f.big ? 0.66 : 0.48);
+      ctx.strokeStyle = '#231d18';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(3, R.cell * (f.big ? 0.085 : 0.062));
+      seg(ctx, px2 - ux * shaft, py2 - uy * shaft, px2 - ux * shaft * 0.28, py2 - uy * shaft * 0.28);
+      ctx.lineWidth = Math.max(2.4, R.cell * (f.big ? 0.065 : 0.046));
+      seg(ctx, px2 - ux * shaft * 0.34, py2 - uy * shaft * 0.34, px2, py2);
+      // 箭头
+      ctx.fillStyle = '#1a1512';
       ctx.beginPath();
-      ctx.arc(x2, y2, R.cell * 0.32 * (1 - alpha * 0.4), -0.8, 1.4);
+      ctx.moveTo(px2 + ux * R.cell * 0.16, py2 + uy * R.cell * 0.16);
+      ctx.lineTo(px2 - uy * R.cell * 0.075 - ux * R.cell * 0.02, py2 + ux * R.cell * 0.075 - uy * R.cell * 0.02);
+      ctx.lineTo(px2 + uy * R.cell * 0.075 - ux * R.cell * 0.02, py2 - ux * R.cell * 0.075 - uy * R.cell * 0.02);
+      ctx.closePath();
+      ctx.fill();
+      // 尾羽（两笔短斜）
+      ctx.strokeStyle = 'rgba(60,48,36,0.75)';
+      ctx.lineWidth = 2;
+      seg(ctx, px2 - ux * shaft, py2 - uy * shaft, px2 - ux * (shaft + R.cell * 0.1) - uy * R.cell * 0.07, py2 - uy * (shaft + R.cell * 0.1) + ux * R.cell * 0.07);
+      seg(ctx, px2 - ux * shaft, py2 - uy * shaft, px2 - ux * (shaft + R.cell * 0.1) + uy * R.cell * 0.07, py2 - uy * (shaft + R.cell * 0.1) - ux * R.cell * 0.07);
+    } else if (f.k === 'slash') {
+      // 刀：墨色弯月刀光飞向目标（黑墨笔触系；刀兵出手帧在样例视频里没抽到，样式为推断，见 45 号文档）
+      var t4 = 1 - alpha, bfly = Math.min(1, t4 * 1.9);
+      var bx = x1 + (x2 - x1) * bfly, by = y1 + (y2 - y1) * bfly;
+      var ba = Math.atan2(y2 - y1, x2 - x1), br = R.cell * (f.big ? 0.72 : 0.52);
+      // 挥刀弧线残影（起手处一道深墨弧）
+      ctx.strokeStyle = 'rgba(40,34,28,' + (alpha * 0.55) + ')';
+      ctx.lineWidth = Math.max(3, R.cell * 0.07);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(x1, y1, R.cell * 0.5, ba - 0.75, ba + 0.75);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(ba);
+      ctx.fillStyle = '#231d18';
+      ctx.beginPath();
+      ctx.arc(0, 0, br, -1.05, 1.05);
+      ctx.arc(-br * 0.28, 0, br * 0.82, 1.0, -1.0, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(250,246,232,0.9)';
+      ctx.lineWidth = Math.max(2, R.cell * 0.05);
+      ctx.beginPath();
+      ctx.arc(0, 0, br * 0.9, -0.9, 0.9);
+      ctx.stroke();
+      ctx.restore();
+    } else if (f.k === 'smash') {
+      // 锤：铁锤从攻击者位置抡向目标砸下，落点出冲击环 + 碎土（推断：原版视频无锤兵）
+      var st3 = 1 - alpha, sw = Math.min(1, st3 * 1.6);
+      var hx = x1 + (x2 - x1) * sw, hy = y1 + (y2 - y1) * sw;
+      var hrot = -1.1 + st3 * 2.5, hs = R.cell * (f.big ? 0.34 : 0.29);
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(hrot);
+      ctx.strokeStyle = '#5a3e22';
+      ctx.lineWidth = Math.max(3, R.cell * 0.06);
+      ctx.lineCap = 'round';
+      seg(ctx, 0, 0, hs * 1.5, 0);
+      ctx.fillStyle = '#2f2a26';
+      ctx.strokeStyle = '#151210';
+      ctx.lineWidth = 2;
+      rr(ctx, -hs * 0.55, -hs * 0.62, hs * 1.05, hs * 1.24, hs * 0.22);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#c99a36';
+      rr(ctx, -hs * 0.1, -hs * 0.64, hs * 0.2, hs * 1.28, 2);
+      ctx.fill();
+      ctx.restore();
+      if (st3 > 0.55) {
+        var sm = (st3 - 0.55) / 0.45, dk;
+        ctx.strokeStyle = 'rgba(90,72,50,' + ((1 - sm) * 0.85) + ')';
+        ctx.lineWidth = Math.max(2, R.cell * 0.12 * (1 - sm));
+        circle(ctx, x2, y2, R.cell * 0.55 * sm);
+        ctx.stroke();
+        for (dk = 0; dk < 5; dk++) {
+          var da = dk * TWO_PI / 5 + 0.4;
+          ctx.fillStyle = 'rgba(110,92,66,' + ((1 - sm) * 0.65) + ')';
+          circle(ctx, x2 + Math.cos(da) * R.cell * 0.55 * sm, y2 + Math.sin(da) * R.cell * 0.55 * sm, R.cell * 0.09 * (1 - sm));
+          ctx.fill();
+        }
+      }
+    } else if (f.k === 'charge') {
+      // 骑：冲锋速度线 + 双层金色弧月斩（推断：原版视频未抽到骑兵出手帧）
+      var ct2 = 1 - alpha, qfly = Math.min(1, ct2 * 1.8);
+      var qx = x1 + (x2 - x1) * qfly, qy = y1 + (y2 - y1) * qfly;
+      var qa = Math.atan2(y2 - y1, x2 - x1), qr = R.cell * (f.big ? 0.58 : 0.46), qi;
+      ctx.strokeStyle = 'rgba(120,100,70,' + (alpha * 0.55) + ')';
+      ctx.lineWidth = 2.5;
+      for (qi = 0; qi < 3; qi++) {
+        var qo = (qi - 1) * R.cell * 0.16;
+        seg(ctx, x1 - Math.sin(qa) * qo - Math.cos(qa) * R.cell * 0.1, y1 + Math.cos(qa) * qo - Math.sin(qa) * R.cell * 0.1,
+                x1 - Math.sin(qa) * qo - Math.cos(qa) * R.cell * 0.55, y1 + Math.cos(qa) * qo - Math.sin(qa) * R.cell * 0.55);
+      }
+      ctx.strokeStyle = 'rgba(240,196,80,0.95)';
+      ctx.lineWidth = Math.max(4, R.cell * 0.11);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(qx, qy, qr, qa - 1.05, qa + 1.05);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,236,170,0.85)';
+      ctx.lineWidth = Math.max(2, R.cell * 0.05);
+      ctx.beginPath();
+      ctx.arc(qx, qy, qr * 0.72, qa - 0.85, qa + 0.85);
       ctx.stroke();
     } else if (f.k === 'swordfly') {
-      // 原版近战/主技能：黑色（或金色）长剑飞向目标 + 灰墨旋涡拖尾（32 文档事实 16）
+      // 剑：黑色（或金色）直剑飞向目标 + 灰墨旋涡拖尾（32 文档事实 16，保留）
       var t2 = 1 - alpha, fx2 = x1 + (x2 - x1) * Math.min(1, t2 * 1.6), fy2 = y1 + (y2 - y1) * Math.min(1, t2 * 1.6);
-      var ang = Math.atan2(y2 - y1, x2 - x1), sw = R.cell * (f.big ? 0.36 : 0.28);
+      var ang = Math.atan2(y2 - y1, x2 - x1), swd = R.cell * (f.big ? 0.44 : f.big === false ? 0.24 : 0.28) * (f.big ? 1.1 : 1);
       ctx.save();
       ctx.translate(fx2, fy2);
       ctx.rotate(ang);
       ctx.strokeStyle = f.gold ? '#d9a63c' : '#26211c';
       ctx.fillStyle = f.gold ? '#e3b34a' : '#26211c';
       ctx.lineWidth = 2;
-      // 剑身（尖朝前）
       ctx.beginPath();
-      ctx.moveTo(sw * 0.9, 0);
-      ctx.lineTo(0, -sw * 0.18);
-      ctx.lineTo(-sw * 0.7, -sw * 0.14);
-      ctx.lineTo(-sw * 0.7, sw * 0.14);
-      ctx.lineTo(0, sw * 0.18);
+      ctx.moveTo(swd * 0.9, 0);
+      ctx.lineTo(0, -swd * 0.18);
+      ctx.lineTo(-swd * 0.7, -swd * 0.14);
+      ctx.lineTo(-swd * 0.7, swd * 0.14);
+      ctx.lineTo(0, swd * 0.18);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      // 剑格与柄
+      seg(ctx, -swd * 0.68, -swd * 0.26, -swd * 0.68, swd * 0.26);
+      seg(ctx, -swd * 0.68, 0, -swd * 0.95, 0);
       ctx.restore();
-      // 灰墨旋涡：一段渐开的弧
       ctx.strokeStyle = 'rgba(110,100,90,0.5)';
       ctx.lineWidth = Math.max(2, R.cell * 0.07);
       ctx.beginPath();
       ctx.arc(x1 + (x2 - x1) * t2 * 0.8, y1 + (y2 - y1) * t2 * 0.8, R.cell * 0.3 * (0.4 + t2), ang + 1.2, ang + 2.6);
       ctx.stroke();
+    } else if (f.k === 'dizzy') {
+      // 2026-12-24：只留头顶转动的几颗小星星，不再画显眼的大晕圈（常驻眩晕由 draw.enemies 的满天星表示）
+      var dz = 1 - alpha, di;
+      for (di = 0; di < 3; di++) {
+        var dda = di * TWO_PI / 3 + dz * 6;
+        star(ctx, x2 + Math.cos(dda) * R.cell * 0.36, y2 - R.cell * 0.2 + Math.sin(dda) * R.cell * 0.12, R.cell * 0.095, '#ffe08a', '#d9a63c', '#8a621a', 1.2);
+      }
+    } else if (f.k === 'flame') {
+      // 古锭刀灼烧：目标身上三簇火舌（确定性，不用随机数）
+      var ft = 1 - alpha, fi;
+      for (fi = 0; fi < 3; fi++) {
+        var fxo = x2 + (fi - 1) * R.cell * 0.26, fh = R.cell * (0.5 + 0.14 * (fi % 2)) * (0.65 + ft * 0.5);
+        ctx.fillStyle = fi === 1 ? 'rgba(232,110,32,' + (alpha * 0.9) + ')' : 'rgba(240,164,48,' + (alpha * 0.82) + ')';
+        ctx.beginPath();
+        ctx.moveTo(fxo - R.cell * 0.1, y2 + R.cell * 0.18);
+        ctx.quadraticCurveTo(fxo - R.cell * 0.16, y2 + R.cell * 0.18 - fh * 0.5, fxo, y2 + R.cell * 0.18 - fh);
+        ctx.quadraticCurveTo(fxo + R.cell * 0.16, y2 + R.cell * 0.18 - fh * 0.5, fxo + R.cell * 0.1, y2 + R.cell * 0.18);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (f.k === 'hook') {
+      // 钩镰枪拖拽：虚线铁链 + 金色钩头
+      var ht = 1 - alpha, hk = Math.min(1, ht * 1.8);
+      var hx2 = x1 + (x2 - x1) * hk, hy2 = y1 + (y2 - y1) * hk;
+      var ha = Math.atan2(y2 - y1, x2 - x1);
+      ctx.strokeStyle = 'rgba(44,38,32,0.85)';
+      ctx.lineWidth = 3;
+      if (ctx.setLineDash) ctx.setLineDash([R.cell * 0.12, R.cell * 0.08]);
+      seg(ctx, x1, y1, hx2, hy2);
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.strokeStyle = '#d9a63c';
+      ctx.lineWidth = Math.max(3, R.cell * 0.075);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(hx2, hy2, R.cell * 0.16, ha + 2.2, ha + 4.4);
+      ctx.stroke();
+    } else if (f.k === 'hitburst') {
+      // 武器技能命中：金色放射溅射 + 亮点（原版长枪命中处金色爆点，z-qiang 103.6–104.0）
+      var hb = 1 - alpha, hb2;
+      ctx.strokeStyle = 'rgba(255,214,80,' + (alpha * 0.95) + ')';
+      ctx.lineWidth = Math.max(2, R.cell * 0.07 * alpha);
+      for (hb2 = 0; hb2 < 7; hb2++) {
+        var ga = hb2 * TWO_PI / 7 + 0.3, gr0 = R.cell * (0.12 + hb * 0.2), gr1 = R.cell * (0.36 + hb * 0.5) * (f.big ? 1.25 : 1);
+        seg(ctx, x2 + Math.cos(ga) * gr0, y2 + Math.sin(ga) * gr0, x2 + Math.cos(ga) * gr1, y2 + Math.sin(ga) * gr1);
+      }
+      ctx.fillStyle = 'rgba(255,226,130,' + (alpha * 0.85) + ')';
+      circle(ctx, x2, y2, R.cell * 0.16 * (0.6 + hb));
+      ctx.fill();
+    } else if (f.k === 'mcBurst') {
+      // 2026-12-25 马超专武·拒敌枪阵合击命中：设计图同款放射金环爆点（进度 0→1，280ms，自管透明度）
+      ctx.globalAlpha = 1;
+      this.sk.mcHitBurst(ctx, x2, y2, 1 - alpha, f.scale || 0.78, R.cell);
+    } else if (f.k === 'smokeRing') {
+      // 2026-12-24 关羽普攻：绕卡旋转命中时一圈很淡的柔边墨烟环（无黑色波浪条纹）
+      var skp = 1 - alpha, skr = R.cell * ((f.r0 || 0.6) + ((f.r1 || 1.72) - (f.r0 || 0.6)) * strokeGeom.easeOut(skp));
+      var ska = (f.maxA || 0.22) * alpha;
+      ctx.save();
+      if (ctx.createRadialGradient) {
+        var skg = ctx.createRadialGradient(x2, y2, skr * 0.45, x2, y2, skr);
+        skg.addColorStop(0, 'rgba(70,60,48,0)');
+        skg.addColorStop(0.62, 'rgba(70,60,48,' + (ska * 0.75) + ')');
+        skg.addColorStop(1, 'rgba(70,60,48,0)');
+        ctx.fillStyle = skg;
+        ctx.beginPath(); ctx.arc(x2, y2, skr, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(70,60,48,' + (ska * 0.5) + ')';
+        ctx.beginPath(); ctx.arc(x2, y2, skr, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    } else if (f.k === 'smoke') {
+      // 马超虎头湛金枪技能插地：白烟团（确定性圆团，向上散开；WD-102）
+      var smp = 1 - alpha, si, sxp, syp;
+      ctx.fillStyle = 'rgba(248,244,232,' + (alpha * 0.8) + ')';
+      for (si = 0; si < 5; si++) {
+        sxp = x2 + (si - 2) * R.cell * 0.12 + Math.sin(smp * 2.4 + si) * R.cell * 0.05;
+        syp = y2 - R.cell * (0.08 + smp * 0.42) - (si % 2) * R.cell * 0.08;
+        circle(ctx, sxp, syp, R.cell * (0.11 + (si % 3) * 0.03) * (0.6 + smp * 0.5));
+        ctx.fill();
+      }
+    } else if (f.k === 'star') {
+      // 黄星（插地命中反馈）
+      star(ctx, x2, y2, R.cell * (0.08 + 0.14 * (1 - alpha)), '#ffe08a', '#d9a63c', '#8a621a', 1.8);
     } else if (f.k === 'ink') {
       // 墨溅：中心团 + 几滴飞点（死亡大团，命中小团），固定图案不随机
       var ir = R.cell * (f.small ? 0.12 : 0.3) * (0.5 + alpha * 0.6);
@@ -6809,11 +16589,118 @@ Draw.prototype.fx = function (ctx, L, game) {
         circle(ctx, x2 + ir * 0.4, y2 + ir * 1.3, ir * 0.15);
         ctx.fill();
       }
+    } else if (f.k === 'nuWarm') {
+      // 2026-12-27 轻弩命中：少量暖色短星芒（80 号设计 drawInkBurst warm；280ms 自管透明度）
+      ctx.globalAlpha = 1;
+      var nwp = Math.min(1, f.t / f.dur), nwo = strokeGeom.easeOut(nwp), nwi;
+      ctx.strokeStyle = 'rgba(224,166,58,' + (0.85 * (1 - nwp)) + ')';
+      ctx.lineWidth = Math.max(1.5, R.cell * 0.03);
+      ctx.lineCap = 'round';
+      for (nwi = 0; nwi < 4; nwi++) {
+        var nwa = -Math.PI * 0.75 + nwi * Math.PI / 2;
+        var nwr1 = R.cell * (0.16 + 0.26 * nwo), nwr0 = nwr1 * 0.45;
+        seg(ctx, x2 + Math.cos(nwa) * nwr0, y2 + Math.sin(nwa) * nwr0, x2 + Math.cos(nwa) * nwr1, y2 + Math.sin(nwa) * nwr1);
+      }
+    } else if (f.k === 'nuWood') {
+      // 2026-12-27 重弩命中：木屑飞散（80 号设计 drawWoodChips；420ms 自管透明度）
+      ctx.globalAlpha = 1;
+      var nup = Math.min(1, f.t / f.dur), nwk = R.cell / 60, nws = f.seed || 0, nwj;
+      for (nwj = 0; nwj < 6; nwj++) {
+        var nwua = (nwj / 5 - 0.5) * 1.7 + ((nws + nwj) % 3 - 1) * 0.08;
+        var nwsp = (18 + (nwj % 3) * 9) * nup * nwk;
+        var nwpx = x2 + Math.cos(nwua) * nwsp;
+        var nwpy = y2 + Math.sin(nwua) * nwsp - 12 * nup * nup * nwk + 18 * nup * nwk;
+        var nwsz = (2.4 - (nwj % 2) * 0.7) * (1 - nup * 0.45) * nwk;
+        ctx.save();
+        ctx.translate(nwpx, nwpy); ctx.rotate(nwua * 2 + nwj);
+        ctx.fillStyle = 'rgba(154,110,62,' + (0.9 * (1 - nup * nup)) + ')';
+        ctx.fillRect(-nwsz * 1.6, -nwsz * 0.45, nwsz * 3.2, nwsz * 0.9);
+        ctx.restore();
+      }
     } else if (f.k === 'bun') {
       // 掉馒头：白馒头 + "+n" 从死亡点向下落（32 文档事实 17）
       var fall = (1 - alpha) * R.cell * 0.6;
       bread(ctx, x2, y2 + fall, R.cell * 0.16);
       this.dyn(ctx, '+' + (f.n || 1), x2 + R.cell * 0.34, y2 + fall, Math.round(R.cell * 0.22), '#241d16');
+    } else if (f.k === 'dig') {
+      // 2026-12-23 重做铲子挖地：举铲探入 → 下扎入土 → 压柄撬土（铲头兜起土块）→ 抽铲扬土，四段真实动作；
+      // 全部固定图案，无随机数。
+      var dcell = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS) : null;
+      var dcx = dcell ? dcell.x + dcell.w / 2 : x2, dcy = dcell ? dcell.y + dcell.h / 2 : y2;
+      var dCell = R.cell, dgp = Math.max(0, Math.min(1, f.t / f.dur));
+      var dox, doy, drot, dalpha = 1, dgP, dgC, dgK, dgA, dgD, dgR;
+      // 土坑：下扎后出现
+      if (dgp >= 0.30) {
+        dgP = Math.min(1, (dgp - 0.30) / 0.25);
+        ovalFill(ctx, dcx, dcy + dCell * 0.26, dCell * (0.20 + 0.10 * dgP), dCell * (0.055 + 0.035 * dgP), 'rgba(78,58,36,' + (0.42 * dgP) + ')');
+        ctx.strokeStyle = 'rgba(112,86,56,' + (0.65 * dgP) + ')';
+        ctx.lineWidth = Math.max(1.2, dCell * 0.035);
+        ctx.beginPath();
+        ctx.arc(dcx, dcy + dCell * 0.26, dCell * (0.20 + 0.10 * dgP), Math.PI * 0.12, Math.PI * 0.88);
+        ctx.stroke();
+      }
+      if (dgp < 0.26) {
+        // ① 抬铲探入：从右上举到格上方
+        dgP = dgp / 0.26;
+        dox = dcx + dCell * (0.34 - 0.14 * dgP); doy = dcy - dCell * (0.72 - 0.18 * dgP);
+        drot = -0.78 + 0.34 * dgP;
+      } else if (dgp < 0.46) {
+        // ② 下扎：铲头斜插入土
+        dgP = (dgp - 0.26) / 0.20;
+        dox = dcx + dCell * (0.20 - 0.10 * dgP); doy = dcy - dCell * (0.54 - 0.42 * dgP);
+        drot = -0.44 + 0.56 * dgP;
+      } else if (dgp < 0.72) {
+        // ③ 压柄撬土：以入土点为轴，手柄向后压，铲头兜起一块土
+        dgP = (dgp - 0.46) / 0.26;
+        dgP = 1 - (1 - dgP) * (1 - dgP);
+        dox = dcx + dCell * (0.10 - 0.08 * dgP); doy = dcy + dCell * (-0.12 - 0.10 * dgP);
+        drot = 0.12 - 0.62 * dgP;
+        // 被铲头兜起的土块
+        dgC = Math.sin(dgP * Math.PI) * 0.9 + 0.1;
+        ovalFill(ctx, dox - dCell * 0.05, doy + dCell * 0.24, dCell * 0.15 * dgC, dCell * 0.10 * dgC, 'rgba(112,82,48,' + (0.95 * dgP) + ')');
+        ovalFill(ctx, dox - dCell * 0.09, doy + dCell * 0.21, dCell * 0.06 * dgC, dCell * 0.035 * dgC, 'rgba(168,130,84,0.9)');
+      } else {
+        // ④ 抽铲扬土：铲子向右上收起，土块散落
+        dgP = (dgp - 0.72) / 0.28;
+        dox = dcx + dCell * (0.02 + 0.34 * dgP); doy = dcy + dCell * (-0.22 - 0.34 * dgP);
+        drot = -0.50 - 0.35 * dgP;
+        dalpha = 1 - dgP * 0.75;
+      }
+      // 动作弧线（挥铲轨迹，增强“真的在铲”的感觉）
+      if (dgp >= 0.02 && dgp < 0.70) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(242,207,106,' + (0.55 * (1 - Math.max(0, dgp - 0.46) / 0.24)) + ')';
+        ctx.lineWidth = Math.max(1.4, dCell * 0.035);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(dcx + dCell * 0.06, dcy - dCell * 0.22, dCell * 0.44, -Math.PI * 0.95 + dgp * 2.2, -Math.PI * 0.52 + dgp * 2.2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.globalAlpha = dalpha;
+      ctx.translate(dox, doy);
+      ctx.rotate(drot);
+      this.shovelIcon(ctx, 0, 0, dCell * 0.58);
+      ctx.restore();
+      // 泥土飞溅：入土后从坑口向两侧上方抛出，按固定角度/距离做抛物线
+      if (dgp >= 0.40) {
+        dgP = Math.min(1, (dgp - 0.40) / 0.60); dgC = 1 - dgP;
+        ctx.fillStyle = 'rgba(112,86,56,' + (0.9 * dgC) + ')';
+        for (dgK = 0; dgK < 7; dgK++) {
+          dgA = -Math.PI * 0.5 + (dgK - 3) * 0.36;
+          dgD = dCell * (0.14 + 0.58 * dgP);
+          dgR = Math.max(1.2, dCell * 0.07 * (0.4 + 0.6 * dgC));
+          circle(ctx, dcx + Math.cos(dgA) * dgD, dcy + dCell * 0.20 + Math.sin(dgA) * dgD + dCell * 0.62 * dgP * dgP, dgR);
+          ctx.fill();
+        }
+        // 扬起的细尘
+        ctx.strokeStyle = 'rgba(150,120,84,' + (0.55 * dgC) + ')';
+        ctx.lineWidth = Math.max(1, dCell * 0.03);
+        ctx.beginPath();
+        ctx.arc(dcx, dcy + dCell * 0.26, dCell * (0.22 + 0.30 * dgP), Math.PI * 0.85, Math.PI * 1.15);
+        ctx.stroke();
+      }
     } else if (f.k === 'glow') {
       // 合成格短暂黄底高亮（原版 atk_seq 84.25–84.42s，33 文档事实 6）
       var gc = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS) : null;
@@ -6859,14 +16746,24 @@ Draw.prototype.fx = function (ctx, L, game) {
       ctx.fill();
       ctx.restore();
     } else if (f.k === 'herotext') {
-      // "合成武将"黄字大标：压在合成行上、粗深色描边（原版 atk_seq，33 文档事实 6）
+      // "合成武将"黄字大标（原版 z-banner 84.4–84.6 放大帧）：一道横向金黄笔刷底从左扫开，
+      // 上面压黄字 + 深金描边；不再画放射线（放射线是 0.6.8 的自由发挥，原版帧里没有）。
       var tc = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS) : null;
       var tx2 = tc ? tc.x + tc.w / 2 : x2, ty2 = tc ? tc.y + tc.h / 2 : y2;
-      var pop = f.t < 120 ? 0.72 + 0.28 * (f.t / 120) : 1;
+      var hprog = Math.min(1, f.t / 170), pop = f.t < 140 ? 0.74 + 0.26 * (f.t / 140) : 1;
+      var bw = R.cell * 3.7 * (0.45 + 0.55 * hprog), bh = R.cell * 0.78;
       ctx.save();
+      var bg = ctx.createLinearGradient(tx2 - bw / 2, 0, tx2 + bw / 2, 0);
+      bg.addColorStop(0, 'rgba(255,214,74,0)');
+      bg.addColorStop(0.12, 'rgba(255,214,74,' + (0.88 * alpha) + ')');
+      bg.addColorStop(0.72, 'rgba(255,204,58,' + (0.92 * alpha) + ')');
+      bg.addColorStop(1, 'rgba(255,214,74,0)');
+      ctx.fillStyle = bg;
+      rr(ctx, tx2 - bw / 2, ty2 - bh * 0.42, bw, bh * 0.84, bh * 0.42);
+      ctx.fill();
       ctx.translate(tx2, ty2);
       ctx.scale(pop, pop);
-      this.line(ctx, f.text || '合成武将', 0, 0, Math.round(R.cell * 0.56), '#ffd94a', 'center', '#3a2408', 'brush', 0.24);
+      this.line(ctx, f.text || '合成武将', 0, 0, Math.round(R.cell * 0.56), '#ffd94a', 'center', '#6a3c08', 'brush', 0.26);
       ctx.restore();
     } else if (f.k === 'spark') {
       var k, a2, rr2;
@@ -6877,6 +16774,25 @@ Draw.prototype.fx = function (ctx, L, game) {
         rr2 = R.cell * 0.2 * (1 - alpha);
         seg(ctx, x2, y2, x2 + Math.cos(a2) * rr2, y2 + Math.sin(a2) * rr2);
       }
+    } else if (f.k === 'firepath') {
+      // 2026-12-26 v3 铁胎弓·火龙：路径上留一段火（每秒灼烧由规则层结算，这里只画低干扰火苗，不写文字）
+      var fpT = game.time || 0, fpi, fpn = 5, fpa = Math.min(1, f.t / 180) * (f.t > f.dur - 450 ? Math.max(0, (f.dur - f.t) / 450) : 1);
+      for (fpi = 0; fpi < fpn; fpi++) {
+        var fpq = (fpi + 0.5) / fpn, fpx = x1 + (x2 - x1) * fpq, fpy = y1 + (y2 - y1) * fpq;
+        var fpr = R.cell * 0.085 * (0.85 + 0.3 * Math.sin(fpT / 110 + fpi * 2.1));
+        ctx.save();
+        ctx.globalAlpha = fpa * (0.7 + 0.2 * Math.sin(fpT / 140 + fpi * 1.7));
+        ctx.fillStyle = 'rgba(232,96,40,0.9)';
+        ctx.beginPath();
+        ctx.moveTo(fpx, fpy - fpr * 2.0);
+        ctx.quadraticCurveTo(fpx + fpr, fpy - fpr * 0.4, fpx + fpr * 0.55, fpy + fpr * 0.5);
+        ctx.quadraticCurveTo(fpx, fpy + fpr * 0.9, fpx - fpr * 0.55, fpy + fpr * 0.5);
+        ctx.quadraticCurveTo(fpx - fpr, fpy - fpr * 0.4, fpx, fpy - fpr * 2.0);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,206,110,0.9)';
+        ctx.beginPath(); ctx.ellipse(fpx, fpy + fpr * 0.1, fpr * 0.36, fpr * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
     } else if (f.k === 'ring') {
       var cr = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS) : null;
       var cx = cr ? cr.x + cr.w / 2 : x2, cy = cr ? cr.y + cr.h / 2 : y2;
@@ -6884,11 +16800,80 @@ Draw.prototype.fx = function (ctx, L, game) {
       ctx.lineWidth = 3;
       circle(ctx, cx, cy, (cr ? cr.w : R.cell) * 0.55 * (0.5 + (1 - alpha)));
       ctx.stroke();
+    } else if (f.k === 'levelup') {
+      // 第 10 条：升级金色上升光柱 + 星点，从格底冲上来
+      var lr = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS) : null;
+      var lx = lr ? lr.x + lr.w / 2 : x2, ly = lr ? lr.y + lr.h : y2;
+      var rise = (1 - alpha) * R.cell * 1.4;
+      var lg = ctx.createLinearGradient(0, ly, 0, ly - R.cell * 1.6);
+      lg.addColorStop(0, 'rgba(255,214,90,' + (alpha * 0.55) + ')');
+      lg.addColorStop(1, 'rgba(255,214,90,0)');
+      ctx.fillStyle = lg;
+      rr(ctx, lx - R.cell * 0.22, ly - R.cell * 1.6 - rise, R.cell * 0.44, R.cell * 1.6, R.cell * 0.2);
+      ctx.fill();
+      var sp, sa;
+      for (sp = 0; sp < 4; sp++) {
+        sa = sp * TWO_PI / 4 + (1 - alpha) * 2;
+        ctx.fillStyle = 'rgba(255,226,130,' + alpha + ')';
+        circle(ctx, lx + Math.cos(sa) * R.cell * 0.3, ly - R.cell * 0.6 - rise + Math.sin(sa) * R.cell * 0.2, R.cell * 0.06 * alpha);
+        ctx.fill();
+      }
+    } else if (f.k === 'rays') {
+      // 2026-12-21 第 10 条：练兵升级与兵种同名合成也放金色放射光束，和合成武将的放射光统一
+      var rr0 = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS) : null;
+      var rcx = rr0 ? rr0.x + rr0.w / 2 : x2, rcy = rr0 ? rr0.y + rr0.h / 2 : y2;
+      var r0 = R.cell * (0.45 + (1 - alpha) * 0.45), r1 = R.cell * (1.35 - alpha * 0.35), ray, ra;
+      ctx.strokeStyle = f.color || ('rgba(255,214,74,' + (alpha * 0.85) + ')');
+      ctx.lineWidth = Math.max(3, R.cell * 0.085);
+      for (ray = 0; ray < 10; ray++) {
+        ra = ray * TWO_PI / 10 + (1 - alpha) * 0.3;
+        seg(ctx, rcx + Math.cos(ra) * r0, rcy + Math.sin(ra) * r0, rcx + Math.cos(ra) * r1, rcy + Math.sin(ra) * r1);
+      }
     } else if (f.k === 'text') {
       var tx = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS).x + R.cell / 2 : x2, ty = f.c !== undefined ? layout.cellRect(R, f.c, layout.COLS).y : y2;
       this.dyn(ctx, f.text, tx, ty - 24 * (1 - alpha), f.size || 22, f.color || GOLD);
     } else if (f.k === 'dmg') {
       this.dyn(ctx, String(f.n), x2 + (f.seed || 0) * 12, y2 - 18 * (1 - alpha), f.size || 18, f.boss ? '#8a2a20' : '#4a3a2a');
+    } else if (f.k === 'slowField') {
+      // 2026-12-23 刘备·仁德全场减速：棋盘矩形内低透明度蓝染 + 从源格向全场扩散的波纹。
+      // 注意 fx 画在单位/敌人之上，所以底色透明度压得很低，只做「全场被仁德覆盖」的氛围，不遮字。
+      var sfCols = game.battle && game.battle.map ? game.battle.map.cols : 8;
+      var sfRows = game.battle && game.battle.map ? game.battle.map.rows : 10;
+      var sfW = R.cell * sfCols, sfH = R.cell * sfRows;
+      var sfQ = 1 - alpha;                         // 0 → 1 扩散进度
+      var sfRamp = Math.min(1, sfQ * 8 + 0.15) * alpha; // 快速起、尾部随 alpha 淡出
+      var sfI, sfR, sfX, sfY;
+      ctx.save();
+      // 用 moveTo/lineTo 拼矩形再 clip（StubCtx 没有 rect，保持界面测试可跑）
+      ctx.beginPath();
+      ctx.moveTo(R.x, R.y);
+      ctx.lineTo(R.x + sfW, R.y);
+      ctx.lineTo(R.x + sfW, R.y + sfH);
+      ctx.lineTo(R.x, R.y + sfH);
+      ctx.closePath();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(74,127,181,' + (0.11 * sfRamp) + ')';
+      ctx.fillRect(R.x, R.y, sfW, sfH);
+      // 三道从源格扩散到全场的蓝色波纹
+      for (sfI = 0; sfI < 3; sfI++) {
+        sfR = (0.6 + sfQ * 12.5 - sfI * 0.7) * R.cell;
+        if (sfR <= 0) continue;
+        ctx.strokeStyle = 'rgba(120,180,235,' + (0.42 * sfRamp * (1 - sfI * 0.18)) + ')';
+        ctx.lineWidth = Math.max(2, R.cell * (0.055 - sfI * 0.010) * (1 - sfQ * 0.6));
+        circle(ctx, x1, y1, sfR);
+        ctx.stroke();
+      }
+      // 八颗固定位置的冰蓝碎光，随扩散缓慢上浮（确定性，不用随机数）
+      for (sfI = 0; sfI < 8; sfI++) {
+        sfX = R.x + sfW * ((sfI * 0.37 + 0.11) % 1);
+        sfY = R.y + sfH * ((sfI * 0.61 + 0.08) % 1) - sfQ * R.cell * 0.6;
+        ctx.fillStyle = 'rgba(170,220,255,' + (0.55 * sfRamp) + ')';
+        circle(ctx, sfX, sfY, Math.max(1.5, R.cell * 0.045 * (1 - sfQ * 0.5)));
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (f.k === 'enemyFx') {
+      this.enemyFx(ctx, R, f, alpha, x1, y1, x2, y2);
     } else if (f.k === 'area') {
       ctx.fillStyle = f.color || 'rgba(200,150,50,0.2)';
       circle(ctx, x2, y2, R.cell * 1.4 * (0.6 + (1 - alpha) * 0.6));
@@ -6901,6 +16886,628 @@ Draw.prototype.fx = function (ctx, L, game) {
   }
 };
 
+// 2026-12-28（WD-174）守关将技能飞行轨迹（参考英雄联盟邪恶小法师 R：慢速飞行、拖尾明显、命中才炸开）。
+//   p = 0..1 飞行进度；曲线弧度/拖尾/弹头图形每个技能都不一样，全部固定公式、不用随机数。
+Draw.prototype.enemyProjectile = function (ctx, R, kind, x1, y1, x2, y2, p, alpha, f) {
+  var cell = R.cell, i, t, pos, ang, dx = x2 - x1, dy = y2 - y1, dist = Math.sqrt(dx * dx + dy * dy) || 1;
+  var nx = -dy / dist, ny = dx / dist;
+  // WD-175：魅惑参考九尾妖狐 E，几乎直线飞；击晕参考剑魔第三段 Q，高高跃起再砸下
+  var arcPct = kind === 'xuanyun' ? 0.95 : kind === 'meihuo' ? 0.24 : kind === 'fengyin' ? 0.58 : kind === 'fuhuo' ? 0.50 : kind === 'qixi' ? 0.46 : kind === 'suoge' ? 0.36 : kind === 'shibing' ? 0.28 : kind === 'yaji' ? 0.36 : 0.26;
+  var arcH = cell * arcPct;
+  function at (q) {
+    q = Math.max(0, Math.min(1, q));
+    var arc = Math.sin(Math.PI * q) * arcH;
+    return { x: x1 + dx * q + nx * arc, y: y1 + dy * q + ny * arc };
+  }
+  ang = Math.atan2(dy, dx);
+  // 拖尾：沿轨迹从弹头往身后取 6 个点，随技能换形状/颜色（先画尾，再画弹头）
+  for (i = 6; i >= 1; i--) {
+    t = p - i * 0.045;
+    if (t <= 0) continue;
+    pos = at(t);
+    var ta = alpha * (1 - i / 7.5);
+    ctx.save();
+    if (kind === 'meihuo') {
+      // 九尾 E：弹头后跟着一串小桃心 + 花瓣
+      var mhs = cell * (0.075 - i * 0.007);
+      ctx.fillStyle = 'rgba(244,132,172,' + (ta * 0.85) + ')';
+      circle(ctx, pos.x - mhs * 0.45, pos.y - mhs * 0.35, mhs * 0.52); ctx.fill();
+      circle(ctx, pos.x + mhs * 0.45, pos.y - mhs * 0.35, mhs * 0.52); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(pos.x - mhs * 0.94, pos.y - mhs * 0.12); ctx.lineTo(pos.x, pos.y + mhs * 0.88); ctx.lineTo(pos.x + mhs * 0.94, pos.y - mhs * 0.12); ctx.closePath(); ctx.fill();
+    } else if (kind === 'shibing') {
+      ctx.fillStyle = 'rgba(116,24,24,' + (ta * 0.85) + ')';
+      circle(ctx, pos.x, pos.y, Math.max(1.2, cell * 0.065 * (1 - i * 0.08))); ctx.fill();
+    } else if (kind === 'suoge') {
+      ctx.strokeStyle = 'rgba(150,164,184,' + (ta * 0.9) + ')';
+      ctx.lineWidth = Math.max(1.2, cell * 0.045);
+      ctx.beginPath(); ctx.ellipse(pos.x, pos.y, cell * 0.06, cell * 0.032, ang + 0.3, 0, TWO_PI); ctx.stroke();
+    } else if (kind === 'fengyin') {
+      ctx.fillStyle = 'rgba(238,232,214,' + (ta * 0.75) + ')';
+      ctx.save(); ctx.translate(pos.x, pos.y); ctx.rotate(i * 0.5);
+      rr(ctx, -cell * 0.04, -cell * 0.07, cell * 0.08, cell * 0.14, 1); ctx.fill(); ctx.restore();
+    } else if (kind === 'fuhuo') {
+      ctx.fillStyle = 'rgba(140,180,130,' + (ta * 0.55) + ')';
+      circle(ctx, pos.x + Math.sin(i * 1.9) * cell * 0.06, pos.y - i * cell * 0.012, Math.max(1.2, cell * 0.055 * (1 - i * 0.08))); ctx.fill();
+    } else if (kind === 'qixi' || kind === 'tieji') {
+      ctx.fillStyle = 'rgba(120,110,96,' + (ta * 0.45) + ')';
+      circle(ctx, pos.x, pos.y, cell * 0.055 * (1 - i * 0.06)); ctx.fill();
+    } else if (kind === 'huoqong') {
+      ctx.fillStyle = 'rgba(232,104,36,' + (ta * 0.8) + ')';
+      circle(ctx, pos.x, pos.y, Math.max(1.2, cell * 0.075 * (1 - i * 0.07))); ctx.fill();
+    } else if (kind === 'xuanyun') {
+      // 剑魔 Q3 跃斩：暗红 + 金边剑气拖尾
+      ctx.strokeStyle = (i % 2 ? 'rgba(150,38,32,' : 'rgba(240,196,88,') + (ta * 0.8) + ')';
+      ctx.lineWidth = Math.max(1.4, cell * 0.055 * (1 - i * 0.06));
+      ctx.lineCap = 'round';
+      seg(ctx, pos.x, pos.y, pos.x - Math.cos(ang) * cell * 0.26, pos.y - Math.sin(ang) * cell * 0.26);
+    } else if (kind === 'hunluan') {
+      ctx.fillStyle = 'rgba(138,79,192,' + (ta * 0.7) + ')';
+      circle(ctx, pos.x, pos.y, Math.max(1.2, cell * 0.06 * (1 - i * 0.08))); ctx.fill();
+    } else if (kind === 'yaji') {
+      ctx.fillStyle = 'rgba(198,52,40,' + (ta * 0.75) + ')';
+      circle(ctx, pos.x, pos.y, Math.max(1.2, cell * 0.05 * (1 - i * 0.08))); ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(200,120,80,' + (ta * 0.7) + ')';
+      circle(ctx, pos.x, pos.y, Math.max(1.2, cell * 0.055 * (1 - i * 0.08))); ctx.fill();
+    }
+    ctx.restore();
+  }
+  // 击晕（剑魔 Q3 跳斩）：落点地面提前出现暗红落影，越接近落地越大，提示“要砸下来了”
+  if (kind === 'xuanyun') {
+    var gs = cell * (0.20 + 0.48 * p);
+    ctx.save();
+    ctx.fillStyle = 'rgba(74,16,18,' + (0.16 + 0.26 * p) + ')';
+    ctx.beginPath(); ctx.ellipse(x2, y2, gs, gs * 0.36, 0, 0, TWO_PI); ctx.fill();
+    ctx.strokeStyle = 'rgba(236,188,84,' + (0.30 + 0.45 * p) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.04);
+    ctx.beginPath(); ctx.ellipse(x2, y2, gs * 0.86, gs * 0.30, 0, 0, TWO_PI); ctx.stroke();
+    ctx.restore();
+  }
+  pos = at(p);
+  ctx.save();
+  ctx.translate(pos.x, pos.y);
+  ctx.rotate(ang);
+  if (kind === 'meihuo') {
+    // 九尾 E：桃心弹头（粉红光晕 + 高光 + 前方小飞吻弧）
+    ctx.fillStyle = 'rgba(244,120,164,' + (alpha * 0.22) + ')';
+    circle(ctx, 0, 0, cell * 0.26); ctx.fill();
+    ctx.fillStyle = 'rgba(224,74,122,' + (alpha * 0.9) + ')';
+    circle(ctx, -cell * 0.075, -cell * 0.06, cell * 0.085); ctx.fill();
+    circle(ctx, cell * 0.075, -cell * 0.06, cell * 0.085); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-cell * 0.158, -cell * 0.006); ctx.lineTo(0, cell * 0.17); ctx.lineTo(cell * 0.158, -cell * 0.006); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,214,230,' + (alpha * 0.95) + ')';
+    circle(ctx, -cell * 0.042, -cell * 0.075, cell * 0.034); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,176,206,' + (alpha * 0.65) + ')';
+    ctx.lineWidth = Math.max(1.3, cell * 0.032);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(cell * 0.10, 0, cell * 0.24, -0.55, 0.55); ctx.stroke();
+  } else if (kind === 'shibing') {
+    // 暗红血球 + 旋转血丝
+    ctx.fillStyle = 'rgba(96,18,18,' + alpha + ')';
+    circle(ctx, 0, 0, cell * 0.14); ctx.fill();
+    ctx.strokeStyle = 'rgba(236,120,120,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.04);
+    ctx.beginPath(); ctx.arc(0, 0, cell * 0.09, p * 9, p * 9 + 2.2); ctx.stroke();
+    ctx.fillStyle = 'rgba(246,170,170,' + (alpha * 0.9) + ')';
+    circle(ctx, -cell * 0.04, -cell * 0.04, cell * 0.035); ctx.fill();
+  } else if (kind === 'hunluan') {
+    // 紫色旋涡球
+    ctx.strokeStyle = 'rgba(138,79,192,' + alpha + ')';
+    ctx.lineWidth = Math.max(1.8, cell * 0.05);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 3; i++) {
+      ctx.beginPath(); ctx.arc(0, 0, cell * (0.12 - i * 0.028), p * 12 + i * TWO_PI / 3, p * 12 + i * TWO_PI / 3 + 1.8); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(210,170,240,' + (alpha * 0.9) + ')';
+    circle(ctx, 0, 0, cell * 0.045); ctx.fill();
+  } else if (kind === 'xuanyun') {
+    // 剑魔第三段 Q：暗红魔翼 + 金边巨剑越飞越大，最后一帧砸下
+    var xs = 0.82 + 0.55 * p;
+    ctx.scale(xs, xs);
+    ctx.rotate(0.30 + p * 2.1);
+    ctx.strokeStyle = 'rgba(176,42,36,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.05);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-cell * 0.44, -cell * 0.06); ctx.quadraticCurveTo(-cell * 0.20, -cell * 0.44, cell * 0.14, -cell * 0.14); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-cell * 0.44, cell * 0.06); ctx.quadraticCurveTo(-cell * 0.20, cell * 0.44, cell * 0.14, cell * 0.14); ctx.stroke();
+    ctx.fillStyle = 'rgba(40,14,18,' + alpha + ')';
+    ctx.beginPath();
+    ctx.moveTo(-cell * 0.60, 0);
+    ctx.quadraticCurveTo(-cell * 0.18, -cell * 0.22, cell * 0.22, -cell * 0.11);
+    ctx.lineTo(cell * 0.54, 0);
+    ctx.lineTo(cell * 0.22, cell * 0.11);
+    ctx.quadraticCurveTo(-cell * 0.18, cell * 0.22, -cell * 0.60, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(240,198,86,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.036);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(210,56,42,' + (alpha * 0.95) + ')';
+    ctx.beginPath(); ctx.moveTo(-cell * 0.30, 0); ctx.lineTo(0, -cell * 0.10); ctx.lineTo(cell * 0.34, 0); ctx.lineTo(0, cell * 0.10); ctx.closePath(); ctx.fill();
+  } else if (kind === 'fengyin') {
+    // 飞行符纸（米白底 + 朱砂横纹），边飞边翻
+    ctx.rotate(p * 9);
+    ctx.fillStyle = 'rgba(240,236,224,' + alpha + ')';
+    rr(ctx, -cell * 0.12, -cell * 0.17, cell * 0.24, cell * 0.34, cell * 0.03); ctx.fill();
+    ctx.strokeStyle = 'rgba(146,144,136,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.2, cell * 0.03); ctx.stroke();
+    ctx.strokeStyle = 'rgba(198,60,46,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(1.3, cell * 0.032);
+    seg(ctx, -cell * 0.06, -cell * 0.06, cell * 0.06, -cell * 0.06);
+    seg(ctx, 0, -cell * 0.08, 0, cell * 0.08);
+    seg(ctx, -cell * 0.05, cell * 0.05, cell * 0.05, cell * 0.05);
+  } else if (kind === 'suoge') {
+    // 旋转铁环 + 链扣
+    ctx.rotate(p * 10);
+    ctx.strokeStyle = 'rgba(186,198,214,' + alpha + ')';
+    ctx.lineWidth = Math.max(1.8, cell * 0.05);
+    ctx.beginPath(); ctx.ellipse(0, 0, cell * 0.14, cell * 0.09, 0, 0, TWO_PI); ctx.stroke();
+    ctx.strokeStyle = 'rgba(106,122,142,' + alpha + ')';
+    ctx.beginPath(); ctx.ellipse(0, 0, cell * 0.09, cell * 0.055, 0.8, 0, TWO_PI); ctx.stroke();
+    ctx.fillStyle = 'rgba(109,91,58,' + alpha + ')';
+    rr(ctx, -cell * 0.055, -cell * 0.045, cell * 0.11, cell * 0.09, 2); ctx.fill();
+  } else if (kind === 'fuhuo') {
+    // 青绿魂火 + 黄符
+    ctx.fillStyle = 'rgba(130,176,128,' + (alpha * 0.45) + ')';
+    ctx.beginPath(); ctx.ellipse(-cell * 0.08, 0, cell * 0.18, cell * 0.10, 0, 0, TWO_PI); ctx.fill();
+    ctx.rotate(p * 6);
+    ctx.fillStyle = 'rgba(244,220,140,' + alpha + ')';
+    rr(ctx, -cell * 0.07, -cell * 0.13, cell * 0.14, cell * 0.26, 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(150,40,32,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.2, cell * 0.028);
+    seg(ctx, -cell * 0.03, -cell * 0.05, cell * 0.03, -cell * 0.05);
+    seg(ctx, 0, -cell * 0.06, 0, cell * 0.06);
+    ctx.fillStyle = 'rgba(220,246,210,' + (alpha * 0.9) + ')';
+    circle(ctx, cell * 0.09, -cell * 0.03, cell * 0.035); ctx.fill();
+  } else if (kind === 'yaji') {
+    // 朱红压印方章 + 下压箭头
+    ctx.rotate(0.2 + p * 3.5);
+    ctx.fillStyle = 'rgba(198,52,40,' + alpha + ')';
+    rr(ctx, -cell * 0.13, -cell * 0.13, cell * 0.26, cell * 0.26, cell * 0.04); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,220,190,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.04);
+    seg(ctx, 0, -cell * 0.07, 0, cell * 0.03);
+    seg(ctx, -cell * 0.06, -cell * 0.01, 0, cell * 0.06);
+    seg(ctx, cell * 0.06, -cell * 0.01, 0, cell * 0.06);
+  } else if (kind === 'qixi') {
+    // 飞行的红黑令旗
+    ctx.rotate(Math.sin(p * 8) * 0.18);
+    ctx.strokeStyle = 'rgba(74,54,32,' + alpha + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.04);
+    seg(ctx, -cell * 0.10, cell * 0.16, -cell * 0.10, -cell * 0.22);
+    ctx.fillStyle = 'rgba(176,48,40,' + alpha + ')';
+    ctx.beginPath(); ctx.moveTo(-cell * 0.10, -cell * 0.20); ctx.lineTo(cell * 0.20, -cell * 0.12); ctx.lineTo(-cell * 0.10, -cell * 0.02); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(60,72,86,' + (alpha * 0.9) + ')';
+    ctx.beginPath(); ctx.moveTo(-cell * 0.10, cell * 0.02); ctx.lineTo(cell * 0.10, cell * 0.08); ctx.lineTo(-cell * 0.10, cell * 0.15); ctx.closePath(); ctx.fill();
+  } else if (kind === 'huoqong') {
+    // 橙红火球（外焰 + 内焰 + 亮核）
+    ctx.fillStyle = 'rgba(214,62,32,' + (alpha * 0.9) + ')';
+    ctx.beginPath(); ctx.moveTo(-cell * 0.24, 0); ctx.quadraticCurveTo(-cell * 0.02, -cell * 0.16, cell * 0.15, 0); ctx.quadraticCurveTo(-cell * 0.02, cell * 0.16, -cell * 0.24, 0); ctx.fill();
+    ctx.fillStyle = 'rgba(250,164,58,' + alpha + ')';
+    circle(ctx, cell * 0.02, 0, cell * 0.095); ctx.fill();
+    ctx.fillStyle = 'rgba(255,238,170,' + alpha + ')';
+    circle(ctx, cell * 0.04, 0, cell * 0.045); ctx.fill();
+  } else if (kind === 'tieji') {
+    // 金红号令箭旗
+    ctx.fillStyle = 'rgba(198,58,44,' + alpha + ')';
+    ctx.beginPath(); ctx.moveTo(cell * 0.22, 0); ctx.lineTo(-cell * 0.12, -cell * 0.14); ctx.lineTo(-cell * 0.05, 0); ctx.lineTo(-cell * 0.12, cell * 0.14); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(240,200,90,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.035);
+    ctx.beginPath(); ctx.moveTo(-cell * 0.05, 0); ctx.lineTo(cell * 0.22, 0); ctx.stroke();
+  } else {
+    ctx.fillStyle = 'rgba(180,60,44,' + alpha + ')';
+    circle(ctx, 0, 0, cell * 0.12); ctx.fill();
+    ctx.fillStyle = 'rgba(255,214,120,' + (alpha * 0.9) + ')';
+    circle(ctx, cell * 0.05, -cell * 0.03, cell * 0.05); ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 2026-12-27 敌方守关将技能特效（全部用几何图形 + 确定性进度 q = 1 - alpha，无随机数）：
+//   x1,y1 = 敌将位置；x2,y2 = 技能落点（自身增益类与施法点重合，目标类指向小兵/空格/路径中点）
+// 2026-12-28（WD-174）：带 flight（0~1）的技能先播「慢速飞行轨迹」，飞到最后一段才在落点播放命中特效。
+Draw.prototype.enemyFx = function (ctx, R, f, alpha, x1, y1, x2, y2) {
+  var q = 1 - alpha, k = f.kind, cell = R.cell, i, a, r, px, py, ang, rr2, fh;
+  if (k === 'spawn') {
+    // 守关将登场：红金双环扩散 + 六道笔锋射线
+    r = cell * (0.35 + q * 1.15);
+    ctx.strokeStyle = 'rgba(150,40,32,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.06);
+    circle(ctx, x2, y2, r); ctx.stroke();
+    ctx.strokeStyle = 'rgba(240,200,90,' + (alpha * 0.7) + ')';
+    ctx.lineWidth = Math.max(1.5, cell * 0.035);
+    circle(ctx, x2, y2, r * 0.66); ctx.stroke();
+    for (i = 0; i < 6; i++) {
+      a = i * TWO_PI / 6 + q * 0.8;
+      seg(ctx, x2 + Math.cos(a) * cell * 0.3, y2 + Math.sin(a) * cell * 0.24,
+        x2 + Math.cos(a) * cell * (0.55 + q * 0.55), y2 + Math.sin(a) * cell * (0.45 + q * 0.45));
+    }
+    return;
+  }
+  // 2026-12-28（WD-174）：有飞行轨迹的技能，先把 0..flight 段画成慢速飞行的弹头/拖尾，再播落点命中特效。
+  var fl = f.flight || 0;
+  if (fl > 0 && Math.abs(x2 - x1) + Math.abs(y2 - y1) > cell * 0.15) {
+    if (q < fl) { this.enemyProjectile(ctx, R, k, x1, y1, x2, y2, q / fl, 1, f); return; }
+    if (fl >= 1) return;
+    var iq = (q - fl) / (1 - fl);
+    q = iq;
+    alpha = 1 - iq;
+  }
+  if (k === 'meihuo') {
+    // 2026-12-28 WD-175 魅惑（九尾 E 命中）：桃心炸开 + 花瓣旋落；原兵种字被桃心裹住、染成敌兵暗红（随后从入口变成带粉心的敌兵）
+    if (f.oldCh) {
+      this.line(ctx, f.oldCh, x2, y2 - q * cell * 0.30, Math.round(cell * (0.60 + q * 0.08)),
+        'rgba(138,38,42,' + (alpha * 0.92) + ')', 'center', 'rgba(240,140,170,0.75)', 'brush', 0.12);
+    }
+    r = cell * (0.34 + q * 0.86);
+    ctx.strokeStyle = 'rgba(240,128,170,' + (alpha * 0.85) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.055);
+    ctx.beginPath(); ctx.ellipse(x2, y2, r, r * 0.72, 0, 0, TWO_PI); ctx.stroke();
+    ctx.strokeStyle = 'rgba(224,74,122,' + (alpha * 0.55) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.035);
+    ctx.beginPath(); ctx.ellipse(x2, y2, r * 0.62, r * 0.45, 0, 0, TWO_PI); ctx.stroke();
+    for (i = 0; i < 6; i++) {
+      a = i * TWO_PI / 6 + q * 2.2;
+      var hx = x2 + Math.cos(a) * cell * (0.26 + q * 0.62);
+      var hy = y2 + Math.sin(a) * cell * (0.20 + q * 0.44) - q * cell * 0.38;
+      var hs = cell * 0.085;
+      ctx.fillStyle = i % 2 ? 'rgba(246,150,184,' + (alpha * 0.92) + ')' : 'rgba(224,88,132,' + (alpha * 0.90) + ')';
+      circle(ctx, hx - hs * 0.45, hy - hs * 0.35, hs * 0.52); ctx.fill();
+      circle(ctx, hx + hs * 0.45, hy - hs * 0.35, hs * 0.52); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(hx - hs * 0.94, hy - hs * 0.12); ctx.lineTo(hx, hy + hs * 0.88); ctx.lineTo(hx + hs * 0.94, hy - hs * 0.12); ctx.closePath(); ctx.fill();
+    }
+    for (i = 0; i < 8; i++) {
+      a = i * TWO_PI / 8 + q * 2.4;
+      r = cell * (0.20 + q * 0.62) * (0.78 + 0.22 * Math.sin(i * 1.7));
+      ctx.save();
+      ctx.translate(x2 + Math.cos(a) * r, y2 + Math.sin(a) * r * 0.72 - q * cell * 0.22);
+      ctx.rotate(a + q * 3);
+      ctx.fillStyle = i % 2 ? 'rgba(246,170,196,' + (alpha * 0.95) + ')' : 'rgba(224,96,136,' + (alpha * 0.9) + ')';
+      ctx.beginPath(); ctx.ellipse(0, 0, cell * 0.10, cell * 0.045, 0, 0, TWO_PI); ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
+  if (k === 'shibing') {
+    // 噬兵回血：暗红漩涡把目标字拽向敌将（越拖越小、颜色变暗）+ 血点飞向敌将
+    if (f.oldCh) {
+      var shx = x2 + (x1 - x2) * q * 0.58;
+      var shy = y2 + (y1 - y2) * q * 0.58 - Math.sin(q * Math.PI) * cell * 0.30;
+      this.line(ctx, f.oldCh, shx, shy, Math.round(cell * (0.58 - q * 0.20)),
+        'rgba(108,22,22,' + (alpha * 0.88) + ')', 'center', 'rgba(180,60,54,0.55)', 'brush', 0.10);
+    }
+    for (i = 0; i < 3; i++) {
+      a = q * 7 + i * TWO_PI / 3;
+      ctx.strokeStyle = 'rgba(136,32,32,' + (alpha * 0.75) + ')';
+      ctx.lineWidth = Math.max(1.6, cell * 0.04);
+      ctx.beginPath();
+      ctx.arc(x2, y2, cell * (0.30 + q * 0.45), a, a + 1.2);
+      ctx.stroke();
+    }
+    for (i = 0; i < 8; i++) {
+      var tt2 = (i / 8 + q * 1.4) % 1;
+      px = x2 + (x1 - x2) * tt2;
+      py = y2 + (y1 - y2) * tt2 - Math.sin(tt2 * Math.PI) * cell * 0.42;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(240,120,120,' + (alpha * 0.8) + ')' : 'rgba(110,24,24,' + (alpha * 0.75) + ')';
+      circle(ctx, px, py, Math.max(1.4, cell * 0.055 * (1 - tt2 * 0.45))); ctx.fill();
+    }
+    return;
+  }
+  if (k === 'hunluan') {
+    // 混乱：紫色涡旋 + 四散小乱线
+    ctx.strokeStyle = 'rgba(138,79,192,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.05);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 4; i++) {
+      a = q * 6 + i * TWO_PI / 4;
+      ctx.beginPath();
+      ctx.arc(x2, y2, cell * (0.18 + q * 0.55), a, a + 1.1);
+      ctx.stroke();
+    }
+    for (i = 0; i < 6; i++) {
+      a = i * TWO_PI / 6 + q * 2;
+      seg(ctx, x2 + Math.cos(a) * cell * 0.28, y2 + Math.sin(a) * cell * 0.22,
+        x2 + Math.cos(a) * cell * (0.48 + q * 0.45), y2 + Math.sin(a) * cell * (0.38 + q * 0.36));
+    }
+    return;
+  }
+  if (k === 'xuanyun') {
+    // 2026-12-28 WD-175 击晕（剑魔第三段 Q 落地）：巨剑从天砸下 → 金红冲击环 + 地裂 + 碎屑
+    r = cell * (0.22 + q * 1.22);
+    ctx.strokeStyle = 'rgba(240,198,86,' + (alpha * 0.92) + ')';
+    ctx.lineWidth = Math.max(2.4, cell * 0.065);
+    ctx.beginPath(); ctx.ellipse(x2, y2, r, r * 0.52, 0, 0, TWO_PI); ctx.stroke();
+    ctx.strokeStyle = 'rgba(176,42,36,' + (alpha * 0.78) + ')';
+    ctx.lineWidth = Math.max(1.8, cell * 0.045);
+    ctx.beginPath(); ctx.ellipse(x2, y2, r * 0.74, r * 0.38, 0, 0, TWO_PI); ctx.stroke();
+    // 放射状地裂（固定 6 条，确定性）
+    ctx.strokeStyle = 'rgba(70,20,22,' + (alpha * 0.78) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.035);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 6; i++) {
+      a = i * TWO_PI / 6 + 0.26;
+      seg(ctx, x2 + Math.cos(a) * cell * 0.16, y2 + Math.sin(a) * cell * 0.08,
+        x2 + Math.cos(a) * cell * (0.62 + q * 0.34), y2 + Math.sin(a) * cell * (0.32 + q * 0.18));
+    }
+    // 前半段：暗红巨剑竖直砸下
+    if (q < 0.58) {
+      var fy = y2 - cell * (1.15 - (q / 0.58) * 0.95);
+      ctx.save();
+      ctx.translate(x2, fy);
+      ctx.fillStyle = 'rgba(42,15,18,' + (alpha * 0.95) + ')';
+      ctx.beginPath();
+      ctx.moveTo(0, cell * 0.78); ctx.lineTo(-cell * 0.16, cell * 0.18); ctx.lineTo(-cell * 0.14, -cell * 0.36);
+      ctx.lineTo(cell * 0.14, -cell * 0.36); ctx.lineTo(cell * 0.16, cell * 0.18); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(240,198,86,' + (alpha * 0.95) + ')';
+      ctx.lineWidth = Math.max(1.5, cell * 0.038); ctx.stroke();
+      ctx.fillStyle = 'rgba(210,56,42,' + (alpha * 0.95) + ')';
+      ctx.beginPath(); ctx.moveTo(0, cell * 0.60); ctx.lineTo(-cell * 0.07, cell * 0.05); ctx.lineTo(cell * 0.07, cell * 0.05); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    // 碎屑向外弹开
+    for (i = 0; i < 8; i++) {
+      a = i * TWO_PI / 8 + 0.15;
+      ctx.fillStyle = i % 2 ? 'rgba(120,72,48,' + (alpha * 0.75) + ')' : 'rgba(240,198,86,' + (alpha * 0.75) + ')';
+      circle(ctx, x2 + Math.cos(a) * cell * (0.30 + q * 0.90), y2 + Math.sin(a) * cell * (0.16 + q * 0.50) - q * cell * 0.22,
+        Math.max(1.3, cell * 0.045 * (1 - q * 0.5))); ctx.fill();
+    }
+    return;
+  }
+  if (k === 'fengyin') {
+    // 封印：灰白符纸方印 + 红色「封」字 + 四角锁链
+    ctx.fillStyle = 'rgba(236,236,230,' + (alpha * 0.92) + ')';
+    rr(ctx, x2 - cell * 0.42, y2 - cell * 0.44, cell * 0.84, cell * 0.88, cell * 0.08);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(88,92,98,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.045);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(198,204,212,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.03);
+    seg(ctx, x2 - cell * 0.62, y2 - cell * 0.62, x2 - cell * 0.36, y2 - cell * 0.36);
+    seg(ctx, x2 + cell * 0.62, y2 + cell * 0.62, x2 + cell * 0.36, y2 + cell * 0.36);
+    this.dyn(ctx, '封', x2, y2, Math.round(cell * 0.5), '#8a2a20', 'center');
+    return;
+  }
+  if (k === 'suoge') {
+    // 锁格：蓝灰法阵 + 交叉铁链 + 小锁（与锁定格的常驻标记呼应）
+    ctx.strokeStyle = 'rgba(120,152,184,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.05);
+    rr(ctx, x2 - cell * 0.38, y2 - cell * 0.38, cell * 0.76, cell * 0.76, cell * 0.1);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(224,232,240,' + (alpha * 0.8) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.035);
+    seg(ctx, x2 - cell * 0.30, y2 - cell * 0.30, x2 + cell * 0.30, y2 + cell * 0.30);
+    seg(ctx, x2 + cell * 0.30, y2 - cell * 0.30, x2 - cell * 0.30, y2 + cell * 0.30);
+    ctx.fillStyle = 'rgba(109,91,58,' + (alpha * 0.95) + ')';
+    rr(ctx, x2 - cell * 0.15, y2 - cell * 0.10, cell * 0.30, cell * 0.24, 3);
+    ctx.fill();
+    return;
+  }
+  if (k === 'fuhuo') {
+    // 招魂：褐色土浪拱起 + 符纸自土中升起（出来的亡魂是「尸」字，更快更厚）
+    ctx.strokeStyle = 'rgba(150,110,70,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.05);
+    for (i = 0; i < 3; i++) {
+      a = i * TWO_PI / 3 + q * 1.5;
+      ctx.beginPath();
+      ctx.arc(x2, y2 + cell * 0.15, cell * (0.22 + q * 0.42), Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(244,220,140,' + (alpha * 0.95) + ')';
+    rr(ctx, x2 - cell * 0.09, y2 - cell * (0.32 + q * 0.45), cell * 0.18, cell * 0.40, 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(150,40,32,' + (alpha * 0.85) + ')';
+    ctx.lineWidth = Math.max(1, cell * 0.025);
+    seg(ctx, x2 - cell * 0.04, y2 - cell * (0.22 + q * 0.45), x2 + cell * 0.04, y2 - cell * (0.22 + q * 0.45));
+    seg(ctx, x2, y2 - cell * (0.28 + q * 0.45), x2, y2 - cell * (0.08 + q * 0.45));
+    // WD-175：绿色魂气里升起「尸」字虚影（血厚、移速快的亡魂随后真的出现在入口）
+    if (f.corpseCh) {
+      ctx.strokeStyle = 'rgba(120,170,130,' + (alpha * 0.55) + ')';
+      ctx.lineWidth = Math.max(1.4, cell * 0.04);
+      ctx.beginPath(); ctx.ellipse(x2, y2 + cell * 0.12, cell * (0.30 + q * 0.34), cell * (0.14 + q * 0.16), 0, 0, TWO_PI); ctx.stroke();
+      this.line(ctx, f.corpseCh, x2, y2 - cell * (0.15 + q * 0.50), Math.round(cell * (0.56 + q * 0.12)),
+        'rgba(108,148,116,' + (alpha * 0.90) + ')', 'center', 'rgba(176,214,170,0.55)', 'brush', 0.10);
+    }
+    return;
+  }
+  if (k === 'huangtian') {
+    // 黄天：金色双环扩散 + 四张旋转黄符
+    r = cell * (0.5 + q * 1.5);
+    ctx.strokeStyle = 'rgba(240,204,80,' + (alpha * 0.85) + ')';
+    ctx.lineWidth = Math.max(2.2, cell * 0.06);
+    circle(ctx, x2, y2, r); ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,150,40,' + (alpha * 0.6) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.04);
+    circle(ctx, x2, y2, r * 0.65); ctx.stroke();
+    for (i = 0; i < 4; i++) {
+      a = i * TWO_PI / 4 + q * 3.2;
+      ctx.save();
+      ctx.translate(x2 + Math.cos(a) * cell * 0.9, y2 + Math.sin(a) * cell * 0.72);
+      ctx.rotate(a + q * 4);
+      ctx.fillStyle = 'rgba(250,220,110,' + (alpha * 0.95) + ')';
+      rr(ctx, -cell * 0.08, -cell * 0.13, cell * 0.16, cell * 0.26, 1);
+      ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
+  if (k === 'jiangyu') {
+    // 降雨：灰蓝云团 + 斜落雨滴
+    ctx.fillStyle = 'rgba(80,96,116,' + (alpha * 0.55) + ')';
+    for (i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.ellipse(x2 + (i - 2) * cell * 0.34, y2 - cell * 0.32 + (i % 2) * cell * 0.09, cell * 0.28, cell * 0.18, 0, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(180,216,244,' + (alpha * 0.8) + ')';
+    ctx.lineWidth = Math.max(1.3, cell * 0.03);
+    ctx.lineCap = 'round';
+    for (i = 0; i < 12; i++) {
+      px = x2 + (((i * 0.37 + 0.05) % 1) - 0.5) * cell * 2.2;
+      py = y2 - cell * 0.1 + ((i * 0.53 + q * 1.3) % 1) * cell * 1.25;
+      seg(ctx, px, py, px - cell * 0.10, py + cell * 0.28);
+    }
+    return;
+  }
+  if (k === 'yaji') {
+    // 2026-12-28 WD-175 降级变形：红紫法阵旋转，旧兵种字淡出、新兵种字弹出，红色下压箭头表示降 1 级
+    r = cell * (0.34 + q * 0.86);
+    ctx.strokeStyle = 'rgba(176,58,140,' + (alpha * 0.78) + ')';
+    ctx.lineWidth = Math.max(1.8, cell * 0.045);
+    ctx.beginPath(); ctx.ellipse(x2, y2, r, r * 0.72, q * 1.4, 0, TWO_PI); ctx.stroke();
+    ctx.strokeStyle = 'rgba(198,52,40,' + (alpha * 0.75) + ')';
+    ctx.beginPath(); ctx.ellipse(x2, y2, r * 0.68, r * 0.48, -q * 1.8, 0, TWO_PI); ctx.stroke();
+    if (f.fromCh) {
+      this.line(ctx, f.fromCh, x2 - q * cell * 0.30, y2 - q * cell * 0.26, Math.round(cell * (0.58 - q * 0.10)),
+        'rgba(90,62,80,' + (alpha * (1 - q) * 0.85) + ')', 'center', null, 'brush');
+    }
+    if (f.toCh) {
+      var ts = Math.round(cell * (0.46 + q * 0.26));
+      this.line(ctx, f.toCh, x2 + q * cell * 0.06, y2 - q * cell * 0.05, ts,
+        'rgba(138,38,92,' + Math.min(1, alpha * (0.35 + q)) + ')', 'center', 'rgba(240,150,190,0.65)', 'brush', 0.10);
+    }
+    fh = cell * (0.42 + q * 0.30);
+    ctx.strokeStyle = 'rgba(198,52,40,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(2.2, cell * 0.060);
+    ctx.lineCap = 'round';
+    seg(ctx, x2, y2 - cell * 0.50 - fh * 0.4, x2, y2 - cell * 0.16);
+    ctx.fillStyle = 'rgba(198,52,40,' + (alpha * 0.95) + ')';
+    ctx.beginPath();
+    ctx.moveTo(x2 - cell * 0.18, y2 - cell * 0.24);
+    ctx.lineTo(x2 + cell * 0.18, y2 - cell * 0.24);
+    ctx.lineTo(x2, y2 - cell * 0.03);
+    ctx.closePath();
+    ctx.fill();
+    return;
+  }
+  if (k === 'duanliang') {
+    // 断粮：粮袋 + 红叉 + 四散谷粒
+    ctx.fillStyle = 'rgba(244,232,204,' + (alpha * 0.95) + ')';
+    rr(ctx, x2 - cell * 0.34, y2 - cell * 0.32, cell * 0.68, cell * 0.64, cell * 0.12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(110,84,48,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.04);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(150,112,60,' + (alpha * 0.95) + ')';
+    ctx.beginPath(); ctx.arc(x2, y2 + cell * 0.04, cell * 0.20, 0, TWO_PI); ctx.fill();
+    ctx.strokeStyle = 'rgba(198,46,38,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(2.6, cell * 0.065);
+    ctx.lineCap = 'round';
+    seg(ctx, x2 - cell * 0.30, y2 - cell * 0.28, x2 + cell * 0.30, y2 + cell * 0.28);
+    seg(ctx, x2 + cell * 0.30, y2 - cell * 0.28, x2 - cell * 0.30, y2 + cell * 0.28);
+    for (i = 0; i < 5; i++) {
+      a = i * TWO_PI / 5 + 0.4;
+      ctx.fillStyle = 'rgba(214,178,104,' + (alpha * 0.8) + ')';
+      circle(ctx, x2 + Math.cos(a) * cell * (0.5 + q * 0.4), y2 + Math.sin(a) * cell * (0.4 + q * 0.35) + q * cell * 0.35, Math.max(1.2, cell * 0.04));
+      ctx.fill();
+    }
+    return;
+  }
+  if (k === 'jushou') {
+    // 据守：金色护盾环 + 六边龟甲纹向外展开
+    r = cell * (0.45 + q * 0.85);
+    ctx.strokeStyle = 'rgba(240,200,90,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(2.4, cell * 0.065);
+    ctx.beginPath(); ctx.ellipse(x2, y2, r * 1.12, r * 0.88, 0, 0, TWO_PI); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,234,150,' + (alpha * 0.65) + ')';
+    ctx.lineWidth = Math.max(1.2, cell * 0.03);
+    for (i = 0; i < 6; i++) {
+      a = i * TWO_PI / 6;
+      seg(ctx, x2 + Math.cos(a) * r * 0.86, y2 + Math.sin(a) * r * 0.68,
+        x2 + Math.cos(a) * r * 1.12, y2 + Math.sin(a) * r * 0.88);
+    }
+    return;
+  }
+  if (k === 'qixi') {
+    // 奇袭：烟尘团 + 两面小旗竖起
+    ctx.fillStyle = 'rgba(110,116,124,' + (alpha * 0.55) + ')';
+    for (i = 0; i < 5; i++) {
+      a = i * TWO_PI / 5 + 0.3;
+      circle(ctx, x2 + Math.cos(a) * cell * (0.2 + q * 0.35), y2 + cell * 0.14 + Math.sin(a) * cell * 0.16, cell * (0.18 + 0.1 * (i % 2)) * (0.8 + q * 0.5));
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(74,54,32,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(1.8, cell * 0.04);
+    seg(ctx, x2 - cell * 0.12, y2 + cell * 0.1, x2 - cell * 0.12, y2 - cell * (0.35 + q * 0.25));
+    seg(ctx, x2 + cell * 0.16, y2 + cell * 0.1, x2 + cell * 0.16, y2 - cell * (0.30 + q * 0.25));
+    ctx.fillStyle = 'rgba(176,48,40,' + (alpha * 0.9) + ')';
+    ctx.beginPath();
+    ctx.moveTo(x2 - cell * 0.12, y2 - cell * (0.32 + q * 0.25));
+    ctx.lineTo(x2 + cell * 0.12, y2 - cell * (0.26 + q * 0.25));
+    ctx.lineTo(x2 - cell * 0.12, y2 - cell * (0.18 + q * 0.25));
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(60,72,86,' + (alpha * 0.9) + ')';
+    ctx.beginPath();
+    ctx.moveTo(x2 + cell * 0.16, y2 - cell * (0.27 + q * 0.25));
+    ctx.lineTo(x2 + cell * 0.38, y2 - cell * (0.21 + q * 0.25));
+    ctx.lineTo(x2 + cell * 0.16, y2 - cell * (0.13 + q * 0.25));
+    ctx.closePath(); ctx.fill();
+    return;
+  }
+  if (k === 'tieji') {
+    // 铁骑号令：金红号令环 + 三面小旗 + 马蹄尘团（每个召唤落点各播一次）
+    r = cell * (0.42 + q * 0.95);
+    ctx.strokeStyle = 'rgba(198,58,44,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(2.2, cell * 0.06);
+    circle(ctx, x2, y2, r); ctx.stroke();
+    ctx.strokeStyle = 'rgba(240,200,90,' + (alpha * 0.75) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.035);
+    circle(ctx, x2, y2, r * 0.62); ctx.stroke();
+    ctx.fillStyle = 'rgba(110,90,64,' + (alpha * 0.5) + ')';
+    for (i = 0; i < 5; i++) {
+      a = i * TWO_PI / 5 + 0.3;
+      circle(ctx, x2 + Math.cos(a) * cell * (0.22 + q * 0.35), y2 + cell * 0.14 + Math.sin(a) * cell * 0.16,
+        cell * (0.16 + 0.08 * (i % 2)) * (0.8 + q * 0.5));
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(140,42,32,' + (alpha * 0.95) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.035);
+    seg(ctx, x2 - cell * 0.14, y2 + cell * 0.08, x2 - cell * 0.14, y2 - cell * (0.38 + q * 0.2));
+    seg(ctx, x2 + cell * 0.14, y2 + cell * 0.08, x2 + cell * 0.14, y2 - cell * (0.34 + q * 0.2));
+    ctx.fillStyle = 'rgba(198,58,44,' + (alpha * 0.95) + ')';
+    ctx.beginPath();
+    ctx.moveTo(x2 - cell * 0.14, y2 - cell * (0.36 + q * 0.2));
+    ctx.lineTo(x2 + cell * 0.08, y2 - cell * (0.30 + q * 0.2));
+    ctx.lineTo(x2 - cell * 0.14, y2 - cell * (0.22 + q * 0.2));
+    ctx.closePath(); ctx.fill();
+    return;
+  }
+  if (k === 'huoqong') {
+    // 火攻：橙红火舌环 + 火星上飘
+    ctx.strokeStyle = 'rgba(232,96,36,' + (alpha * 0.9) + ')';
+    ctx.lineWidth = Math.max(2, cell * 0.055);
+    ctx.beginPath(); ctx.ellipse(x2, y2 + cell * 0.15, cell * (0.32 + q * 0.38), cell * (0.22 + q * 0.24), 0, 0, TWO_PI); ctx.stroke();
+    for (i = 0; i < 6; i++) {
+      a = i * TWO_PI / 6 + q * 1.6;
+      px = x2 + Math.cos(a) * cell * 0.34;
+      fh = cell * (0.22 + 0.14 * Math.abs(Math.sin(a * 2 + q * 5)));
+      ctx.fillStyle = i % 2 ? 'rgba(246,150,50,' + (alpha * 0.9) + ')' : 'rgba(214,62,32,' + (alpha * 0.85) + ')';
+      ctx.beginPath();
+      ctx.moveTo(px - cell * 0.09, y2 + cell * 0.22);
+      ctx.quadraticCurveTo(px, y2 + cell * 0.22 - fh * 1.8, px + cell * 0.09, y2 + cell * 0.22);
+      ctx.closePath(); ctx.fill();
+    }
+    for (i = 0; i < 4; i++) {
+      ctx.fillStyle = 'rgba(255,190,90,' + (alpha * 0.8) + ')';
+      circle(ctx, x2 + (i - 1.5) * cell * 0.16, y2 - cell * (q * 0.75) - (i % 2) * cell * 0.12, Math.max(1.4, cell * 0.04));
+      ctx.fill();
+    }
+    // 两侧下压小箭头：直观提示攻速 -50%（不写数字）
+    ctx.strokeStyle = 'rgba(198,52,32,' + (alpha * 0.85) + ')';
+    ctx.lineWidth = Math.max(1.6, cell * 0.036);
+    for (i = 0; i < 2; i++) {
+      px = x2 + (i ? 1 : -1) * cell * (0.52 + q * 0.12);
+      py = y2 - cell * (0.18 - (q % 0.5) * 0.20);
+      seg(ctx, px - cell * 0.08, py - cell * 0.05, px, py + cell * 0.09);
+      seg(ctx, px + cell * 0.08, py - cell * 0.05, px, py + cell * 0.09);
+    }
+    return;
+  }
+  // 兜底：红色扩散环
+  ctx.strokeStyle = 'rgba(180,60,44,' + (alpha * 0.85) + ')';
+  ctx.lineWidth = Math.max(2, cell * 0.05);
+  circle(ctx, x2, y2, cell * (0.4 + q * 0.8)); ctx.stroke();
+};
+
 Draw.prototype.toastAndBanner = function (ctx, L, game) {
   if (game.toastMsg && game.time < game.toastAt) {
     var tw = Math.min(W - 80, game.toastMsg.length * 24 + 48);
@@ -6910,8 +17517,119 @@ Draw.prototype.toastAndBanner = function (ctx, L, game) {
     this.line(ctx, game.toastMsg, W / 2, L.board.y + L.board.h * 0.42 + 29, 24, '#f6ead2');
   }
   if (game.banner && game.time < game.bannerAt) {
-    this.brushTitle(ctx, game.banner, W / 2, L.board.y + L.board.h * 0.3, 52, '#f0d48a');
+    // 2026-12-23 用户反馈：波次提示（如“第 4 波”）要出现在棋盘正中，不再偏上
+    var bcx = W / 2, bcy = L.board.y + L.board.h * 0.5;
+    var isWave = /^第\s*\d+\s*波/.test(String(game.banner));
+    if (!isWave) {
+      this.brushTitle(ctx, game.banner, bcx, bcy, 52, '#f0d48a');
+    } else {
+      // 2026-12-28 用户反馈「第几波不太明显、没什么特效」：波次横幅加墨带底、金/朱扩散环、
+      // 飞散星火与入场缩放脉冲；标题仍用 brushTitle 且中心点保持棋盘正中（兼容 2026-12-23 裁决）。
+      var dur = game.bannerDur || 1800, left = Math.max(0, game.bannerAt - game.time);
+      var bp = 1 - Math.max(0, Math.min(1, left / dur)), tm = game.time || 0;
+      var inT = Math.min(1, bp / 0.22), outT = Math.min(1, (1 - bp) / 0.2), vis = Math.max(0, Math.min(inT, outT));
+      var pop = 0.76 + 0.24 * (1 - Math.pow(1 - inT, 3)) + 0.025 * Math.sin(tm / 55);
+      var isBossWave = /敌将|来袭/.test(String(game.banner));
+      // 2026-12-28 WD-177：守关将波次横幅要写「第 X 波 · 敌将名「技能」来袭」，字多容易超出屏幕，
+      // 按去空格后的字数自动缩字号（普通“第 4 波”仍是 52 号，保持原样）。
+      var rawLabel = String(game.banner), labelLen = rawLabel.replace(/\s/g, '').length;
+      var bFs = Math.min(52, Math.floor((W - 190) / Math.max(4, labelLen)));
+      if (bFs < 30) bFs = 30;
+      var bw = Math.min(W - 24, Math.max(180, Math.round(labelLen * bFs + 84)));
+      var bh = 78, k, ang, rad;
+      ctx.save();
+      ctx.globalAlpha = vis;
+      // 两圈由内向外扩散的朱/金环
+      for (k = 0; k < 2; k++) {
+        var rx = 66 + bp * 150 + k * 34;
+        ctx.strokeStyle = k ? 'rgba(244,206,120,' + (0.45 * (1 - bp)) + ')' : 'rgba(182,58,44,' + (0.38 * (1 - bp)) + ')';
+        ctx.lineWidth = 3 - k;
+        ctx.beginPath(); ctx.ellipse(bcx, bcy, rx * 1.55, rx * 0.56, 0, 0, TWO_PI); ctx.stroke();
+      }
+      // 墨带底 + 金边；守关将波用更红的底
+      rr(ctx, bcx - bw / 2, bcy - bh / 2, bw, bh, bh * 0.42);
+      ctx.fillStyle = isBossWave ? 'rgba(84,22,18,0.82)' : 'rgba(42,27,20,0.72)';
+      ctx.fill();
+      ctx.strokeStyle = isBossWave ? 'rgba(255,216,124,0.9)' : 'rgba(238,204,138,0.78)';
+      ctx.lineWidth = 2.2; ctx.stroke();
+      rr(ctx, bcx - bw / 2 + 6, bcy - bh / 2 + 6, bw - 12, bh - 12, (bh - 12) * 0.42);
+      ctx.strokeStyle = 'rgba(255,238,190,0.26)'; ctx.lineWidth = 1; ctx.stroke();
+      // 左右横向金线（随展开进度扫出）
+      var lw = (bw / 2 - 14) * Math.min(1, 0.35 + bp);
+      ctx.strokeStyle = 'rgba(248,214,132,' + (0.7 * vis) + ')'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bcx - bw / 2 + 12, bcy); ctx.lineTo(bcx - bw / 2 + 12 - lw, bcy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(bcx + bw / 2 - 12, bcy); ctx.lineTo(bcx + bw / 2 - 12 + lw, bcy); ctx.stroke();
+      // 12 颗飞散星火（固定角度，不用随机）
+      for (k = 0; k < 12; k++) {
+        ang = k * 0.5236 + 0.3; rad = 40 + bp * (106 + (k % 3) * 38);
+        var px = bcx + Math.cos(ang) * rad * 1.65, py = bcy + Math.sin(ang) * rad * 0.55;
+        ctx.fillStyle = k % 3 === 0 ? 'rgba(198,62,46,' + (0.55 * (1 - bp)) + ')' : 'rgba(248,212,124,' + (0.72 * (1 - bp)) + ')';
+        ctx.beginPath(); ctx.arc(px, py, 2.2 + (k % 3) * 0.9, 0, TWO_PI); ctx.fill();
+      }
+      ctx.restore();
+      // 入场缩放脉冲包住原 brushTitle；中心点仍严格传棋盘正中
+      ctx.save();
+      ctx.translate(bcx, bcy); ctx.scale(pop, pop); ctx.translate(-bcx, -bcy);
+      this.brushTitle(ctx, game.banner, bcx, bcy, bFs, isBossWave ? '#ffd783' : '#ffe9ae');
+      ctx.restore();
+    }
   }
+  // 2026-12-28 WD-176：守关将登场提示（谁/什么技能/有什么效果），3 秒自动关闭
+  if (game.bossHint && game.time < game.bossHint.until) this.bossHintCard(ctx, L, game);
+};
+
+// 2026-12-28 WD-176：守关将登场提示卡。只在有守关将的波次（每 5 波）守关将登场那一刻弹出；
+//   标题写「第 X 波 · 敌将「名」」，下一行写技能名，正文自动换行写效果说明；
+//   显示 3 秒（config enemies.BOSS_CAST.hintMs），最后 0.28 秒淡出；波次横幅同时在时自动下移不打架。
+Draw.prototype.bossHintCard = function (ctx, L, game) {
+  var h = game.bossHint;
+  if (!h) return;
+  var tm = game.time || 0, dur = Math.max(1, h.until - h.at), elapsed = tm - h.at, left = h.until - tm;
+  if (left <= 0) return;
+  var inT = Math.max(0, Math.min(1, elapsed / 220)), outT = Math.max(0, Math.min(1, left / 280));
+  var alpha = Math.min(inT, outT);
+  var bw = W - 88, maxW = bw - 64, size = 21, lineH = 27, lines = [], cur = '', txt = String(h.text || ''), i, ch;
+  ctx.font = 'bold ' + size + 'px "KaiTi","STKaiti","SimSun",serif';
+  for (i = 0; i < txt.length; i++) {
+    ch = txt.charAt(i);
+    if (ctx.measureText(cur + ch).width > maxW && cur) { lines.push(cur); cur = ch; }
+    else cur += ch;
+  }
+  if (cur) lines.push(cur);
+  if (!lines.length) lines = [''];
+  var bh = 118 + lines.length * lineH + 14;
+  var bannerOn = game.banner && tm < game.bannerAt;
+  var cy = L.board.y + L.board.h * (bannerOn ? 0.70 : 0.36);
+  var x0 = (W - bw) / 2, y0 = cy - bh / 2;
+  var minY = L.board.y + 10, maxY = L.board.y + L.board.h - bh - 10;
+  if (y0 < minY) y0 = minY;
+  if (y0 > maxY) y0 = maxY;
+  y0 += (1 - inT) * 10 - (1 - outT) * 8;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  // 投影 + 深红褐卡底 + 金边 + 内细线
+  ctx.fillStyle = 'rgba(16,8,6,0.28)';
+  rr(ctx, x0 + 4, y0 + 6, bw, bh, 18); ctx.fill();
+  ctx.fillStyle = 'rgba(48,24,18,0.93)';
+  rr(ctx, x0, y0, bw, bh, 18); ctx.fill();
+  ctx.strokeStyle = 'rgba(248,206,120,0.92)';
+  ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,238,190,0.20)';
+  ctx.lineWidth = 1;
+  rr(ctx, x0 + 7, y0 + 7, bw - 14, bh - 14, 12); ctx.stroke();
+  // 左侧朱红竖条
+  ctx.fillStyle = 'rgba(190,58,44,0.95)';
+  rr(ctx, x0 + 14, y0 + 18, 6, bh - 36, 3); ctx.fill();
+  // 标题：第 X 波 · 敌将「名字」
+  var title = (h.wave ? '第 ' + h.wave + ' 波 · ' : '') + '敌将「' + h.name + '」';
+  this.line(ctx, title, W / 2, y0 + 34, 26, '#ffd783', 'center', 'rgba(60,22,14,0.85)', 'brush', 0.12);
+  // 技能名
+  this.line(ctx, '技能：' + (h.skillName || h.skill || '未知'), W / 2, y0 + 68, 22, '#f0b060', 'center');
+  // 效果说明（自动换行）
+  for (i = 0; i < lines.length; i++) {
+    this.line(ctx, lines[i], W / 2, y0 + 100 + i * lineH, size, '#f6ead2', 'center');
+  }
+  ctx.restore();
 };
 
 // 覆盖层
@@ -6919,9 +17637,115 @@ Draw.prototype.dim = function (ctx, L) {
   ctx.fillStyle = 'rgba(30,26,22,0.55)';
   ctx.fillRect(0, 0, W, L.H);
 };
+// 2026-12-21 用户第 12 条：点兵种/武显示基础说明（攻击力、射程、装备、技能、等级）。
+// 非阻塞浮卡：只读 unitStats，不 dim、不注册按钮，底部营帐/征兵照常可点，不破坏原流程。
+Draw.prototype.unitInfoPanel = function (ctx, L, game) {
+  var pick = game.unitInfoPick, B = game.battle && game.battle.boards[0];
+  var u = pick && B ? (pick.from === 'board' ? B.cellUnit[pick.idx] : B.bench[pick.idx]) : null;
+  if (!u) return;
+  var st = (u.kind === 'hero' || u.kind === 'troop') ? battleMod.unitStats(game.battle.cfg, u, B.mods, B.talents) : null;
+  var name, lines = [], i;
+  var heroDef = u.kind === 'hero' ? cfg.units.HEROES[u.hero] : null;
+  var heroMax = heroDef ? (cfg.units.heroMaxLevel[heroDef.quality] || 1) : 0;
+  var expNeed = 0, expCur = 0, expMaxed = false, htier = null;
+  if (heroDef) {
+    htier = heroTier(heroDef.quality);
+    if (u.level >= heroMax) expMaxed = true;
+    // 2026-12-27：经验按原版以 0.1 为最小单位存整数（击杀 +10、助攻 +1），升级需求 = heroExpStep × 10 × 等级
+    else { expNeed = cfg.units.heroExpStep * 10 * u.level; expCur = Math.max(0, Math.min(expNeed, u.exp || 0)); }
+  }
+  if (u.kind === 'hero') name = heroDef.name;
+  else if (u.kind === 'troop') name = cfg.units.TROOPS[u.type].name;
+  else if (u.kind === 'char') name = u.ch + '（名字字）';
+  else if (u.kind === 'shovel') name = '铲子';
+  else name = '农';
+  if (st) {
+    // 2026-12-27 用户四条：等级 / 攻击力 / 攻速 同一行（同原版详情面板：攻击力两位小数、攻速 = 每秒攻击次数）；
+    // 射程靠拖动时的圆圈看，说明卡里不再写；也不再写「攻击间隔」
+    lines.push((heroDef ? '等级 ' + u.level + '/' + heroMax : '等级 ' + u.level) + '　攻击力 ' + st.dmg.toFixed(2) + '　攻速 ' + atkSpeedText(st.cd));
+    // 2026-12-26 v3：武将先写主动技能（卡上的液面就是它的进度），再写武器效果；
+    // 2026-12-27：主动技能写出当前造成多少伤害（skillDescFor）；武器效果只写简短说明（weapon.short），不带原版原文等括号
+    if (st.skill && heroDef) lines.push('主动技能「' + (cfg.units.HERO_SKILL_NAMES[u.hero] || '') + '」：每 ' + st.skill.every + ' 次普攻释放。' + battleMod.skillDescFor(cfg, u.hero, st.dmg, st.cd));
+    else if (st.skill) lines.push('技能：每攻击 ' + st.skill.every + ' 次触发一次');
+    if (st.weapon) {
+      lines.push('装备：' + st.weapon.name + '（' + metaCfg.QUALITIES[st.quality].name + '）');
+      // 2026-12-27：按当前武将取武器效果（张郃/关平拿默认武器、换装到别人的专属武器时不会出现“李典专属”等字样）
+      lines.push('武器效果：' + cfg.units.weaponEffectText(st.weapon, u.kind === 'hero' ? u.hero : null));
+    } else if (!st.skill) lines.push('技能：无（普通攻击）');
+    // 2026-12-27 参考原版详情面板：经验值按 0.1 显示 (x.x/所需)，击杀 +1、助攻 +0.1
+    if (heroDef) {
+      if (expMaxed) lines.push('经验值：已满级（Lv.' + heroMax + '）');
+      else { lines.push('经验值：(' + (expCur / 10).toFixed(1) + '/' + (expNeed / 10) + ')'); lines.push('击杀 +1　助攻 +0.1'); }
+    }
+  } else if (u.kind === 'char') {
+    var partners = hints.partnersOf(u.ch);
+    lines.push('名字字：和搭档挨在一起可合成武将');
+    lines.push('可拼：' + (partners.length ? partners.join('、') : '暂无'));
+  } else if (u.kind === 'shovel') {
+    lines.push('拖到荒地上挖开，变成可放兵的白格');
+  } else {
+    lines.push('农民：每 ' + Math.round(cfg.eco.farmerTicks * cfg.eco.tickMs / 1000) + ' 秒产 1 个馒头');
+  }
+  // 卡片贴在棋盘顶部下方、左右居中，避开顶栏和底部操作区。
+  // 面板宽度只按"短行"算（长行按面板宽度折行，不再把面板撑出屏幕）
+  var lh = 34, pad = 18, barPad = heroDef ? 30 : 0, fs = 24;
+  var maxW = 0, rows = [], j, text, headLen;
+  for (i = 0; i < lines.length; i++) if (lines[i].length <= 24) maxW = Math.max(maxW, lines[i].length * 25);
+  var w = Math.min(L.W - 40, Math.max(360, maxW + pad * 2)), h;
+  var x = (L.W - w) / 2, y = L.board.y + L.board.h * 0.06;
+  var perRow = Math.max(8, Math.floor((w - pad * 2) / fs));
+  for (i = 0; i < lines.length; i++) {
+    text = lines[i];
+    if (text.length <= perRow) { rows.push(text); continue; }
+    // 折行：第一行顶头，续行前面留两个字的位置，续行遇到标顿号/分号时优先在它后面断开
+    headLen = text.indexOf('：') + 1;
+    var rest = text, first = true;
+    while (rest.length > perRow) {
+      var cutAt = first ? perRow : perRow - 2, k2, brk = -1;
+      for (k2 = headLen; k2 < cutAt; k2++) if ('；。'.indexOf(rest.charAt(k2)) >= 0) brk = k2 + 1;
+      if (brk > headLen) cutAt = brk;
+      rows.push((first ? '' : '　　') + rest.slice(0, cutAt));
+      rest = rest.slice(cutAt);
+      first = false;
+      headLen = 0;
+    }
+    rows.push((first ? '' : '　　') + rest);
+  }
+  h = 76 + rows.length * lh + barPad;
+  ctx.save();
+  ctx.globalAlpha = 0.96;
+  rr(ctx, x, y, w, h, 14);
+  ctx.fillStyle = 'rgba(43,36,28,0.94)';
+  ctx.fill();
+  ctx.strokeStyle = '#d9a63c';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  this.dyn(ctx, '【' + name + '】', x + pad, y + 40, 30, '#ffd97a', 'left');
+  for (i = 0; i < rows.length; i++) this.line(ctx, rows[i], x + pad, y + 80 + i * lh, fs, '#f4e8d0', 'left');
+  if (heroDef) {
+    // 等级进度条：深色底槽 + 品阶色填充，满级则整条点亮
+    var bx = x + pad, bw = w - pad * 2, bh = 14;
+    var by = y + 80 + rows.length * lh - 12;
+    var ratio = expMaxed ? 1 : (expNeed > 0 ? expCur / expNeed : 0);
+    rr(ctx, bx, by, bw, bh, bh / 2);
+    ctx.fillStyle = 'rgba(20,16,12,0.85)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(217,166,60,0.7)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    if (ratio > 0) {
+      rr(ctx, bx + 2, by + 2, Math.max(bh - 4, (bw - 4) * ratio), bh - 4, (bh - 4) / 2);
+      ctx.fillStyle = htier ? htier.glow : GOLD;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+};
+
 Draw.prototype.pausePanel = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
   var r = { x: 110, y: L.H * 0.24, w: 530, h: 500 };
+  this.overlayPanel = r;
   this.woodPanel(ctx, r, '暂停');
   var bw = 380, bh = 70, x = W / 2 - bw / 2, y = r.y + 70;
   this.btn(ctx, { x: x, y: y, w: bw, h: bh }, '继续游戏', 'wood', buttons, 'resume');
@@ -6932,34 +17756,53 @@ Draw.prototype.pausePanel = function (ctx, L, game, buttons) {
 };
 Draw.prototype.resultPanel = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
-  var r = { x: 96, y: L.H * 0.18, w: 558, h: 720 }, res = game.result, reward = res.metaReward || {};
+  var r = { x: 96, y: Math.max(L.safeTop + 16, L.H * 0.1), w: 558, h: 760 }, res = game.result, reward = res.metaReward || {};
+  this.overlayPanel = r;
+  var win = res.winner === 0, draws = (game.data && game.data.skillDraws) || 0;
   this.woodPanel(ctx, r, '战报');
-  this.brushTitle(ctx, res.winner === 0 ? '胜利' : res.winner === -1 ? '平局' : '败北', W / 2, r.y + 110, 92, res.winner === 0 ? '#b8862a' : '#8a3a30');
-  this.line(ctx, '打到第 ' + (game.battle.boards[0].wave) + ' 波', W / 2, r.y + 190, 30, INK);
-  this.line(ctx, '击杀 ' + game.battle.boards[0].kills + ' · 征兵 ' + game.battle.boards[0].summons + ' 次', W / 2, r.y + 236, 24, INK2);
-  coin(ctx, W / 2 - 92, r.y + 300, 18);
-  this.dyn(ctx, '+' + (reward.coins || 0), W / 2 - 60, r.y + 300, 30, '#8a6a20', 'left');
-  star(ctx, W / 2 + 52, r.y + 300, 18, GOLD);
-  this.dyn(ctx, '+' + (reward.stars || 0), W / 2 + 80, r.y + 300, 30, '#8a6a20', 'left');
-  var drops = reward.drops || [];
-  if (drops.length) {
-    var d = cfg.units.WEAPONS[drops[0].d];
-    this.line(ctx, '获得武器：' + (d ? d.name : '') + '（' + metaCfg.QUALITIES[drops[0].q].name + '）', W / 2, r.y + 360, 24, INK);
+  this.brushTitle(ctx, win ? '胜利' : res.winner === -1 ? '平局' : '败北', W / 2, r.y + 98, 84, win ? '#b8862a' : '#8a3a30');
+  this.line(ctx, '打到第 ' + (game.battle.boards[0].wave) + ' 波', W / 2, r.y + 166, 30, INK);
+  this.line(ctx, '击杀 ' + game.battle.boards[0].kills + ' · 征兵 ' + game.battle.boards[0].summons + ' 次', W / 2, r.y + 208, 23, INK2);
+  coin(ctx, W / 2 - 110, r.y + 262, 18);
+  this.dyn(ctx, '+' + (reward.coins || 0), W / 2 - 80, r.y + 262, 30, '#8a6a20', 'left');
+  star(ctx, W / 2 + 34, r.y + 262, 18, GOLD);
+  this.dyn(ctx, '+' + (reward.stars || 0), W / 2 + 62, r.y + 262, 30, '#8a6a20', 'left');
+  this.dyn(ctx, (win ? '刀币 +' + cfg.meta.META_ECON.winCoins : '刀币 +0') + ' · 胜一场涨一星', W / 2, r.y + 300, 18, INK3);
+  // v0.6.26：整把武器不再每局直接送；战报显示这一局的敌方最小等级变化（胜 +1 / 败 -1）
+  var lvNow = reward.minLevel !== undefined ? reward.minLevel : (game.data && game.data.minLevel) || cfg.enemies.WAVES.levelBase;
+  var lvDelta = reward.minLevelDelta || 0;
+  var lvText = lvDelta > 0 ? ('敌方最小等级 ' + (reward.minLevelBefore || lvNow) + ' → ' + lvNow + '（胜利 +1）')
+    : lvDelta < 0 ? ('敌方最小等级 ' + (reward.minLevelBefore || lvNow) + ' → ' + lvNow + '（失败 -1）')
+    : ('敌方最小等级：' + lvNow + (win ? '（已到上限）' : res.winner === -1 ? '（平局不变）' : '（已到下限）'));
+  this.line(ctx, lvText, W / 2, r.y + 342, 22, INK);
+  this.line(ctx, '武器碎片在战斗中点击拾取，满 ' + metaCfg.SHARDS.perCraft + ' 个自动合成武器', W / 2, r.y + 374, 18, INK3);
+  this.line(ctx, '技能抽奖次数 +' + (reward.draws || 0) + '（现有 ' + draws + ' 次）', W / 2, r.y + 412, 22, '#7a4a1a');
+  if (game.duelLast) {
+    this.line(ctx, '好友约战：' + (game.duelLast.win ? '你赢了' : '你输了') + ' · 第 ' + game.duelLast.wave + ' 波', W / 2, r.y + 422, 21, INK2);
   }
-  this.btn(ctx, { x: W / 2 - 190, y: r.y + 430, w: 380, h: 76 }, '再来一局', 'wood', buttons, 'restart');
-  this.btn(ctx, { x: W / 2 - 190, y: r.y + 524, w: 380, h: 76 }, '回到主页', 'plain', buttons, 'home');
+  var by = r.y + 448;
+  this.btn(ctx, { x: W / 2 - 190, y: by, w: 380, h: 68 }, '再来一局', 'wood', buttons, 'restart');
+  this.btn(ctx, { x: W / 2 - 190, y: by + 78, w: 380, h: 64 }, '技能抽奖 ×' + draws, 'plain', buttons, 'skills', 22);
+  if (game.duelLast) this.btn(ctx, { x: W / 2 - 190, y: by + 150, w: 380, h: 58 }, '分享约战结果', 'plain', buttons, 'shareDuelResult', 20);
+  this.btn(ctx, { x: W / 2 - 190, y: by + (game.duelLast ? 216 : 150), w: 380, h: 58 }, '回到主页', 'plain', buttons, 'home', 20);
 };
 Draw.prototype.campPanel = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
   var r = { x: 70, y: L.H * 0.16, w: 610, h: 620 }, B = game.battle.boards[0];
+  this.overlayPanel = r;
   var sel = game.selected && game.selected.from === 'board' ? game.battle.boards[0].cellUnit[game.selected.idx] : null;
   this.woodPanel(ctx, r, '营帐');
   this.line(ctx, '当前第 ' + B.wave + ' 波', W / 2, r.y + 66, 32, INK);
   this.line(ctx, '馒头 ' + B.gold + ' · 征兵价 ' + B.summonCost(), W / 2, r.y + 112, 24, INK2);
   this.line(ctx, '阿斗的心 ' + B.hearts + '/' + cfg.eco.maxHearts, W / 2, r.y + 152, 24, INK2);
   this.line(ctx, '练兵次数 ' + B.trainLeft, W / 2, r.y + 192, 24, INK2);
-  this.btn(ctx, { x: W / 2 - 250, y: r.y + 232, w: 230, h: 72 }, '农 · ' + cfg.eco.farmerCost, 'plain', buttons, 'campFarm', 22);
-  this.btn(ctx, { x: W / 2 + 20, y: r.y + 232, w: 230, h: 72 }, '练兵 ×' + B.trainLeft, 'plain', buttons, 'campTrain', 22);
+  // 2026-12-21 农民暂不做（economy.farmerOpen=false）：营帐不画"农"按钮；开放时自动恢复原两列布局
+  if (cfg.eco.farmerOpen) {
+    this.btn(ctx, { x: W / 2 - 250, y: r.y + 232, w: 230, h: 72 }, '农 · ' + cfg.eco.farmerCost, 'plain', buttons, 'campFarm', 22);
+    this.btn(ctx, { x: W / 2 + 20, y: r.y + 232, w: 230, h: 72 }, '练兵 ×' + B.trainLeft, 'plain', buttons, 'campTrain', 22);
+  } else {
+    this.btn(ctx, { x: W / 2 - 250, y: r.y + 232, w: 500, h: 72 }, '练兵 ×' + B.trainLeft, 'plain', buttons, 'campTrain', 22);
+  }
   this.btn(ctx, { x: W / 2 - 250, y: r.y + 318, w: 230, h: 72 }, sel ? '撤兵' : '撤兵（先选单位）', 'plain', buttons, 'campSell', 18);
   this.btn(ctx, { x: W / 2 + 20, y: r.y + 318, w: 230, h: 72 }, '继续', 'wood', buttons, 'closeCamp', 22);
   this.line(ctx, '技巧：漏怪也能赢，只要比对手晚倒', W / 2, r.y + 424, 20, INK3);
@@ -6968,15 +17811,23 @@ Draw.prototype.campPanel = function (ctx, L, game, buttons) {
 Draw.prototype.help = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
   var r = { x: 60, y: L.safeTop + 60, w: 630, h: Math.min(L.H - 160, 980) };
+  this.overlayPanel = r;
   this.woodPanel(ctx, r, '玩法说明');
   var lines = [
-    '1. 点【征兵】花馒头抽卡：刀、弓、枪、骑、名字字、铲子。',
+    '1. 点【征兵】花馒头抽卡：刀、弓、枪、锤、矛、骑、名字字、铲子。',
     '2. 把卡拖到自己的下半场。两个相同的兵、同级，叠在一起升一级。',
     '3. 名字字按顺序横着或竖着挨在一起，会合成武将（例如 马+超 = 马超）。',
     '4. 武将是一张宽牌：两字名占 2 格，三字名占 3 格，自动按专属武器出手。',
-    '5. 敌人沿左右两条框外行军道走向阿斗，走到就扣一颗心；10 颗心掉光就输。',
-    '6. 你只要比对手晚倒就行；阿斗挨打会补馒头（卖血经济）。',
-    '7. 铲子挖荒地；农、练兵、撤兵都在左边的【营】里。'
+    '5. 敌人沿棋盘里浅色的路径格走向角落的斗，走到就扣一颗心；' + cfg.eco.maxHearts + ' 颗心掉光就输。',
+    '6. 你只要比对手晚倒就行；阿斗挨打会补 ' + cfg.eco.hitGold + ' 个馒头（卖血经济）。',
+    '7. 铲子挖荒地；练兵、撤兵都在左边的【营】里。',
+    '8. 段位：士兵→伍长→什长→百户→千户→校尉→都尉→指挥使→总兵→都统→将军→大将军，每段 5 级、每级 3 星，赢一场涨一星。',
+    '9. 体力每天 0 点回满 10 点，每局花 1 点；胜 +10 刀币、负 +0。对手由系统生成同图同段位的电脑镜像（当前原型没有服务端真人匹配）。',
+    '10. 每局结束送 1 次技能抽奖（3 选 1）：主动 2 槽、被动 5 槽；也可分享或 20 刀币抽一次（原型未接真实广告，广告抽奖暂不开放）。',
+    '11. 每天 0 点地图自动轮换，相邻两天不会重复（共 12 张图）。锤兵单体高伤，矛兵直线穿透。',
+    '12. 首页「武将配置」可给武将和基础兵种装备武器；点左上头像可更换头像。',
+    '13. 武器碎片由击败的敌方武将掉落：点场地上的碎片拾取，不捡就会消失；对手掉落捡不了。',
+    '14. 同种碎片满 10 个自动合成 1 把武器（白绿蓝紫金五档）；胜一局敌方最小等级 +1，败一局 -1。'
   ];
   var y = r.y + 70, i;
   for (i = 0; i < lines.length; i++) {
@@ -6990,8 +17841,9 @@ Draw.prototype.intro = function (ctx, L, game) {
   var p = Math.min(1, game.introT / 1400);
   var cx = W / 2, cy = L.board.y + L.board.h / 2;
   var x0 = cx, y0 = cy;
-  var x1 = L.board.x - L.board.lane * 0.5, y1 = L.board.y + L.board.cell * 0.4;
-  var x2 = L.board.x + L.board.w + L.board.lane * 0.5, y2 = L.board.y + L.board.h - L.board.cell * 0.4;
+  // 两个斗从棋盘中心走向各自角落格心：对手斗 r0c0（左上），我方斗 r9c7（右下）
+  var x1 = L.board.x + L.board.cell * 0.5, y1 = L.board.y + L.board.cell * 0.5;
+  var x2 = L.board.x + L.board.w - L.board.cell * 0.5, y2 = L.board.y + L.board.h - L.board.cell * 0.5;
   this.line(ctx, '斗', x0 + (x1 - x0) * p, y0 + (y1 - y0) * p, 40, '#2f241a');
   this.line(ctx, '斗', x0 + (x2 - x0) * p, y0 + (y2 - y0) * p, 40, '#2f241a');
   if (p > 0.5 && p < 0.9) this.line(ctx, '护驾！护驾！', x0 + (x1 - x0) * p + 70, y0 + (y1 - y0) * p - 24, 20, INK2);
@@ -7001,21 +17853,214 @@ Draw.prototype.intro = function (ctx, L, game) {
   var m = game.match || {};
   var st = game.data && game.data.stats ? game.data.stats : null;
   var myRate = st && st.matches > 0 ? Math.round(st.wins * 100 / st.matches) : 50;
-  var yB = L.board.y + L.board.h * 0.2, yR = L.board.y + L.board.h * 0.68;
+  // 2026-12-21 用户第 13 条 + 审计纠正：对战信息必须"上对手、下自己"，与棋盘上下半场一致；
+  // 颜色沿用匹配页/原版 frame-61 的一手证据：蓝旗=对手、红旗=自己。
+  // 2026-12-27 用户要求：开局信息改成"我方在右（右下）、对方在左（左上）"——
+  // 对手蓝旗贴左上方、从左滑入；我方红旗贴右下方、从右滑入。
+  var yOpp = L.board.y + L.board.h * 0.18, yMe = L.board.y + L.board.h * 0.66;
+  // 2026-12-27 用户补充：开局横幅底色要浅、半透明，不能把下面的地图全遮住。
+  // 改成浅蓝/浅红 + 约 50% 透明度的 rgba（hangBanner 直接当 fillStyle/strokeStyle 用），
+  // 文字改用深墨色，保证透过横幅仍能看清地图，同时字也看得清。
   ctx.save();
-  ctx.globalAlpha = 0.94;
-  // 蓝旗（我方）从左滑入，滑满时左侧留 12px 边距
-  var xb = -bw - 20 + (bw + 32) * easeOutCubic(pin) - pout * (bw + 60);
-  this.hangBanner(ctx, xb, yB, bw, bh, '#3f6f96', '#2a4a6a');
-  this.line(ctx, '主公', xb + 30, yB + bh * 0.4, 34, '#f4ead0', 'left');
-  this.dyn(ctx, '胜率: ' + myRate + '%', xb + 30, yB + bh * 0.74, 22, '#f4ead0', 'left');
-  // 红旗（对手）从右滑入，滑满时右侧留 12px 边距
-  var rxs = W + 10, rxe = W - bw - 12;
-  var rx = rxs - (rxs - rxe) * easeOutCubic(pin) + pout * (bw + 60);
-  this.hangBanner(ctx, rx, yR, bw, bh, '#a8483a', '#6f2018');
-  this.line(ctx, m.oppRank ? '对手·' + m.oppRank : '对手', rx + bw - 30, yR + bh * 0.4, 34, '#f4ead0', 'right');
-  this.dyn(ctx, '胜率: ' + (m.oppRate || '50.0') + '%', rx + bw - 30, yR + bh * 0.74, 22, '#f4ead0', 'right');
+  // 上方偏左：对手蓝旗，从左滑入（文字靠左）
+  var ox = -bw - 20 + (bw + 32) * easeOutCubic(pin) - pout * (bw + 60);
+  this.hangBanner(ctx, ox, yOpp, bw, bh, 'rgba(132,180,212,0.5)', 'rgba(52,92,126,0.8)');
+  this.line(ctx, m.oppRank ? '对手·' + m.oppRank : '对手', ox + 30, yOpp + bh * 0.4, 34, '#241a12', 'left');
+  this.dyn(ctx, '胜率: ' + (m.oppRate || '50.0') + '%', ox + 30, yOpp + bh * 0.74, 22, '#241a12', 'left');
+  // 下方偏右：我方红旗，从右滑入（文字靠右）
+  var mxs = W + 10, mxe = W - bw - 12;
+  var mx = mxs - (mxs - mxe) * easeOutCubic(pin) + pout * (bw + 60);
+  this.hangBanner(ctx, mx, yMe, bw, bh, 'rgba(224,140,124,0.5)', 'rgba(140,54,42,0.8)');
+  this.line(ctx, '主公', mx + bw - 30, yMe + bh * 0.4, 34, '#241a12', 'right');
+  this.dyn(ctx, '胜率: ' + myRate + '%', mx + bw - 30, yMe + bh * 0.74, 22, '#241a12', 'right');
   ctx.restore();
+};
+
+// ---------- 天赋序列页（2026-12-19 需求第 8 条） ----------
+// 六个 tab：刀/剑/枪/弓/锤/矛；每个 tab 从上到下 6 个节点，不能跨级：
+// 小格（攻击+2 / 攻速+5%）最多 5 级、大格（分支特效）1 级；顶部显示可用技能点（每升一大段位 +1 点）。
+// 点节点展示说明与升级按钮，再点一次取消选择。
+Draw.prototype.talents = function (ctx, L, game) {
+  var buttons = [], st = game.talentState(), tab = game.talentTab || 'dao', i, k;
+  var TAL = cfg.talents;
+  if (!TAL.TABS[tab]) tab = 'dao';
+  var def = TAL.TABS[tab], nodes = def.nodes, levels = null;
+  for (i = 0; i < st.tabs.length; i++) if (st.tabs[i].id === tab) levels = st.tabs[i].levels;
+  if (!levels) { levels = []; for (i = 0; i < nodes.length; i++) levels.push(0); }
+  this.background(ctx, L, 'paper', (game.time - (game.homeAt || 0)) / 1000);
+  var top = L.safeTop + 8;
+  this.backArrow(ctx, { x: 24, y: top + 2, w: 64, h: 54 }, buttons);
+  this.brushTitle(ctx, '天赋序列', W / 2, top + 40, 42, '#9c4239');
+  // 可用技能点条：点数 + 已用 + 已晋升段位数
+  var pw = 486, ph = 34, px = W / 2 - pw / 2, py = top + 70;
+  rr(ctx, px, py, pw, ph, 17);
+  ctx.fillStyle = 'rgba(120,70,24,0.12)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120,74,26,0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  star(ctx, px + 24, py + ph / 2, 11, '#e0b04a');
+  this.line(ctx, '可用技能点 ' + st.points + ' · 已用 ' + st.used + ' / 已晋升 ' + st.earned + ' 个大段位', W / 2 + 8, py + ph / 2, 18, '#7a3a12', 'center', null, 'kai');
+  // 六个分支 tab：字 + 本系已用/上限
+  var tw = Math.floor((W - 48 - 5 * 6) / 6), th = 54, ty = top + 110, tabMax = 0;
+  for (k = 0; k < nodes.length; k++) tabMax += nodes[k].max;
+  for (i = 0; i < TAL.TAB_ORDER.length; i++) {
+    var tid = TAL.TAB_ORDER[i], tdef = TAL.TABS[tid], tx = 24 + i * (tw + 6), active = tid === tab;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    rr(ctx, tx + 2, ty + 3, tw, th, 10);
+    ctx.fillStyle = 'rgba(30,22,12,0.28)';
+    ctx.fill();
+    rr(ctx, tx, ty, tw, th, 10);
+    var tg = ctx.createLinearGradient(0, ty, 0, ty + th);
+    if (active) { tg.addColorStop(0, '#fbe08a'); tg.addColorStop(0.5, '#f0c450'); tg.addColorStop(1, '#d99a24'); }
+    else { tg.addColorStop(0, '#fffaf0'); tg.addColorStop(1, '#ecdfc4'); }
+    ctx.fillStyle = tg;
+    ctx.fill();
+    ctx.strokeStyle = active ? '#7a3a12' : '#6a5540';
+    ctx.lineWidth = active ? 4 : 2.5;
+    ctx.stroke();
+    ctx.restore();
+    this.line(ctx, tdef.char, tx + tw / 2, ty + th * 0.42, 26, active ? '#4a2c0a' : INK, 'center', null, 'kai');
+    var usedTab = 0;
+    if (active) { for (k = 0; k < levels.length; k++) usedTab += levels[k]; }
+    else {
+      for (k = 0; k < st.tabs.length; k++) if (st.tabs[k].id === tid) {
+        var j2;
+        for (j2 = 0; j2 < st.tabs[k].levels.length; j2++) usedTab += st.tabs[k].levels[j2];
+      }
+    }
+    this.dyn(ctx, usedTab + '/' + tabMax, tx + tw / 2, ty + th - 12, 12, active ? '#6a3a12' : '#7a6a58');
+    buttons.push({ x: tx, y: ty, w: tw, h: th, id: 'talentTab:' + tid, tabId: tid });
+  }
+  // 底部详情卡（固定位置）；上面 6 个节点在剩余空间里居中
+  var detailH = Math.min(198, Math.max(150, Math.round(L.H * 0.145)));
+  var detailY = L.H - (L.safeBottom || 0) - 10 - detailH;
+  var treeTop = top + 174, gap = 8, avail = detailY - 10 - treeTop;
+  var nodeH = Math.floor((avail - gap * 5) / 6);
+  if (nodeH > 124) nodeH = 124;
+  if (nodeH < 44) nodeH = 44;
+  var total = nodeH * 6 + gap * 5;
+  var y0 = treeTop + Math.max(0, Math.floor((avail - total) / 2));
+  var nx = 64, nw = W - 128, sel = game.talentSel;
+  if (sel === undefined) sel = null;
+  // 节点之间的竖向连线（左列徽记轴）
+  var spineX = nx + 34, spineTop = y0 + nodeH / 2, spineBot = y0 + 5 * (nodeH + gap) + nodeH / 2;
+  ctx.strokeStyle = 'rgba(110,84,48,0.4)';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(spineX, spineTop);
+  ctx.lineTo(spineX, spineBot);
+  ctx.stroke();
+  for (i = 0; i < nodes.length; i++) {
+    var nd = nodes[i], lv = levels[i], maxed = lv >= nd.max;
+    var unlocked = i === 0 || levels[i - 1] >= nodes[i - 1].max;
+    var canUp = unlocked && !maxed && st.points > 0;
+    var isSel = sel === i, isBig = nd.kind === 'big';
+    var ry = y0 + i * (nodeH + gap), cy2 = ry + nodeH / 2;
+    var stateTxt, stateCol;
+    if (maxed) { stateTxt = '已满级'; stateCol = '#2f7a3e'; }
+    else if (!unlocked) { stateTxt = '未解锁'; stateCol = '#8a8272'; }
+    else if (canUp) { stateTxt = '可升级'; stateCol = '#b8561f'; }
+    else { stateTxt = '技能点不足'; stateCol = '#8a6a20'; }
+    ctx.save();
+    ctx.lineJoin = 'round';
+    if (isSel) {
+      rr(ctx, nx - 5, ry - 5, nw + 10, nodeH + 10, 15);
+      ctx.fillStyle = 'rgba(240,184,64,0.5)';
+      ctx.fill();
+    }
+    rr(ctx, nx + 2, ry + 3, nw, nodeH, 11);
+    ctx.fillStyle = 'rgba(30,22,12,0.24)';
+    ctx.fill();
+    rr(ctx, nx, ry, nw, nodeH, 11);
+    ctx.fillStyle = !unlocked ? '#d8cfba' : isBig ? '#f8e4ac' : '#fbf2d8';
+    ctx.fill();
+    ctx.strokeStyle = isSel ? '#c2861e' : isBig ? '#9a6a22' : '#6a5540';
+    ctx.lineWidth = isSel ? 4.5 : 2.5;
+    ctx.stroke();
+    // 左侧徽记：小格写「攻/速」，大格写本分支兵种字
+    var br = Math.min(21, nodeH * 0.3);
+    circle(ctx, spineX, cy2, br);
+    ctx.fillStyle = !unlocked ? '#b3aa96' : isBig ? '#b85640' : '#4e6068';
+    ctx.fill();
+    ctx.strokeStyle = isSel ? '#f6d34a' : '#2a1a10';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    var badgeCh = isBig ? def.char : (nd.stat === 'atk' ? '攻' : '速');
+    this.line(ctx, badgeCh, spineX, cy2, Math.round(br * 0.95), '#fbe7b0', 'center', '#2a1a10', 'kai', 0.1);
+    // 名称 + 说明
+    var nameY = nodeH >= 64 ? ry + nodeH * 0.34 : ry + nodeH * 0.5;
+    this.line(ctx, nd.name, nx + 70, nameY, nodeH >= 64 ? 24 : 20, unlocked ? '#2b2018' : '#8a8272', 'left', null, 'kai');
+    if (nodeH >= 58) {
+      this.line(ctx, nd.desc, nx + 70, ry + nodeH * 0.68, nodeH >= 80 ? 17 : 14, unlocked ? INK2 : '#968e7e', 'left', null, 'kai');
+    }
+    // 右侧：小格 5 枚进度块；大格 1 枚菱形
+    var pipX = nx + nw - 24, pipY = ry + nodeH * 0.4, j, p;
+    if (isBig) {
+      p = pipX - 12;
+      ctx.save();
+      ctx.translate(p, pipY);
+      ctx.rotate(Math.PI / 4);
+      rr(ctx, -11, -11, 22, 22, 4);
+      ctx.fillStyle = lv > 0 ? '#d9a63c' : 'rgba(120,100,70,0.22)';
+      ctx.fill();
+      ctx.strokeStyle = lv > 0 ? '#7a4a1a' : 'rgba(90,74,50,0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      for (j = 0; j < nd.max; j++) {
+        p = pipX - (nd.max - 1 - j) * 18 - 16;
+        rr(ctx, p, pipY - 7, 15, 14, 3);
+        ctx.fillStyle = j < lv ? '#d9a63c' : 'rgba(120,100,70,0.2)';
+        ctx.fill();
+        ctx.strokeStyle = j < lv ? '#7a4a1a' : 'rgba(90,74,50,0.45)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+    if (nodeH >= 64) this.line(ctx, stateTxt, pipX - 6, ry + nodeH * 0.72, 14, stateCol, 'right', null, 'kai');
+    else this.line(ctx, stateTxt, pipX - 6, ry + nodeH * 0.46, 12, stateCol, 'right', null, 'kai');
+    ctx.restore();
+    buttons.push({ x: nx, y: ry, w: nw, h: nodeH, id: 'talentNode:' + i, nodeIdx: i });
+  }
+  // 底部说明卡
+  var dr = { x: 40, y: detailY, w: W - 80, h: detailH };
+  ctx.save();
+  ctx.lineJoin = 'round';
+  rr(ctx, dr.x + 2, dr.y + 3, dr.w, dr.h, 12);
+  ctx.fillStyle = 'rgba(30,22,12,0.25)';
+  ctx.fill();
+  rr(ctx, dr.x, dr.y, dr.w, dr.h, 12);
+  ctx.fillStyle = '#fbf2d8';
+  ctx.fill();
+  ctx.strokeStyle = '#4a3728';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  rr(ctx, dr.x + 6, dr.y + 6, dr.w - 12, dr.h - 12, 8);
+  ctx.strokeStyle = 'rgba(90,66,40,0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+  var selNode = (sel !== null && sel >= 0 && sel < nodes.length) ? nodes[sel] : null;
+  if (selNode) {
+    var slv = levels[sel], smax = slv >= selNode.max, sUn = sel === 0 || levels[sel - 1] >= nodes[sel - 1].max;
+    this.line(ctx, selNode.name + '  Lv.' + slv + '/' + selNode.max, dr.x + 24, dr.y + 30, 25, '#8a3a1c', 'left', null, 'kai');
+    var para2 = selNode.desc + (selNode.kind === 'big' ? '（大格只能升 1 级，共两处）' : '（小格最多升 5 级，每级消耗 1 技能点）');
+    this.para(ctx, para2, dr.x + 24, dr.y + 52, dr.w - 48, 17, INK, 24);
+    this.line(ctx, '再点一次取消', dr.x + dr.w - 22, dr.y + dr.h - 30, 15, INK3, 'right', null, 'kai');
+    if (smax) this.line(ctx, '这一格已满级', dr.x + 24, dr.y + dr.h - 30, 19, '#2f7a3e', 'left', null, 'kai');
+    else if (!sUn) this.line(ctx, '先点满上一格才能解锁', dr.x + 24, dr.y + dr.h - 30, 19, '#8a6a20', 'left', null, 'kai');
+    else if (st.points <= 0) this.line(ctx, '技能点不足（每升一大段位 +1 点）', dr.x + 24, dr.y + dr.h - 30, 19, '#8a3a20', 'left', null, 'kai');
+    else this.goldBtn(ctx, { x: dr.x + 24, y: dr.y + dr.h - 54, w: 246, h: 44 }, '升级（消耗 1 技能点）', buttons, 'talentUpgrade', 20);
+  } else {
+    this.line(ctx, '点一个节点查看说明，再点一次取消选择', W / 2, dr.y + dr.h * 0.36, 22, INK2, 'center', null, 'kai');
+    this.line(ctx, def.name + '系天赋：6 格从上往下依次解锁，不能跨级 · 每升一大段位 +1 技能点', W / 2, dr.y + dr.h * 0.66, 16, INK3, 'center', null, 'kai');
+  }
+  this.toastAndBanner(ctx, L, game);
+  return buttons;
 };
 
 // ---------- 武器装备页 ----------
@@ -7125,7 +18170,7 @@ Draw.prototype.weapons = function (ctx, L, game) {
   var start = page * per, shown = stacks.slice(start, start + per);
   this.background(ctx, L, 'green');
   // 流式武器标签：按字数定宽，统一深棕描边，品质靠文字颜色（原版图2）。
-  var chipH = 64, gapX = 8, gapY = 14, margin = 36, maxW = W - margin * 2;
+  var chipH = 60, gapX = 8, gapY = 12, margin = 36, maxW = W - margin * 2;
   var rows = [], row, rw, st, def, name, cw;
   for (i = 0; i < shown.length; i++) {
     st = shown[i];
@@ -7137,17 +18182,38 @@ Draw.prototype.weapons = function (ctx, L, game) {
     rw += (row.items.length > 1 ? gapX : 0) + cw;
     row.w = rw;
   }
-  if (rows.length > 9) { chipH = 44; gapY = 6; }
-  var gy = L.safeTop + 108;
-  var pgY = gy + rows.length * (chipH + gapY) + 12;
-  var hh = 88, hgap = 10, hw = 132, hgx = (W - (hw * 4 + hgap * 3)) / 2;
-  var maxHeroTitle = L.H - 40 - 38 - 4 * (hh + hgap);
-  var heroTitleY = Math.min(Math.max(pgY + 120, Math.round(L.H * 0.60)), maxHeroTitle);
-  var hgy = heroTitleY + 38;
-  this.weaponBackdrop(ctx, L, heroTitleY - 26);
-  // 头部：白折线返回 + 金匾标题 + 金币
+  if (rows.length > 6) { chipH = 46; gapY = 6; }
+  var gy = L.safeTop + 100;
+  var pgY = gy + rows.length * (chipH + gapY) + 4;
+  // v0.6.26：武器碎片区（固定 5×2 小格/页），展示每种未合成武器的碎片数 n/10。
+  var shards = game.shardList ? game.shardList() : [];
+  var spPer = 10, spPageCount = Math.max(1, Math.ceil(shards.length / spPer));
+  var spPage = game.metaShardPage || 0;
+  if (spPage >= spPageCount) spPage = spPageCount - 1;
+  if (spPage < 0) spPage = 0;
+  var spShown = shards.slice(spPage * spPer, spPage * spPer + spPer);
+  var shardTop = pgY + 58;
+  var shTitleY = shardTop + 18;
+  var shGridY = shardTop + 50;
+  var shCols = 5, shGap = 8, shH = 40, shRowGap = 8;
+  var shChipW = Math.floor((W - margin * 2 - (shCols - 1) * shGap) / shCols);
+  var shRows = Math.max(1, Math.ceil(spShown.length / shCols));
+  var shardH = spShown.length ? (50 + shRows * (shH + shRowGap) + 2) : 50;
+  // ---- 基础兵种：独占第一行（2026-12-19 需求第 3 条，可装备武器） ----
+  var tcols = cfg.units.TROOP_ORDER.length, tgap = 8;
+  var tw2 = Math.floor((W - 48 - (tcols - 1) * tgap) / tcols), th2 = 96;
+  var landY = shardTop + shardH + 2, troopTitleY = landY + 40, tyy = troopTitleY + 30;
+  // ---- 我的武将：4×4，卡高按剩余高度自适应 ----
+  var heroTitleY = tyy + th2 + 46, hgap = 8;
+  var hw = Math.floor((W - 48 - 3 * hgap) / 4);
+  var heroStart = heroTitleY + 34;
+  var hh = Math.floor((L.H - 34 - heroStart - 3 * hgap) / 4);
+  if (hh > 146) hh = 146;
+  if (hh < 54) hh = 54;
+  this.weaponBackdrop(ctx, L, landY);
+  // 头部：白折线返回 + 金匾标题「武将配置」 + 金币
   this.weaponBack(ctx, L.page.back, buttons);
-  this.line(ctx, '武器装备', W / 2, L.page.titleY + 6, 46, '#f4c94a', 'center', '#2b1d12', 'brush', 0.2);
+  this.line(ctx, '武将配置', W / 2, L.page.titleY + 6, 46, '#f4c94a', 'center', '#2b1d12', 'brush', 0.2);
   coin(ctx, L.page.coins.x + 26, L.page.coins.y + 21, 15);
   this.dyn(ctx, String(d.coins), L.page.coins.x + 50, L.page.coins.y + 21, 24, '#3a2e20', 'left');
   for (i = 0; i < rows.length; i++) {
@@ -7159,19 +18225,39 @@ Draw.prototype.weapons = function (ctx, L, game) {
     }
   }
   var pcx = W / 2;
-  this.roundArrow(ctx, pcx - 118, pgY + 26, 1, buttons, 'pagePrev');
-  this.line(ctx, (page + 1) + '/' + pageCount, pcx, pgY + 26, 30, '#2a2016', 'center', '#f2e6cc', 'kai', 0.22);
-  this.roundArrow(ctx, pcx + 118, pgY + 26, -1, buttons, 'pageNext');
-  this.ticketBtn(ctx, { x: W - 196, y: pgY + 2, w: 164, h: 50 }, '一键回收', buttons, 'recycle');
+  this.roundArrow(ctx, pcx - 118, pgY + 28, 1, buttons, 'pagePrev');
+  this.line(ctx, (page + 1) + '/' + pageCount, pcx, pgY + 28, 30, '#2a2016', 'center', '#f2e6cc', 'kai', 0.22);
+  this.roundArrow(ctx, pcx + 118, pgY + 28, -1, buttons, 'pageNext');
+  this.ticketBtn(ctx, { x: W - 196, y: pgY + 4, w: 164, h: 50 }, '一键回收', buttons, 'recycle');
+  // 武器碎片区：已合成武器走上面的武器签；未满 10 个的碎片在这里按武器种类展示各自数量
+  if (shards.length) {
+    this.line(ctx, '武器碎片（满 ' + metaCfg.SHARDS.perCraft + ' 自动合成）', W / 2, shTitleY, 23, '#2a2016', 'center', '#f2e6cc', 'kai', 0.18);
+    if (spPageCount > 1) {
+      this.roundArrow(ctx, W - 130, shTitleY, 1, buttons, 'shardPagePrev');
+      this.line(ctx, (spPage + 1) + '/' + spPageCount, W - 93, shTitleY, 18, '#2a2016', 'center', '#f2e6cc', 'kai', 0.16);
+      this.roundArrow(ctx, W - 56, shTitleY, -1, buttons, 'shardPageNext');
+    }
+    for (i = 0; i < spShown.length; i++) {
+      var sx0 = margin + (i % shCols) * (shChipW + shGap);
+      var sy0 = shGridY + Math.floor(i / shCols) * (shH + shRowGap);
+      this.shardChip(ctx, { x: sx0, y: sy0, w: shChipW, h: shH }, spShown[i], buttons);
+    }
+  } else {
+    this.line(ctx, '武器碎片：击败敌方武将掉落，点击拾取；不捡会消失，满 ' + metaCfg.SHARDS.perCraft + ' 自动合成', W / 2, shardTop + 24, 18, '#4a3a28', 'center', '#f2e6cc', 'kai', 0.08);
+  }
+  // 基础兵种区（5 个兵种排成一行，独占第一行）
+  this.line(ctx, '基础兵种', W / 2, troopTitleY, 34, '#2b2018', 'center', '#f2e6cc', 'brush', 0.2);
+  for (i = 0; i < tcols; i++) {
+    this.troopCard(ctx, { x: 24 + i * (tw2 + tgap), y: tyy, w: tw2, h: th2 }, cfg.units.TROOP_ORDER[i], game, buttons);
+  }
   // 我的武将
-  this.line(ctx, '我的武将', W / 2, heroTitleY, 36, '#2b2018', 'center', '#f2e6cc', 'brush', 0.22);
-  var hgy = heroTitleY + 38;
+  this.line(ctx, '我的武将', W / 2, heroTitleY, 34, '#2b2018', 'center', '#f2e6cc', 'brush', 0.2);
   for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
     var hid = cfg.units.HERO_ORDER[i];
-    var hxx = hgx + (i % 4) * (hw + hgap), hyy = hgy + Math.floor(i / 4) * (hh + hgap);
+    var hxx = 24 + (i % 4) * (hw + hgap), hyy = heroStart + Math.floor(i / 4) * (hh + hgap);
     this.heroCard(ctx, { x: hxx, y: hyy, w: hw, h: hh }, hid, game, buttons);
   }
-  this.dyn(ctx, '把武器拖到对应武将身上即可装备替换', W / 2, L.H - 22, 17, 'rgba(244,232,204,0.75)');
+  this.dyn(ctx, '把武器拖到武将或基础兵种身上即可装备替换', W / 2, L.H - 20, 16, 'rgba(244,232,204,0.78)');
   // 拖动中的武器名片，跟随手指浮在最高层
   if (game.metaDrag && game.metaDrag.moved && game.metaDrag.stack) {
     var gs = game.metaDrag.stack, gd = cfg.units.WEAPONS[gs.d], gn = gd ? gd.name : '';
@@ -7196,6 +18282,79 @@ Draw.prototype.weapons = function (ctx, L, game) {
   else if (game.overlay === 'heroDetail') this.heroDetail(ctx, L, game, buttons);
   this.toastAndBanner(ctx, L, game);
   return buttons;
+};
+// 拖动武器时的适用目标高亮：金色外发光脉动 + 加粗金框 + 右上「可装备」角标（需求第 6 条）。
+Draw.prototype.hlCard = function (ctx, r, game, rad) {
+  var t = ((game && game.time) || 0) / 1000;
+  var pulse = 0.62 + 0.38 * Math.abs(Math.sin(t * 5));
+  var k = rad || 8;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  rr(ctx, r.x - 8, r.y - 8, r.w + 16, r.h + 16, k + 4);
+  ctx.fillStyle = 'rgba(255,196,46,' + (0.34 * pulse + 0.2).toFixed(3) + ')';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,226,120,' + (0.55 + 0.4 * pulse).toFixed(3) + ')';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.restore();
+};
+Draw.prototype.canTag = function (ctx, r) {
+  var w = 44, h = 18, x = r.x + r.w - w - 5, y = r.y + 5;
+  rr(ctx, x, y, w, h, 5);
+  ctx.fillStyle = '#e0a21e';
+  ctx.fill();
+  ctx.strokeStyle = '#7a4a12';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  this.line(ctx, '可装备', x + w / 2, y + h / 2, 12, '#3f2606', 'center', null, 'kai');
+};
+// 基础兵种格：显示兵种字、兵种名与已装备武器；可接受对应类别武器（拖放目标 id = troop:<type>）。
+Draw.prototype.troopCard = function (ctx, r, type, game, buttons) {
+  var td = cfg.units.TROOPS[type], md = game.metaDrag, can = false, dr;
+  if (md && md.moved && md.stack) {
+    dr = cfg.units.WEAPONS[md.stack.d];
+    if (dr && cfg.units.troopAcceptsWeapon(type, dr.cls, md.stack.d)) can = true;
+  }
+  var instId = game.data.equipped['troop:' + type];
+  var inst = instId ? game.data.weapons[instId] : null;
+  var instDef = inst ? cfg.units.WEAPONS[inst.d] : null;
+  var split = Math.round(r.h * 0.56), cy = r.y + split * 0.5;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  if (can) this.hlCard(ctx, r, game);
+  rr(ctx, r.x + 2, r.y + 3, r.w, r.h, 8);
+  ctx.fillStyle = 'rgba(30,24,14,0.25)';
+  ctx.fill();
+  rr(ctx, r.x, r.y, r.w, r.h, 8);
+  ctx.fillStyle = can ? '#fff2c4' : '#f7f4ea';
+  ctx.fill();
+  ctx.strokeStyle = can ? '#e0a21e' : '#3f3528';
+  ctx.lineWidth = can ? 5 : 3;
+  ctx.stroke();
+  ctx.save();
+  rr(ctx, r.x, r.y, r.w, r.h, 8);
+  ctx.clip();
+  ctx.fillStyle = '#e6dcc4';
+  ctx.fillRect(r.x, r.y + split, r.w, r.h - split);
+  ctx.strokeStyle = 'rgba(60,48,34,0.35)';
+  ctx.lineWidth = 1.5;
+  seg(ctx, r.x + 4, r.y + split, r.x + r.w - 4, r.y + split);
+  ctx.restore();
+  ctx.restore();
+  // 左侧兵种圆徽（字）：刀/弓/枪/锤/矛
+  circle(ctx, r.x + 28, cy, 20);
+  ctx.fillStyle = can ? '#b85640' : '#4e6068';
+  ctx.fill();
+  ctx.strokeStyle = '#2a1a10';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  this.line(ctx, td.char, r.x + 28, cy, 23, '#fbe7b0', 'center', null, 'kai');
+  // 右侧：兵种名 + 已装备武器名
+  this.line(ctx, td.name, r.x + 54, r.y + split * 0.48, 24, '#2b231b', 'left', null, 'kai');
+  this.line(ctx, instDef ? instDef.name : '未装备', r.x + 54, r.y + split + (r.h - split) * 0.54, 17,
+    instDef ? weaponTextColor(inst.q) : '#8a7a62', 'left', null, 'kai');
+  if (can) this.canTag(ctx, r);
+  buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'troop:' + type, ttype: type });
 };
 Draw.prototype.backArrow = function (ctx, r, buttons) {
   ctx.strokeStyle = '#3a2e20';
@@ -7256,29 +18415,59 @@ Draw.prototype.weaponChip = function (ctx, r, st, buttons, idx) {
   // stack 元数据给 game.js 的拖放判定用，不改变 w:idx 的按钮契约。
   buttons.push({ x: r.x, y: r.y - br, w: r.w, h: r.h + br, id: 'w:' + idx, stack: st });
 };
+// v0.6.26：武器碎片小签（虚线纸牌 + 右侧 n/10 进度徽章），只读展示，不能拖拽装备。
+Draw.prototype.shardChip = function (ctx, r, sc, buttons) {
+  var def = cfg.units.WEAPONS[sc.d], name = def ? def.name : '未知';
+  var per = metaCfg.SHARDS.perCraft || 10;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  rr(ctx, r.x, r.y, r.w, r.h, 6);
+  ctx.fillStyle = 'rgba(255,250,238,0.82)';
+  ctx.fill();
+  ctx.strokeStyle = '#6b5032';
+  ctx.lineWidth = 2;
+  if (ctx.setLineDash) ctx.setLineDash([5, 3]);
+  ctx.stroke();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+  circle(ctx, r.x + 18, r.y + r.h / 2, 11);
+  ctx.fillStyle = '#a8382c';
+  ctx.fill();
+  ctx.restore();
+  this.line(ctx, '碎', r.x + 18, r.y + r.h / 2 + 1, 15, '#fff4d8', 'center', null, 'kai');
+  // 武器名按可用宽度自适应字号，最长 5 字（铁蒺藜骨朵）也不挤出右侧徽章
+  var badgeW = 42, nameW = r.w - 36 - badgeW - 8;
+  var fs = Math.max(14, Math.min(20, Math.floor(nameW / Math.max(1, name.length))));
+  this.line(ctx, name, r.x + 33 + nameW / 2, r.y + r.h / 2, fs, '#3a2c1e', 'center', null, 'kai');
+  var bx = r.x + r.w - badgeW, by = r.y + r.h / 2;
+  rr(ctx, bx, by - 13, badgeW - 4, 26, 13);
+  ctx.fillStyle = sc.count >= per - 1 ? '#c0392b' : '#d8d0bc';
+  ctx.fill();
+  ctx.strokeStyle = '#4a3a28';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  this.dyn(ctx, sc.count + '/' + per, bx + (badgeW - 4) / 2, by + 1, 14, sc.count >= per - 1 ? '#fff4d8' : '#3a3428');
+  buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'shard:' + sc.d, shard: sc });
+};
 Draw.prototype.heroCard = function (ctx, r, hid, game, buttons) {
   var h = cfg.units.HEROES[hid], unlocked = !!game.data.heroUnlocked[hid];
   var md = game.metaDrag, can = false;
-  if (md && md.moved && md.stack && unlocked && h.weapon === md.stack.d) can = true;
+  // 2026-12-26 v3：3 级将可以接收同类武器（heroAcceptsWeapon），不再只认那一件专属
+  if (md && md.moved && md.stack && unlocked && cfg.units.heroAcceptsWeapon(hid, md.stack.d)) can = true;
   var instId = unlocked ? game.data.equipped[hid] : null;
   var inst = instId ? game.data.weapons[instId] : null;
   var q = inst ? (metaCfg.QUALITIES[inst.q] || metaCfg.QUALITIES.white) : null;
   var wdef = cfg.units.WEAPONS[h.weapon], split = Math.round(r.h * 0.54);
   ctx.save();
   ctx.lineJoin = 'round';
-  if (can) {
-    rr(ctx, r.x - 5, r.y - 5, r.w + 10, r.h + 10, 10);
-    ctx.fillStyle = 'rgba(240,184,64,0.48)';
-    ctx.fill();
-  }
+  if (can) this.hlCard(ctx, r, game, 6);
   rr(ctx, r.x + 2, r.y + 3, r.w, r.h, 6);
   ctx.fillStyle = 'rgba(30,24,14,0.25)';
   ctx.fill();
   rr(ctx, r.x, r.y, r.w, r.h, 6);
-  ctx.fillStyle = unlocked ? '#f7f4ea' : '#b6b0a4';
+  ctx.fillStyle = can ? '#fff2c4' : unlocked ? '#f7f4ea' : '#b6b0a4';
   ctx.fill();
-  ctx.strokeStyle = can ? '#e0b04a' : '#3f3528';
-  ctx.lineWidth = can ? 4 : 3;
+  ctx.strokeStyle = can ? '#e0a21e' : '#3f3528';
+  ctx.lineWidth = can ? 5 : 3;
   ctx.stroke();
   ctx.save();
   rr(ctx, r.x, r.y, r.w, r.h, 6);
@@ -7290,18 +18479,21 @@ Draw.prototype.heroCard = function (ctx, r, hid, game, buttons) {
   seg(ctx, r.x + 4, r.y + split, r.x + r.w - 4, r.y + split);
   ctx.restore();
   ctx.restore();
-  this.line(ctx, h.name, r.x + r.w / 2, r.y + split * 0.66, 24, unlocked ? '#2b231b' : '#6b6559', 'center', null, 'kai');
-  var wname = unlocked && wdef ? wdef.name :
-    hid === 'diaochan' ? '碎片 6/9' :
-    hid === 'mazhong' ? '头像解锁' : '随机武器';
-  this.line(ctx, wname, r.x + r.w / 2, r.y + split + (r.h - split) * 0.7, 17,
+  var nameFs = Math.max(20, Math.min(32, Math.round(r.h * 0.27)));
+  var wFs = Math.max(14, Math.min(22, Math.round(r.h * 0.18)));
+  this.line(ctx, h.name, r.x + r.w / 2, r.y + split * 0.66, nameFs, unlocked ? '#2b231b' : '#6b6559', 'center', null, 'kai');
+  // 2026-12-28 审查 B1：19 将默认全部解锁，不再有“碎片 6/9 / 头像解锁 / 随机武器”的旧隐藏将文案
+  var wname = unlocked && wdef ? wdef.name : '未解锁';
+  this.line(ctx, wname, r.x + r.w / 2, r.y + split + (r.h - split) * 0.7, wFs,
     unlocked && q ? weaponTextColor(inst.q) : '#6b6559', 'center', unlocked ? 'rgba(46,34,22,0.45)' : null, 'kai', 0.08);
+  if (can) this.canTag(ctx, r);
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'hero:' + hid });
 };
 // 原版图1：深蓝面板 + 亮黄双框 + 放射光 + 白色小签 + 黄色收下。
 Draw.prototype.newWeapons = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
   var r = { x: 68, y: Math.round(L.H * 0.20), w: W - 136, h: Math.round(L.H * 0.46) };
+  this.overlayPanel = r;
   var ids = game.data.newWeapons.slice(0, 12), i;
   rr(ctx, r.x + 5, r.y + 8, r.w, r.h, 14);
   ctx.fillStyle = 'rgba(10,8,4,0.45)';
@@ -7370,10 +18562,11 @@ Draw.prototype.weaponDetail = function (ctx, L, game, buttons) {
   var def = inst ? cfg.units.WEAPONS[inst.d] : null;
   if (!def) { game.overlay = null; return; }
   var r = { x: 80, y: L.H * 0.2, w: 590, h: 620 }, q = metaCfg.QUALITIES[inst.q] || metaCfg.QUALITIES.white;
+  this.overlayPanel = r;
   this.paperScroll(ctx, r, null);
   this.bigCross(ctx, r.x + 24, r.y + 18, 66, buttons, 'closeDetail');
   this.line(ctx, def.name, W / 2, r.y + 72, 44, '#b84926', 'center', 'rgba(46,34,22,0.55)', 'brush', 0.12);
-  this.para(ctx, def.desc, r.x + 46, r.y + 132, r.w - 92, 24, INK, 38);
+  this.para(ctx, def.short || def.desc, r.x + 46, r.y + 132, r.w - 92, 24, INK, 38);
   // 米色内框：品质 + 攻击力（原版是一整块浅底）
   rr(ctx, r.x + 34, r.y + 318, r.w - 68, 178, 8);
   ctx.fillStyle = 'rgba(220,204,172,0.72)';
@@ -7401,28 +18594,53 @@ Draw.prototype.weaponDetail = function (ctx, L, game, buttons) {
   ctx.fill();
   this.line(ctx, '攻击力：', r.x + 58, r.y + 434, 23, INK, 'left', null, 'kai');
   this.dyn(ctx, String(def.atk + qi), r.x + 162, r.y + 434, 30, '#8a3a28', 'left');
-  this.line(ctx, '把这件武器拖到对应武将身上装备', W / 2, r.y + r.h - 60, 20, '#7a6550', 'center', null, 'kai');
+  this.line(ctx, '把这件武器拖到对应武将或基础兵种身上装备', W / 2, r.y + r.h - 60, 20, '#7a6550', 'center', null, 'kai');
 };
 
 // ---------- 排行榜 ----------
+// 局外"武将详情"面板。2026-12-26 v3 起人人有主动技能；2026-12-27 按用户四条要求改版：
+// ① 等级 / 攻击力 / 攻速 同一行（原版详情面板同款；射程靠拖动时的圆圈看，这里不写）；攻速 = 每秒攻击次数 = 20 ÷ 间隔帧数；
+// ② 主动技能写清楚，并写出"当前造成多少伤害"（battleMod.skillDescFor，数值按 Lv.1 默认武器算）；
+// ③ 武器效果只显示 w.short（一句简短说明，不带原版原文/工作默认等括号内容）。
 Draw.prototype.heroDetail = function (ctx, L, game, buttons) {
   this.dim(ctx, L);
   var hid = game.metaHero || cfg.units.HERO_ORDER[0], h = cfg.units.HEROES[hid];
-  var w = cfg.units.WEAPONS[h.weapon], unlocked = !!game.data.heroUnlocked[hid];
-  var r = { x: 80, y: L.H * 0.2, w: 590, h: 620 };
+  var U = cfg.units, w = U.WEAPONS[h.weapon], unlocked = !!game.data.heroUnlocked[hid];
+  var clsName = { dao: '刀', jian: '剑', qiang: '枪', gong: '弓', chui: '锤', mao: '矛' }[w.cls] || '';
+  // 2026-12-27 修复：专属标记要按「这把武器是不是这名武将的专属」判断；
+  // 张郃默认拿的是李典的梨花枪、关平默认拿的是张辽的钩镰枪，他们并没有专属武器（是默认武器、可换装）。
+  var hasOwn = w.owner === hid, sk = U.HERO_SKILLS[hid];
+  var rh = Math.min(680, L.H - 40), r = { x: 80, y: Math.max(16, (L.H - rh) / 2), w: 590, h: rh };
+  this.overlayPanel = r;
   this.paperScroll(ctx, r, null);
-  this.line(ctx, h.name, W / 2, r.y + 60, 42, '#8a3a28');
-  this.line(ctx, unlocked ? '专属武器：' + w.name : (hid === 'mazhong' ? '头像解锁' : '尚未解锁'), W / 2, r.y + 112, 22, INK2);
+  this.line(ctx, h.name, W / 2, r.y + 50, 42, '#8a3a28');
   if (unlocked) {
-    this.para(ctx, w.desc, r.x + 40, r.y + 150, r.w - 80, 22, INK, 32);
-    this.line(ctx, '攻击力：' + w.atk + '（品质每高一档 +1）', W / 2, r.y + 290, 24, INK);
-    this.line(ctx, '攻击方式：' + (h.attack === 'line' ? '直线穿透' : '单体') + ' · 射程 ' + (h.range / 1000) + ' 格', W / 2, r.y + 336, 22, INK2);
-    this.line(ctx, '技能：每攻击 ' + w.skill.every + ' 次触发一次', W / 2, r.y + 382, 22, INK2);
-    this.btn(ctx, { x: W / 2 - 190, y: r.y + 440, w: 380, h: 72 }, '装备最好的武器', 'wood', buttons, 'equipHeroWeapon');
+    var tierName = U.HERO_TIER_COLORS[h.quality].name, maxLv = U.heroMaxLevel[h.quality];
+    // Lv.1 默认武器下的攻击力 / 攻速（原版详情面板：攻击力带两位小数，攻速是每秒攻击次数）
+    var st1 = battleMod.unitStats(cfg, { kind: 'hero', hero: hid, level: 1, weapon: h.weapon, weaponQuality: 'white' }, null, null);
+    this.line(ctx, '等级 1/' + maxLv + '　攻击力 ' + st1.dmg.toFixed(2) + '　攻速 ' + atkSpeedText(st1.cd), W / 2, r.y + 94, 22, INK);
+    this.line(ctx, tierName + '将 · 最高 ' + maxLv + ' 级', W / 2, r.y + 126, 17, '#7a6550');
+    // 武器行：名称 + 类别/攻击力/攻击方式；锤系武将实际攻击力 ×2，这里写明免得和上方数字对不上
+    var chuiX2 = w.cls === 'chui' && U.heroCdOf && U.heroCdOf(hid, 1) > 0;
+    this.line(ctx, (hasOwn ? '专属武器：' : '默认武器：') + w.name + '（' + clsName + '系 · 攻击力 ' + w.atk + (chuiX2 ? '×2' : '') + (h.attack === 'line' ? ' · 直线穿透' : h.attack === 'area' ? ' · 范围伤害' : '') + (hasOwn ? '' : ' · 可换装') + '）', W / 2, r.y + 160, 18, INK2);
+    // 2026-12-27：详情按「主动技能 → 武器效果 → 升级」三段排；每段标题左对齐、触发频率右对齐，正文自动折行，紧凑不挤。
+    var y0 = r.y + 190;
+    this.line(ctx, '主动技能「' + (U.HERO_SKILL_NAMES[hid] || '') + '」', r.x + 40, y0, 21, '#5a3a1a', 'left');
+    if (sk) this.line(ctx, '每 ' + sk.every + ' 次普攻触发', r.x + r.w - 40, y0, 16, '#7a6550', 'right');
+    var n1 = this.para(ctx, battleMod.skillDescFor(cfg, hid, st1.dmg, st1.cd), r.x + 56, y0 + 26, r.w - 96, 19, '#5a3a1a', 26);
+    var y1 = y0 + 26 + n1 * 26 + 12;
+    this.line(ctx, '武器效果', r.x + 40, y1, 21, '#5a3a1a', 'left');
+    if (st1.weapon) this.line(ctx, st1.weapon.name, r.x + r.w - 40, y1, 16, '#7a6550', 'right');
+    var n2 = this.para(ctx, U.weaponEffectText(w, hid), r.x + 56, y1 + 26, r.w - 96, 19, INK, 26);
+    var y2 = y1 + 26 + n2 * 26 + 10;
+    // 升级说明用 para 自动折行，避免超出卷轴右边缘
+    this.para(ctx, '升级：击杀 +1 经验，助攻 +0.1 经验。Lv.1 升 Lv.2 需 10 经验，之后每级需 10×当前等级 经验。', r.x + 40, y2, r.w - 80, 17, INK2, 24);
+    this.btn(ctx, { x: W / 2 - 210, y: r.y + r.h - 152, w: 420, h: 58 }, hasOwn ? '装备最好的专属武器' : '换上同类里品质最高的武器', 'wood', buttons, 'equipHeroWeapon', 20);
   } else {
-    this.para(ctx, hid === 'mazhong' ? '按原版，马忠需要通过头像解锁。' : '隐藏武将：星级达到“大帝”后解锁。', r.x + 40, r.y + 180, r.w - 80, 24, INK, 36);
+    this.line(ctx, '尚未解锁', W / 2, r.y + 112, 22, INK2);
+    this.para(ctx, '新存档默认解锁全部 19 名武将。', r.x + 40, r.y + 180, r.w - 80, 24, INK, 36);
   }
-  this.btn(ctx, { x: W / 2 - 90, y: r.y + 540, w: 180, h: 44 }, '关闭', 'plain', buttons, 'closeHeroDetail', 20);
+  this.btn(ctx, { x: W / 2 - 90, y: r.y + r.h - 78, w: 180, h: 44 }, '关闭', 'plain', buttons, 'closeHeroDetail', 20);
 };
 
 // 排行榜底：原版是灰黑水墨云烟的独立整页，不是压暗后的首页。
@@ -7465,11 +18683,21 @@ Draw.prototype.rank = function (ctx, L, game) {
     this.salaryView(ctx, L, game, { x: r.x, y: listTop, w: r.w, h: r.h - (listTop - r.y) }, buttons);
   } else {
     rows = game.leaderRows(tab);
+    // 2026-12-28 审查 E1：当前原型没有服务端榜单，明确写“本机真实战绩”，不混假玩家也不冒充在线榜。
+    this.line(ctx, '本机真实战绩 · 未联网（不是在线榜）', W / 2, listTop + 16, 18, '#3f3526', 'center', 'rgba(250,244,226,0.55)');
+    listTop += 38;
     var rh = 92, gap = 10;
     var avail = L.H - 30 - listTop;
     if (rh * 7 + gap * 6 > avail) { rh = Math.floor((avail - gap * 6) / 7); }
+    var hasOther = false;
     for (i = 0; i < rows.length && i < 6; i++) {
+      if (rows[i].me) continue;
+      hasOther = true;
       this.rankRow2(ctx, { x: r.x + 4, y: listTop + i * (rh + gap), w: r.w - 8, h: rh }, rows[i], i + 1, buttons, false);
+    }
+    if (!hasOther) {
+      this.line(ctx, '暂无其他玩家数据：当前原型未联网，只记录本机战绩', W / 2, listTop + rh * 0.9, 19, '#4a4030', 'center');
+      this.line(ctx, '联网后这里才会显示省榜 / 总榜', W / 2, listTop + rh * 1.35, 17, '#5a4e3c', 'center');
     }
     var me = game.myRankRow(tab);
     if (me) this.rankRow2(ctx, { x: r.x + 4, y: listTop + 6 * (rh + gap), w: r.w - 8, h: rh }, me, me.place, buttons, true);
@@ -7605,6 +18833,8 @@ Draw.prototype.settings = function (ctx, L, game) {
   // 两个绿色勾选（原版：绿底白勾）
   this.checkRow2(ctx, core.x + 56, core.y + 30, '显示伤害数字', s.damage, buttons, 'toggleDamage');
   this.checkRow2(ctx, core.x + 56, core.y + 104, '流畅模式', s.smooth, buttons, 'toggleSmooth');
+  // 2026-12-28 WD-178：说明这个开关现在真正做什么（之前只是存档里的空开关）
+  this.dyn(ctx, '低配手机建议开启：降低分辨率、省略部分动画特效', core.x + 108, core.y + 144, 17, INK2, 'left');
   // 原版横排：音乐 / 音效 漆槽绿滑条（圆钮内音符 / 喇叭，可点击定位）
   this.sliderRow2(ctx, core.x + 40, core.y + 196, core.w - 80, '音乐', 'note', s.music, buttons, 'music');
   this.sliderRow2(ctx, core.x + 40, core.y + 300, core.w - 80, '音效', 'speaker', s.sound, buttons, 'sound');
@@ -7743,6 +18973,7 @@ Draw.prototype.stamina = function (ctx, L, game) {
   this.sumoPanda(ctx, W / 2, pandaY, Math.min(160, core.w * 0.28), (game.time - (game.homeAt || 0)) / 1000);
   // 状态文案
   this.line(ctx, sta.full ? '体力充沛' : '再来一点体力', W / 2, pandaY + 166, 34, '#b8541f', 'center', null, 'kai');
+  this.dyn(ctx, '每天 0 点自动回满 · 每局消耗 1 点', W / 2, pandaY + 200, 18, 'rgba(70,58,44,0.75)');
   // 原版只有两枚按钮：看视频 +10 / 分享 +5
   var by = r.y + r.h - 132;
   this.videoBtn(ctx, { x: core.x + 8, y: by, w: core.w / 2 - 18, h: 84 }, '看视频 +10', buttons, 'staminaVideo');
@@ -7799,10 +19030,10 @@ Draw.prototype.notice = function (ctx, L, game) {
   this.bigCross(ctx, r.x + 22, r.y + 16, 84, buttons, 'back');
   // 原文（按原版 h014.5 逐字），四条编号列表
   var lines = [
-    '1. 桃园结义全面升级，分享到群更容易拉到好友。',
-    '2. 隐藏武将孙尚香，甄宓，貂蝉已上线，玩家大帝段后通过击杀对应boss解锁。',
-    '3. 请勿频繁切换账号或设备，以免出现存档异常或丢失。',
-    '4. 打击外挂作弊力度加强，作弊账号将定期清空游戏数据并永久进入黑名单。'
+    '1. 桃园结义全面升级，分享约战链接给好友，好友用同一地图应战。',
+    '2. 19 名武将全部默认解锁（不再有隐藏武将）；孙尚香、甄宓、貂蝉等 12 位守关将只在敌方出场。',
+    '3. 每局结束可进行技能抽奖：分享或 20 刀币抽一次，3 选 1（原型未接真实广告，看广告抽奖暂未开放）。',
+    '4. 新玩家默认 0 刀币；体力每天 0 点回满（上限 10），每局消耗 1 点；胜 +10 刀币。'
   ];
   var ty = core.y + 34, fs = 23, lh = 58, i;
   for (i = 0; i < lines.length; i++) {
@@ -7836,6 +19067,107 @@ Draw.prototype.goldBtn = function (ctx, r, label, buttons, id, small) {
   ctx.restore();
   this.line(ctx, label, r.x + r.w / 2, r.y + r.h / 2, small || Math.round(r.h * 0.44), '#4a2c0a', 'center', 'rgba(255,244,198,0.4)', 'kai', 0.1);
   buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: id });
+};
+
+// ---------- 技能页（主动 2 槽 / 被动 5 槽 / 抽奖三选一） ----------
+Draw.prototype.skillSlotCard = function (ctx, r, item, type, game, buttons, slot) {
+  var S = cfg.skills, def, rep = game.skillReplace && game.skillReplace.type === type, big = r.w > 200;
+  rr(ctx, r.x + 2, r.y + 4, r.w, r.h, 9);
+  ctx.fillStyle = 'rgba(60,44,28,0.22)';
+  ctx.fill();
+  rr(ctx, r.x, r.y, r.w, r.h, 9);
+  ctx.fillStyle = item ? '#fbf2d8' : '#efe6cd';
+  ctx.fill();
+  ctx.strokeStyle = rep ? '#b8862a' : '#4a3728';
+  ctx.lineWidth = rep ? 4 : 3;
+  ctx.stroke();
+  if (!item) {
+    this.line(ctx, '空槽', r.x + r.w / 2, r.y + r.h * 0.38, big ? 24 : 19, '#8a7a62', 'center', null, 'kai');
+    this.line(ctx, type === 'active' ? '主动' : '被动', r.x + r.w / 2, r.y + r.h * 0.68, big ? 18 : 16, '#a89a82', 'center');
+  } else if (type === 'active') {
+    def = S.ACTIVE[item.id];
+    this.line(ctx, (def ? def.name : item.id) + ' Lv.' + item.level, r.x + 14, r.y + 28, big ? 24 : 18, '#8a3a1c', 'left');
+    if (big && def) this.line(ctx, def.desc.slice(0, 17), r.x + 14, r.y + 68, 15, INK2, 'left');
+    else if (def) this.recordText(def.desc);
+  } else {
+    def = S.PASSIVE[item.id];
+    this.line(ctx, def ? def.name : item.id, r.x + r.w / 2, r.y + (big ? 30 : 34), big ? 23 : 20, '#2f5670', 'center');
+    this.line(ctx, 'Lv.' + item.level, r.x + r.w / 2, r.y + (big ? 66 : 68), 17, INK2, 'center');
+    if (big && def) this.line(ctx, def.desc.slice(0, 17), r.x + 14, r.y + 96, 15, INK2, 'left');
+    else if (def) this.recordText(def.desc);
+  }
+  if (rep) {
+    this.line(ctx, '点此替换', r.x + r.w / 2, r.y + r.h - 12, 14, '#b8862a', 'center');
+    buttons.push({ x: r.x, y: r.y, w: r.w, h: r.h, id: 'skillReplace:' + slot });
+  }
+};
+Draw.prototype.skillOfferCard = function (ctx, r, id, info, curSkills, game, buttons, idx) {
+  var S = cfg.skills, type = S.typeOf(id), arr = type === 'active' ? curSkills.active : curSkills.passive;
+  var owned = null, i, extra = '';
+  for (i = 0; i < arr.length; i++) if (arr[i] && arr[i].id === id) { owned = arr[i]; break; }
+  if (owned) extra = owned.level >= S.MAX_LEVEL ? '（已满级，不能选）' : '（已拥有 Lv.' + owned.level + ' → 升级到 Lv.' + (owned.level + 1) + '）';
+  rr(ctx, r.x, r.y, r.w, r.h, 10);
+  ctx.fillStyle = '#fbf2d8';
+  ctx.fill();
+  ctx.strokeStyle = type === 'active' ? '#9c4239' : '#3f6a8a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  this.line(ctx, (type === 'active' ? '主动 · ' : '被动 · ') + info.name + ' Lv.1 ' + extra, r.x + 16, r.y + 28, 22, type === 'active' ? '#8a3a1c' : '#2f5670', 'left');
+  if (r.h >= 84) this.line(ctx, info.desc.slice(0, 28), r.x + 16, r.y + (r.h >= 108 ? 66 : 60), 16, INK2, 'left');
+  this.btn(ctx, { x: r.x + r.w - 116, y: r.y + r.h / 2 - 24, w: 100, h: 48 }, '选它', 'wood', buttons, 'skillChoose:' + idx, 22);
+};
+Draw.prototype.skills = function (ctx, L, game) {
+  var buttons = [], S = cfg.skills, st = game.skillState(), i, top = L.safeTop + 10;
+  this.background(ctx, L, 'paper', (game.time - (game.homeAt || 0)) / 1000);
+  this.backArrow(ctx, { x: 24, y: top + 4, w: 64, h: 54 }, buttons);
+  this.brushTitle(ctx, '技能', W / 2, top + 58, 50, '#9c4239');
+  this.line(ctx, '主动 ' + S.SLOTS.active + ' 槽 · 被动 ' + S.SLOTS.passive + ' 槽 · 待抽奖 ' + st.draws + ' 次 · 刀币 ' + game.data.coins, W / 2, top + 100, 20, INK2);
+  // 主动技能两槽
+  this.line(ctx, '主动技能（战斗中点右上角技能钮释放）', 40, top + 132, 20, '#8a3a1c', 'left');
+  for (i = 0; i < S.SLOTS.active; i++) {
+    this.skillSlotCard(ctx, { x: 40 + i * 344, y: top + 144, w: 326, h: 100 }, st.skills.active[i], 'active', game, buttons, i);
+  }
+  // 被动技能五槽
+  this.line(ctx, '被动技能（整局自动生效）', 40, top + 272, 20, '#2f5670', 'left');
+  for (i = 0; i < S.SLOTS.passive; i++) {
+    this.skillSlotCard(ctx, { x: 40 + i * 136, y: top + 284, w: 126, h: 102 }, st.skills.passive[i], 'passive', game, buttons, i);
+  }
+  var by0 = top + 408, bh0 = L.H - by0 - 20;
+  if (game.skillReplace) {
+    var rp = game.skillReplace, infoR = game.mySkillInfo(rp.id);
+    this.woodPanel(ctx, { x: 40, y: by0, w: 670, h: Math.min(250, Math.max(170, bh0 - 10)) }, '替换技能');
+    this.line(ctx, '已选「' + (infoR ? infoR.name : rp.id) + '」（' + (rp.type === 'active' ? '主动' : '被动') + '）', W / 2, by0 + 74, 22, INK);
+    this.line(ctx, '点上方一个要替换的' + (rp.type === 'active' ? '主动' : '被动') + '技能槽', W / 2, by0 + 112, 20, INK2);
+    this.btn(ctx, { x: W / 2 - 150, y: by0 + 138, w: 300, h: 52 }, '换一个候选', 'plain', buttons, 'skillReplaceCancel', 20);
+  } else if (st.offer) {
+    var ids = st.offer.ids, ch = Math.max(78, Math.min(110, Math.floor((bh0 - 80) / 3))), cy0 = by0 + 26;
+    this.line(ctx, '抽到 3 个技能，选 1 个装上线：', 40, by0 + 20, 23, '#7a3a12', 'left');
+    for (i = 0; i < ids.length; i++) {
+      this.skillOfferCard(ctx, { x: 40, y: cy0 + i * (ch + 8), w: 670, h: ch }, ids[i], game.mySkillInfo(ids[i]), st.skills, game, buttons, i);
+    }
+    this.btn(ctx, { x: W / 2 - 130, y: L.H - 70, w: 260, h: 48 }, '放弃这次', 'plain', buttons, 'skillSkipOffer', 18);
+  } else {
+    if (st.draws > 0) {
+      this.btn(ctx, { x: 40, y: by0 + 4, w: 670, h: 68 }, '免费抽奖 ×' + st.draws, 'wood', buttons, 'skillDrawFree', 24);
+    } else {
+      this.line(ctx, '没有免费抽奖次数（每打完一局 +1，最多攒 ' + S.DRAW.pendingCap + ' 次）', W / 2, by0 + 36, 20, INK3);
+    }
+    var yb = by0 + 90;
+    // 2026-12-28 审查 E3：未接真实广告 SDK（p.adReady=false）时不画“看广告抽奖”按钮，避免点 0 秒假广告白拿奖励。
+    if (game.p && game.p.adReady) {
+      this.goldBtn(ctx, { x: 40, y: yb, w: 210, h: 66 }, '20 刀币抽一次', buttons, 'skillDrawCoin', 20);
+      this.shareBtn(ctx, { x: 270, y: yb, w: 210, h: 66 }, '分享抽奖', buttons, 'skillDrawShare');
+      this.goldBtn(ctx, { x: 500, y: yb, w: 210, h: 66 }, '看广告抽奖', buttons, 'skillDrawAd', 20);
+      this.line(ctx, '今日分享剩余 ' + st.shareLeft + '/' + S.DRAW.sharePerDay + ' · 看广告剩余 ' + st.adLeft + '/' + S.DRAW.adPerDay, W / 2, yb + 92, 19, INK2);
+    } else {
+      this.goldBtn(ctx, { x: 40, y: yb, w: 300, h: 66 }, '20 刀币抽一次', buttons, 'skillDrawCoin', 20);
+      this.shareBtn(ctx, { x: 410, y: yb, w: 300, h: 66 }, '分享抽奖', buttons, 'skillDrawShare');
+      this.line(ctx, '今日分享剩余 ' + st.shareLeft + '/' + S.DRAW.sharePerDay + ' · 原型未接真实广告，广告抽奖暂未开放', W / 2, yb + 92, 19, INK2);
+    }
+    this.line(ctx, '每次 3 选 1；同名技能再抽到会升级（最高 ' + S.MAX_LEVEL + ' 级）；满槽需替换', W / 2, yb + 124, 18, INK3);
+  }
+  this.toastAndBanner(ctx, L, game);
+  return buttons;
 };
 
 // ---------- 桃园结义（原版整页：粉色桃林 + 桌案 + 技能名牌） ----------
@@ -7943,7 +19275,7 @@ Draw.prototype.taoyuan = function (ctx, L, game) {
   ctx.strokeStyle = 'rgba(90,66,40,0.45)'; ctx.lineWidth = 1.5 * sc; ctx.stroke();
   var rules = [
     '1: 好友上线每日可帮你获得1个强力技能',
-    '2: 如果好友之前没玩过阿斗，每日可获得2个',
+    '2: 分享约战链接，好友同图同种子镜像应战',
     '3: 如果有多个好友，每日上线的前2名好友生效'
   ];
   for (i = 0; i < rules.length; i++) this.line(ctx, rules[i], px + 30 * sc, py + 60 * sc + i * 62 * sc, 21 * sc, '#33281e', 'left', null, 'kai');
@@ -7970,6 +19302,12 @@ Draw.prototype.taoyuan = function (ctx, L, game) {
   seg(ctx, bx + 52 * sc, by + bh / 2 + 10 * sc, bx + 78 * sc, by + bh / 2 + 30 * sc);
   this.line(ctx, '我兄弟呢', W / 2 + 22 * sc, by + bh / 2, 30 * sc, '#4a2132', 'center', 'rgba(255,240,248,0.5)', 'kai', 0.1);
   buttons.push({ x: bx, y: by, w: bw, h: bh, id: 'share' });
+  // 最近约战记录（没有就不占位）
+  var recs = game.duelRecords ? game.duelRecords() : [];
+  if (recs.length) {
+    var rc = recs[0], rt = rc.kind === 'result' ? (rc.win ? '上局约战：好友应战获胜' : '上局约战：好友应战落败') : '最近约战：邀战';
+    this.line(ctx, rt + ' · 第 ' + rc.wave + ' 波', W / 2, by + bh + 24 * sc, 18 * sc, '#6a3a4a');
+  }
   // 木地板 + 散落的技能名牌
   var fy = Math.max(by + bh + 24 * sc, top + 1080 * sc);
   ctx.save();
@@ -8034,7 +19372,10 @@ var FONTS = {
   kai: '"KaiTi","STKaiti","Kaiti SC","SimSun",serif',
   brush: '"STXingkai","FZShuTi","KaiTi","STKaiti","Kaiti SC","SimSun",serif',
   wei: '"STXinwei","FZShuTi","STKaiti","KaiTi","Kaiti SC","SimSun",serif',
-  ui: '"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif'
+  ui: '"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif',
+  // v0.6.15：棋子字专用。行楷优先（华文行楷 STXingkai），退回楷体；下面 get() 对 troop 不做 bold 合成加粗。
+  // 原因：书法字靠笔画粗细出味，bold 会把笔锋糊成墨团（用户 2026-12-21 反馈"这是什么字体，太丑了"）。
+  troop: '"STXingkai","Kaiti SC","STKaiti","KaiTi","SimSun",serif'
 };
 
 function Glyphs(platform) {
@@ -8057,7 +19398,8 @@ Glyphs.prototype.get = function (text, size, color, stroke, font, sw) {
   var key = text + '|' + size + '|' + color + '|' + (stroke || '') + '|' + (font || 'kai') + '|' + (sw || '');
   var g = this.cache[key];
   if (g) return g;
-  var m = this.mctx, fstr = 'bold ' + Math.round(size * k) + 'px ' + fam;
+  // v0.6.15：troop 行楷不加粗，保留笔锋；其余字体维持原 bold 写法不变。
+  var m = this.mctx, fstr = (font === 'troop' ? '' : 'bold ') + Math.round(size * k) + 'px ' + fam;
   m.font = fstr;
   var w = Math.ceil(m.measureText(text).width) + Math.ceil(10 * k);
   var h = Math.ceil(size * 1.4 * k);
@@ -8093,10 +19435,10 @@ module.exports = { Glyphs: Glyphs, FONTS: FONTS };
 __m["src/render/layout.js"] = function (module, exports, require) {
 'use strict';
 // 画面布局。横向固定 750 个设计单位，纵向随屏幕高矮伸缩。
-// 棋盘 7 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的。
-// 左右两侧各留出约 0.9 格，给框外的行军道、"斗"和路过的敌人（35 文档事实 1）。
+// 棋盘 8 列 × 10 行：上面 5 行是对手的，下面 5 行是我方的；格子铺满屏幕宽（原版实测 8 列 × 135px = 1080px）。
+// 敌人的路径格、"斗"都在棋盘里面（40/37 文档），框外不再留通道。
 // 底栏按原版视频重排：左边"营"，中间 5 张征兵卡，下面居中一个"征兵"按钮。
-var COLS = 7, ROWS = 10;
+var COLS = 8, ROWS = 10;
 var HOME = require('../config/home-layout.js');
 
 // 首页几何（v2.0，2026-12-17）：流式分配 + 整页等比缩放。
@@ -8178,34 +19520,44 @@ function homeGeom(W, H, safeTop, safeBottom) {
     boltDX: ST.boltDX * scale, boltW: ST.boltW * scale, boltH: ST.boltH * scale
   };
 
-  // 底部入口：排行榜（左下，图标即按钮，屋下无标签）+ 武器背包（右下 + 金色标签）
+  // 底部入口（2026-12-20 重设计）：排行榜 / 天赋序列 / 武将配置 三枚独立 logo 同尺寸（118）、
+  // 同重心线，名字统一放在 logo 下方；判定区把图形与下方标签一起包住，三者互不重叠。
   var FT = C.footer;
-  var rankSize = FT.rankSize * scale, bagSize = FT.bagSize * scale;
+  var iconSize = FT.iconSize * scale;
   var rankCx = FT.rankCx * scale, bagCx = W - FT.bagCxFromRight * scale;
-  var rankCy = yFooter + FT.iconDY * scale + rankSize * FT.rankRatio * 0.5;
-  var bagCy = yFooter + FT.iconDY * scale + bagSize * 0.5;
-  var rank = {
-    cx: rankCx, cy: rankCy, size: rankSize,
-    hit: { x: rankCx - rankSize * 0.62, y: yFooter - pad, w: rankSize * 1.24, h: rankSize * FT.rankRatio + pad * 2 }
-  };
-  var bag = {
-    cx: bagCx, cy: bagCy, size: bagSize,
-    textY: yFooter + FT.bagTextDY * scale, textSize: FT.bagTextSize * scale,
-    hit: { x: bagCx - bagSize * 0.62, y: yFooter - pad, w: bagSize * 1.24, h: (FT.bagTextDY + FT.bagTextSize * 0.5) * scale + pad }
-  };
-  // 桃园结义入口：原版在右下武器背包上方，一枚竖排小签（2026-12-18 新增原图确认）。
-  // 放在背包正上方、开始按钮右侧，三档屏幕都不与两者判定区重叠。
-  var taoyuan = {
-    x: bagCx - 40 * scale, y: yFooter - 118 * scale,
-    w: 80 * scale, h: 96 * scale
-  };
+  var iconCy = yFooter + FT.iconDY * scale + iconSize * 0.5;
+  var labelY = yFooter + FT.labelDY * scale, labelSize = FT.labelSize * scale;
+  // 底栏入口判定区：上到图标顶部留 6% 边距，下到标签下沿留一点按下余量；三枚统一尺寸。
+  var footHitTop = iconCy - iconSize * 0.56;
+  var footHitBottom = labelY + labelSize * 0.55 + pad * 0.35;
+  function footEntry(cx) {
+    return {
+      cx: cx, cy: iconCy, size: iconSize,
+      textY: labelY, textSize: labelSize,
+      hit: { x: cx - iconSize * 0.62, y: footHitTop, w: iconSize * 1.24, h: footHitBottom - footHitTop }
+    };
+  }
+  var rank = footEntry(rankCx);
+  var bag = footEntry(bagCx);
+  // 天赋序列：排行榜与武将配置正中间（三者等距），与底部两枚 logo 同尺寸同重心。
+  var talent = footEntry(W / 2);
+  // 技能、开始游戏、桃园结义三个按钮重心同一水平线（2026-12-19 用户需求第 2 条）。
+  // 2026-12-20：左右两枚竖签改为严格对称锚定 —— 左 x=tagSide*scale、右 x=W-tagSide*scale-tagW；
+  // 最大 scale=1.12 时两侧与开始按钮仍各留 ~30 设计单位间隙，不再发生桃园压按钮。
+  var startCy = yStart + (ST.btnDY + ST.btnH / 2) * scale;
+  var tagH = FT.tagH * scale, tagY = startCy - tagH * 0.5, tagW = FT.tagW * scale;
+  // 桃园结义入口：右侧竖签（四字统一竖排），锚在右上对称位。
+  var taoyuan = { x: W - FT.tagSide * scale - tagW, y: tagY, w: tagW, h: tagH };
   taoyuan.hit = { x: taoyuan.x - pad * 0.2, y: taoyuan.y - pad * 0.2, w: taoyuan.w + pad * 0.4, h: taoyuan.h + pad * 0.4 };
+  // 技能入口：左侧竖签（点开技能页：主动 2 槽 / 被动 5 槽 / 抽奖）。
+  var skillsTag = { x: FT.tagSide * scale, y: tagY, w: tagW, h: tagH };
+  skillsTag.hit = { x: skillsTag.x - pad * 0.2, y: skillsTag.y - pad * 0.2, w: skillsTag.w + pad * 0.4, h: skillsTag.h + pad * 0.4 };
   var version = { y: yFooter + C.version.dy * scale, size: C.version.size * scale };
 
   return {
     scale: scale, compact: compact,
     header: { avatar: avatar, coins: coins, gear: gear, bar: bar, bolt: boltC, plus: plus, notice: notice },
-    title: title, board: board, start: start, rank: rank, bag: bag, taoyuan: taoyuan,
+    title: title, board: board, start: start, rank: rank, bag: bag, talent: talent, taoyuan: taoyuan, skills: skillsTag,
     footer: { top: yFooter, bottom: yFooter + FT.h * scale },
     version: version
   };
@@ -8218,10 +19570,8 @@ function compute(H, safeTop, safeBottom) {
   var benchH = Math.max(96, Math.min(112, Math.round(H * 0.062)));
   var actH = Math.max(64, Math.min(140, Math.round(H * 0.078)));
   var footH = Math.max(10, Math.round(H * 0.03));
-  // 左右各留出 0.9 格：原版视频量得通道宽约等于 1 格（35 文档事实 1），
-  // 之前留 0.62 格时通道太窄，玩家反馈"看不清通道"。
-  var lanePad = 0.9;
-  var cell = Math.floor((W - 24) / (COLS + lanePad * 2));
+  // 8 列铺满屏宽（左右共留 24 设计单位边距，750 宽下每格 90、棋盘 720 宽，与 608×1080 原版帧 8 列 54px@432 一致）。
+  var cell = Math.floor((W - 24) / COLS);
   // 操作区锚在屏幕底边（原版贴底）；棋盘放在顶栏与操作区之间，多出来的高度一半给顶部呼吸、一半留给手牌上方
   var actionY = bottom - footH - actH;
   var benchY = actionY - actGap - benchH;
@@ -8233,15 +19583,18 @@ function compute(H, safeTop, safeBottom) {
   var x = Math.floor((W - boardW) / 2);
   var spare = Math.max(0, avail - boardH);
   var y = top + topH + boardGap + Math.floor(Math.min(spare * 0.5, H * 0.09));
-  var board = { x: x, y: y, cell: cell, w: boardW, h: boardH,
-    lane: Math.round(cell * lanePad) };
+  var board = { x: x, y: y, cell: cell, w: boardW, h: boardH };
 
   var campW = Math.max(Math.round(cell * 0.78), Math.round(benchH * 0.9));
   var camp = { x: x + 2, y: benchY, w: campW, h: benchH };
   var handX = camp.x + campW + 8;
-  var handW = Math.floor((x + boardW - handX - 4 * 8) / 5);
+  // 2026-12-21 用户第 9 条：5 张手牌右侧预留一个"看广告得 2 铲子"按钮位。
+  // 只在征兵栏 5/5 全满且己方有荒地时由 draw 显示；平时占位不画不响应点击。
+  var adW = Math.max(56, Math.round(cell * 0.62));
+  var handW = Math.floor((x + boardW - handX - adW - 5 * 8) / 5);
   var hand = [], i;
   for (i = 0; i < 5; i++) hand.push({ x: handX + i * (handW + 8), y: benchY, w: handW, h: benchH });
+  var adShovel = { x: handX + 5 * (handW + 8) - 8, y: benchY, w: adW, h: benchH };
 
   var summonW = Math.min(360, Math.round(W * 0.47));
   var summon = { x: Math.round(W / 2 - summonW / 2), y: actionY, w: summonW, h: actH };
@@ -8251,7 +19604,7 @@ function compute(H, safeTop, safeBottom) {
     topBar: { x: 0, y: top, w: W, h: topH },
     board: board,
     benchY: benchY, benchH: benchH,
-    hand: hand, camp: camp,
+    hand: hand, camp: camp, adShovel: adShovel,
     actionY: actionY, summon: summon,
     pause: { x: 44, y: top + 40, r: 26 },
     bread: { x: 82, y: top + 20, w: 176, h: 42 },
@@ -8291,14 +19644,5298 @@ module.exports = {
 };
 
 };
+__m["src/render/stroke-draw.js"] = function (module, exports, require) {
+'use strict';
+// 笔画字形的画布层：各类兵器轮廓模板、月牙斩痕与砸地冲击。
+// 只用微信小游戏与浏览器都有的 canvas 2D 基本指令（beginPath/moveTo/lineTo/quadraticCurveTo/arc/fill/stroke 等），
+// 不碰 Path2D / filter / roundRect。兵种字身无论静动态都只画系统行楷（draw.troopGlyph），这里只画离开字身的兵器/特效。
+var rigs = require('./stroke-rigs.js');
+var geom = require('./stroke-geom.js');
+var layout = require('./layout.js');
+var animCfg = require('../config/anim.js');
+var V3 = require('./v3-skills.js');
+var C = animCfg.colors;
+var B = animCfg.bounds;
+
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  if (r < 1.2) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); ctx.closePath(); return; }
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+// 沿中心线做 Catmull-Rom 采样，并把各点半宽按弧长线性插值；返回 {pts,w}
+function smoothStroke(pts, ws) {
+  var n = pts.length, out = [], ow = [], i, k, t, p0, p1, p2, p3, x, y, tt, a, b, c, d;
+  if (n === 1) return { pts: [pts[0]], w: [ws[0] || 2] };
+  for (i = 0; i < n - 1; i++) {
+    p0 = pts[i > 0 ? i - 1 : i]; p1 = pts[i]; p2 = pts[i + 1]; p3 = pts[i + 2 < n ? i + 2 : i + 1];
+    for (k = 0; k < 4; k++) {
+      t = k / 4;
+      tt = t * t; a = -0.5 * tt * t + tt - 0.5 * t; b = 1.5 * tt * t - 2.5 * tt + 1; c = -1.5 * tt * t + 2 * tt + 0.5 * t; d = 0.5 * tt * t - 0.5 * tt;
+      x = a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0];
+      y = a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1];
+      out.push([x, y]);
+      ow.push((ws[i] || 2) + ((ws[i + 1] || 2) - (ws[i] || 2)) * t);
+    }
+  }
+  out.push(pts[n - 1]); ow.push(ws[n - 1] || 2);
+  return { pts: out, w: ow };
+}
+
+// 把「中心线 + 每点半宽」画成变宽填充多边形（坐标已是画布坐标）
+function fillVariableStroke(ctx, center, halfW, color) {
+  var n = center.length, left = [], right = [], i, prev, next, dx, dy, len, nx, ny, w;
+  if (!n) return;
+  for (i = 0; i < n; i++) {
+    prev = center[i > 0 ? i - 1 : i];
+    next = center[i < n - 1 ? i + 1 : i];
+    dx = next[0] - prev[0]; dy = next[1] - prev[1];
+    len = Math.sqrt(dx * dx + dy * dy) || 1;
+    nx = -dy / len; ny = dx / len;
+    w = Math.max(0.2, halfW[i]);
+    left.push([center[i][0] + nx * w, center[i][1] + ny * w]);
+    right.push([center[i][0] - nx * w, center[i][1] - ny * w]);
+  }
+  ctx.beginPath();
+  ctx.moveTo(left[0][0], left[0][1]);
+  for (i = 1; i < n; i++) ctx.lineTo(left[i][0], left[i][1]);
+  for (i = n - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  // 起笔/收笔圆头（收笔很细时不加，保留尖锋）
+  if (halfW[0] >= 1.2) {
+    ctx.beginPath();
+    ctx.arc(center[0][0], center[0][1], halfW[0], 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+}
+
+// 格宽换算：没有传 cell 像素宽时按 0.85 格估算（只用于线宽上限裁剪）
+function pxPerMc(len, o) {
+  if (o && o.cell) return o.cell / 1000;
+  return len / 850;
+}
+
+// 黑毛笔箭（枪：木旁整组化作的黑箭，也是枪兵普攻唯一轮廓；长度 ≤0.85 格、总宽 ≤lineMaxW）
+function paintInkArrow(ctx, len, pxMc, big) {
+  var ink = '#221b15', i, n = 12, pts = [], ws = [], p, curve = len * 0.018;
+  var maxHalf = pxMc * (B.lineMaxW / 2);
+  var body = Math.min(pxMc * 22 * (big ? 1.08 : 1), maxHalf * 0.9);
+  for (i = 0; i <= n; i++) {
+    p = i / n;
+    pts.push([len * (0.03 + 0.83 * p), curve * Math.sin(p * Math.PI)]);
+    ws.push(Math.min(body * (0.42 + 0.58 * Math.sin(p * Math.PI)), maxHalf));
+  }
+  fillVariableStroke(ctx, pts, ws, ink);
+  // 箭头：小三角带内凹，尖端不超过 len*0.99
+  var headH = Math.min(pxMc * 30, len * 0.1, maxHalf);
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.99, 0);
+  ctx.lineTo(len * 0.80, -headH);
+  ctx.lineTo(len * 0.84, -headH * 0.22);
+  ctx.lineTo(len * 0.84, headH * 0.22);
+  ctx.lineTo(len * 0.80, headH);
+  ctx.closePath();
+  ctx.fill();
+  // 短尾羽：尾端两笔短斜线
+  ctx.strokeStyle = 'rgba(36,28,21,0.75)';
+  ctx.lineWidth = Math.max(1, pxMc * 12);
+  ctx.lineCap = 'round';
+  for (i = -1; i <= 1; i += 2) {
+    ctx.beginPath();
+    ctx.moveTo(len * 0.05, 0);
+    ctx.lineTo(len * 0.15, i * Math.min(pxMc * 24, maxHalf * 0.85));
+    ctx.stroke();
+  }
+}
+
+// 叶形头黑毛笔箭（弓定稿：粗黑笔触箭杆 + 修长叶形镞 + 两撇短尾羽 + 镞上金细高光）
+function paintBowArrow(ctx, len, pxMc, gold) {
+  var ink = gold ? C.gold : '#231c16', hi = gold ? C.goldHi : '#f2c23e';
+  var maxHalf = pxMc * (B.lineMaxW / 2);
+  var bodyW = Math.max(2, Math.min(pxMc * 30, len * 0.055, maxHalf * 0.82));
+  // 箭杆：起笔略粗、向箭头渐细的墨笔触
+  var pts = [], ws = [], i, n = 8, p;
+  for (i = 0; i <= n; i++) {
+    p = i / n;
+    pts.push([len * (0.05 + 0.68 * p), 0]);
+    ws.push(bodyW * (0.62 + 0.38 * Math.sin(p * Math.PI)) * (1 - p * 0.35));
+  }
+  fillVariableStroke(ctx, pts, ws, ink);
+  // 叶形镞（细长叶片，带内凹尾）
+  var hl = len * 0.30, hh = Math.max(2.4, Math.min(pxMc * 44, len * 0.085, maxHalf));
+  ctx.fillStyle = '#1a1512';
+  if (gold) ctx.fillStyle = C.goldDeep;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.99, 0);
+  ctx.quadraticCurveTo(len * 0.93, -hh * 1.05, len * 0.76, -hh * 0.78);
+  ctx.quadraticCurveTo(len * 0.80, -hh * 0.30, len * 0.72, 0);
+  ctx.quadraticCurveTo(len * 0.80, hh * 0.30, len * 0.76, hh * 0.78);
+  ctx.quadraticCurveTo(len * 0.93, hh * 1.05, len * 0.99, 0);
+  ctx.closePath();
+  ctx.fill();
+  // 镞上金色细高光
+  ctx.strokeStyle = gold ? '#fff2b0' : hi;
+  ctx.lineWidth = Math.max(1, pxMc * 10);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(len * 0.80, 0);
+  ctx.lineTo(len * 0.94, 0);
+  ctx.stroke();
+  // 尾羽两撇
+  ctx.strokeStyle = gold ? C.goldHi : 'rgba(36,28,21,0.78)';
+  ctx.lineWidth = Math.max(1.2, Math.min(pxMc * 14, len * 0.018));
+  for (i = -1; i <= 1; i += 2) {
+    ctx.beginPath();
+    ctx.moveTo(len * 0.08, 0);
+    ctx.lineTo(len * 0.20, i * Math.max(2, Math.min(pxMc * 24, len * 0.065)));
+    ctx.stroke();
+  }
+}
+
+// 附着细线（骑：尾端恒连字身，线宽 ≤0.02 格，小箭头 + 短羽，无速度线）
+function paintAttachedArrow(ctx, len, pxMc) {
+  var ink = '#241c15';
+  var lw = Math.max(1.1, Math.min(pxMc * 16, len * 0.02));
+  ctx.strokeStyle = ink;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(len * 0.92, 0);
+  ctx.stroke();
+  var headH = Math.max(2, Math.min(pxMc * 28, len * 0.06));
+  var headL = Math.max(len * 0.05, Math.min(pxMc * 90, len * 0.5));
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.moveTo(len, 0);
+  ctx.lineTo(len - headL, -headH);
+  ctx.lineTo(len - headL * 0.68, 0);
+  ctx.lineTo(len - headL, headH);
+  ctx.closePath();
+  ctx.fill();
+  // 短羽：靠近锚点端的两小撇（不画速度线）
+  ctx.strokeStyle = 'rgba(36,28,21,0.68)';
+  ctx.lineWidth = Math.max(1, pxMc * 11);
+  var f0 = Math.min(pxMc * 120, len * 0.25), f1 = f0 + Math.min(pxMc * 80, len * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(f0, 0); ctx.lineTo(f1, -Math.min(pxMc * 20, headH * 0.7));
+  ctx.moveTo(f0, 0); ctx.lineTo(f1, Math.min(pxMc * 20, headH * 0.7));
+  ctx.stroke();
+}
+
+// 2026-12-23 v0.6.21：逐将专属兵器轮廓的共用小工具（只负责杆/尖，长度都按 len 归一化在 0.99 以内）
+// 2026-12-27 长兵器与锤轮廓重构（用户五条问题中的 1、2、5）：
+//   ① 方天画戟 = 直杆 + 长中锋 + 两侧**对称大月牙刃**（不是细枪尖 + 小弯钩，和枪一眼区分）；
+//   ② 锤 = 直木柄 + **圆形锤头**（不是长方铁块狼牙棒）；
+//   ③ 所有长兵器一律笔直（去掉「拐弯枪 / 三节棍」式折杆、多节杆、缠绕折线），造型差异只放在枪头/戟刃。
+function paintFangtianHalberd(ctx, len) {
+  // 方天画戟：暗红漆长杆一直到底，绝不弯折 + 金箍 + 长菱形中锋 + 左右两片对称月牙月刃 + 红缨
+  shaftLine(ctx, len, 0.02, 0.64, '#5a2c24', Math.max(3.2, len * 0.04), '#a05a3e');
+  goldBand(ctx, len, 0.60, len * 0.022, len * 0.06);
+  var hh = len * 0.085;
+  ctx.fillStyle = '#f0d488';
+  ctx.strokeStyle = C.goldDeep;
+  ctx.lineWidth = Math.max(1.5, len * 0.008);
+  ctx.beginPath();
+  ctx.moveTo(len * 0.99, 0);
+  ctx.lineTo(len * 0.80, -hh * 0.52);
+  ctx.lineTo(len * 0.66, 0);
+  ctx.lineTo(len * 0.80, hh * 0.52);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,248,220,0.85)'; ctx.lineWidth = Math.max(1.2, len * 0.012);
+  ctx.beginPath(); ctx.moveTo(len * 0.68, 0); ctx.lineTo(len * 0.94, 0); ctx.stroke();
+  // 左右对称大月牙刃：两片清晰新月，横张 0.165*len，和枪的细尖一眼区分
+  var i, sgn, oh = len * 0.165, x0 = len * 0.92, x1 = len * 0.63;
+  for (i = -1; i <= 1; i += 2) {
+    sgn = i;
+    ctx.fillStyle = '#e8b944';
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.5, len * 0.009);
+    ctx.beginPath();
+    ctx.moveTo(x0, sgn * len * 0.035);
+    ctx.quadraticCurveTo(len * 0.86, sgn * oh * 1.15, x1, sgn * oh * 0.92);
+    ctx.quadraticCurveTo(len * 0.72, sgn * oh * 0.58, len * 0.74, sgn * len * 0.032);
+    ctx.quadraticCurveTo(len * 0.82, sgn * oh * 0.48, len * 0.88, sgn * len * 0.028);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#fff2c4'; ctx.lineWidth = Math.max(1.2, len * 0.011);
+    ctx.beginPath();
+    ctx.moveTo(x0 - len * 0.01, sgn * len * 0.05);
+    ctx.quadraticCurveTo(len * 0.84, sgn * oh * 0.95, (x1 + len * 0.02) * 0.4, sgn * oh * 0.8);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = C.crimson; ctx.lineWidth = Math.max(1.6, len * 0.018);
+  ctx.beginPath(); ctx.moveTo(len * 0.62, 0); ctx.quadraticCurveTo(len * 0.56, len * 0.07, len * 0.50, len * 0.045); ctx.stroke();
+}
+function paintRoundHammer(ctx, len, big, px) {
+  // 典韦·圆锤（2026-12-27 用户第 2 条）：直木柄 + 金箍 + 鼓形圆锤头（侧壁厚度 + 凸起锤面 + 铆钉），
+  // 柄一直穿进锤头、顶端露出来，看起来是真正的锤，而不是平底锅或长方狼牙棒。
+  var w = len * 0.058 * (big ? 1.08 : 1);
+  var hr = Math.min(len * 0.20 * (big ? 1.08 : 1), (px || len) * B.hammerHeadMax / 2000);
+  var hcx = len * 0.80, hcy = 0, hd = hr * 0.52;     // hd：侧壁厚度（沿武器方向的半宽）
+  // 1) 木柄：从尾端一直画到锤头中心，顶端在锤面外露一小截
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#8a5a30'; ctx.lineWidth = w;
+  ctx.beginPath(); ctx.moveTo(len * 0.02, 0); ctx.lineTo(hcx + hd + hr * 0.16, 0); ctx.stroke();
+  ctx.strokeStyle = 'rgba(196,148,92,0.55)'; ctx.lineWidth = Math.max(1, w * 0.22);
+  ctx.beginPath(); ctx.moveTo(len * 0.06, -w * 0.26); ctx.lineTo(hcx - hd, -w * 0.26); ctx.stroke();
+  // 2) 金箍：柄与锤头交界处两道
+  ctx.fillStyle = '#d2a23c';
+  roundRect(ctx, hcx - hd - len * 0.075, -w * 1.35, len * 0.04, w * 2.7, 1.5); ctx.fill();
+  roundRect(ctx, hcx - hd - len * 0.02, -w * 1.15, len * 0.028, w * 2.3, 1.2); ctx.fill();
+  // 3) 鼓身：先铺一整段铁块（两个椭圆 + 中间连接），保证侧壁和锤面连成一体，不是两片分开的盘子
+  ctx.fillStyle = '#3b3a40';
+  ctx.strokeStyle = '#1b1a1e';
+  ctx.lineWidth = Math.max(1.6, len * 0.011);
+  ctx.beginPath(); ctx.ellipse(hcx - hd, hcy, hr * 0.42, hr, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(hcx - hd, hcy - hr); ctx.lineTo(hcx + hd, hcy - hr);
+  ctx.lineTo(hcx + hd, hcy + hr); ctx.lineTo(hcx - hd, hcy + hr);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(hcx - hd, hcy - hr); ctx.lineTo(hcx - hd, hcy + hr); ctx.stroke();
+  // 4) 锤面（正面圆盘），比侧壁亮一档
+  var fg = ctx.createLinearGradient ? ctx.createLinearGradient(0, hcy - hr, 0, hcy + hr) : null;
+  if (fg) { fg.addColorStop(0, '#7b7b85'); fg.addColorStop(0.55, '#55555e'); fg.addColorStop(1, '#3a3a42'); ctx.fillStyle = fg; }
+  else ctx.fillStyle = '#5a5a63';
+  ctx.beginPath(); ctx.ellipse(hcx + hd, hcy, hr * 0.74, hr, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // 5) 锤面凸起（中心圆台）+ 外圈金饰 + 四颗铆钉
+  ctx.fillStyle = '#6f6f79';
+  ctx.beginPath(); ctx.ellipse(hcx + hd, hcy, hr * 0.40, hr * 0.56, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#2a2930'; ctx.lineWidth = Math.max(1, len * 0.006); ctx.stroke();
+  ctx.strokeStyle = 'rgba(226,186,92,0.9)'; ctx.lineWidth = Math.max(1.2, len * 0.009);
+  ctx.beginPath(); ctx.ellipse(hcx + hd, hcy, hr * 0.74, hr, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#d2a23c';
+  var rv = [[0.52, -0.5], [0.52, 0.5], [-0.1, -0.62], [-0.1, 0.62]], ri;
+  for (ri = 0; ri < rv.length; ri++) {
+    ctx.beginPath();
+    ctx.arc(hcx + hd + rv[ri][0] * hr * 0.74, hcy + rv[ri][1] * hr, Math.max(1, len * 0.009), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 6) 高光
+  ctx.fillStyle = 'rgba(226,232,240,0.42)';
+  ctx.beginPath(); ctx.ellipse(hcx + hd - hr * 0.26, hcy - hr * 0.36, hr * 0.24, hr * 0.14, -0.5, 0, Math.PI * 2); ctx.fill();
+}
+
+function shaftLine(ctx, len, from, to, color, lw, hi) {
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  ctx.moveTo(len * from, 0);
+  ctx.lineTo(len * to, 0);
+  ctx.stroke();
+  if (hi) {
+    ctx.strokeStyle = hi;
+    ctx.lineWidth = Math.max(1, lw * 0.24);
+    ctx.beginPath();
+    ctx.moveTo(len * (from + 0.03), -lw * 0.2);
+    ctx.lineTo(len * (to - 0.08), -lw * 0.2);
+    ctx.stroke();
+  }
+}
+function goldBand(ctx, len, at, hw, hh) {
+  ctx.fillStyle = C.gold;
+  roundRect(ctx, len * at - hw, -hh, hw * 2, hh * 2, 1.2);
+  ctx.fill();
+}
+
+// 武将金枪：金叶/焰形枪头 + 金蓝枪箍 + 深蓝紫杆（马超 虎头湛金枪一手帧 WD-102）
+function paintGoldSpear(ctx, len, heavy) {
+  var w = Math.max(2, len * 0.05);
+  var h = len * 0.08;
+  // 深蓝紫枪杆
+  ctx.strokeStyle = C.shaft;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = w;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.02, 0);
+  ctx.lineTo(len * 0.8, 0);
+  ctx.stroke();
+  ctx.strokeStyle = C.shaftHi;
+  ctx.lineWidth = Math.max(1, w * 0.24);
+  ctx.beginPath();
+  ctx.moveTo(len * 0.06, -w * 0.2);
+  ctx.lineTo(len * 0.7, -w * 0.2);
+  ctx.stroke();
+  // 尾端收锋
+  ctx.strokeStyle = 'rgba(36,28,21,0.45)';
+  ctx.lineWidth = Math.max(1, w * 0.4);
+  ctx.beginPath();
+  ctx.moveTo(len * 0.0, 0);
+  ctx.lineTo(len * 0.08, 0);
+  ctx.stroke();
+  // 金蓝枪箍：金环 + 蓝箍
+  ctx.fillStyle = C.gold;
+  roundRect(ctx, len * 0.69, -w * 1.1, len * 0.05, w * 2.2, 1.5);
+  ctx.fill();
+  ctx.fillStyle = C.collarBlue;
+  roundRect(ctx, len * 0.745, -w * 1.05, len * 0.055, w * 2.1, 1.5);
+  ctx.fill();
+  ctx.fillStyle = C.goldDeep;
+  roundRect(ctx, len * 0.745, -w * 0.22, len * 0.055, w * 0.44, 1);
+  ctx.fill();
+  // 金叶/焰形枪头（尖端到 len*0.99）
+  ctx.fillStyle = C.gold;
+  ctx.strokeStyle = C.goldDeep;
+  ctx.lineWidth = Math.max(1.2, len * 0.008);
+  ctx.beginPath();
+  ctx.moveTo(len * 0.99, 0);
+  ctx.quadraticCurveTo(len * 0.94, -h * 1.0, len * 0.86, -h * 0.55);
+  ctx.quadraticCurveTo(len * 0.9, -h * 0.24, len * 0.8, -h * 0.3);
+  ctx.lineTo(len * 0.8, h * 0.3);
+  ctx.quadraticCurveTo(len * 0.9, h * 0.24, len * 0.86, h * 0.55);
+  ctx.quadraticCurveTo(len * 0.94, h * 1.0, len * 0.99, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 叶脉高光
+  ctx.strokeStyle = C.goldHi;
+  ctx.lineWidth = Math.max(1, len * 0.012);
+  ctx.beginPath();
+  ctx.moveTo(len * 0.83, 0);
+  ctx.lineTo(len * 0.95, 0);
+  ctx.stroke();
+  if (heavy) {
+    // 蛇矛两侧钩刃（仍用金色，不混入蓝杆金枪模板）
+    ctx.strokeStyle = C.goldHi;
+    ctx.lineWidth = Math.max(2, len * 0.02);
+    for (var i = -1; i <= 1; i += 2) {
+      ctx.beginPath();
+      ctx.moveTo(len * 0.82, i * h * 0.5);
+      ctx.quadraticCurveTo(len * 0.7, i * h * 1.7, len * 0.56, i * h * 1.0);
+      ctx.stroke();
+    }
+  }
+}
+
+// 2026-12-25 马超·虎头湛金枪（用户确认设计图落地）：深蓝靛枪杆 + 大亮金焰形枪叶 + 双金箍 + 虎首护耳 + 外层淡金微光。
+// 为什么不用旧金杆：棋盘底色是土黄/米色，金杆会融进背景；深蓝杆 + 大金叶头对比最强（设计图目检结论）。
+// 坐标系：枪尾在原点，沿 +x 伸展到 len；glow=true 时枪尖点一点白金芒星。
+function paintGoldSpearHi(ctx, len, glow) {
+  if (len <= 2) return;
+  var w = Math.max(3, len * 0.078), headL = len * 0.34, hx;
+  // 外层淡金微光描边（让整杆枪从土黄背景里跳出来）
+  ctx.strokeStyle = 'rgba(255,226,120,0.55)';
+  ctx.lineWidth = w * 2.1;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len - headL * 0.5, 0); ctx.stroke();
+  // 深蓝靛枪杆 + 浅蓝高光
+  ctx.strokeStyle = '#27305a'; ctx.lineWidth = w;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len - headL * 0.78, 0); ctx.stroke();
+  ctx.strokeStyle = '#6679b5'; ctx.lineWidth = Math.max(1, w * 0.30);
+  ctx.beginPath(); ctx.moveTo(len * 0.04, -w * 0.22); ctx.lineTo(len - headL * 0.9, -w * 0.22); ctx.stroke();
+  // 两道金箍（尾部小箍 + 颈口大箍）
+  ctx.fillStyle = '#f2c23e'; ctx.strokeStyle = '#5e420c'; ctx.lineWidth = Math.max(0.8, len * 0.008);
+  ctx.fillRect(len * 0.06, -w * 0.64, len * 0.03, w * 1.28); ctx.strokeRect(len * 0.06, -w * 0.64, len * 0.03, w * 1.28);
+  ctx.fillRect(len - headL * 0.92, -w * 0.80, len * 0.035, w * 1.60); ctx.strokeRect(len - headL * 0.92, -w * 0.80, len * 0.035, w * 1.60);
+  // 虎首护耳（枪头根两侧小护翼）
+  hx = len - headL * 0.86;
+  ctx.fillStyle = '#f5c93e'; ctx.strokeStyle = '#6b4a0c'; ctx.lineWidth = Math.max(0.8, len * 0.009);
+  ctx.beginPath();
+  ctx.moveTo(hx - len * 0.03, -w * 0.6);
+  ctx.lineTo(hx + len * 0.02, -w * 1.7);
+  ctx.lineTo(hx + len * 0.055, -w * 0.8);
+  ctx.lineTo(hx + len * 0.055, w * 0.8);
+  ctx.lineTo(hx + len * 0.02, w * 1.7);
+  ctx.lineTo(hx - len * 0.03, w * 0.6);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  // 焰形大金叶枪头
+  var bg = ctx.createLinearGradient(hx, -headL * 0.22, len, headL * 0.1);
+  bg.addColorStop(0, '#d99618'); bg.addColorStop(0.35, '#ffd447'); bg.addColorStop(0.7, '#fff4b8'); bg.addColorStop(1, '#ffffff');
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = '#6b480a'; ctx.lineWidth = Math.max(1, len * 0.014);
+  ctx.beginPath();
+  ctx.moveTo(hx, -w * 0.72);
+  ctx.quadraticCurveTo(len - headL * 0.32, -headL * 0.30, len, 0);
+  ctx.quadraticCurveTo(len - headL * 0.32, headL * 0.30, hx, w * 0.72);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  // 枪刃中脊亮线
+  ctx.strokeStyle = 'rgba(255,255,246,0.95)'; ctx.lineWidth = Math.max(1, len * 0.011);
+  ctx.beginPath(); ctx.moveTo(hx + len * 0.015, 0); ctx.lineTo(len - len * 0.02, 0); ctx.stroke();
+  if (glow) {
+    ctx.fillStyle = 'rgba(255,252,230,0.95)';
+    ctx.beginPath(); ctx.arc(len * 0.98, 0, Math.max(1.2, len * 0.022), 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// 2026-12-25 马超设计图专用缓动（设计图 easeOut 是二次，stroke-geom 的 easeOut 是三次，不能混用）
+function mcEaseOut(p) { p = p < 0 ? 0 : (p > 1 ? 1 : p); return 1 - (1 - p) * (1 - p); }
+function mcEaseIn(p) { p = p < 0 ? 0 : (p > 1 ? 1 : p); return p * p; }
+function mcEaseInOut(p) { p = p < 0 ? 0 : (p > 1 ? 1 : p); return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+function mcClamp01(p) { return p < 0 ? 0 : (p > 1 ? 1 : p); }
+function mcCircle(ctx, x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.1, r), 0, Math.PI * 2); }
+
+// 2026-12-24 丈八蛇矛（用户：旧蛇形弯杆太丑，柄必须是直的，按丈八蛇矛原型重画）：
+// 笔直棕色木矛杆（约六成）+ 杆尾铜鐏 + 四道金箍 + 小巧金色蛇首吞口（赤红蛇眼）+ 五缕细红缨
+// + 修长 1.5 波蛇形钢刃（尖端微弯、上刃亮线/中脊暗线/鳞纹）。绘制坐标系：尾端在原点，沿 +x 伸展。
+function paintZhanba(ctx, L) {
+  if (L <= 1) return;
+  var gold = '#d9a63c', goldHi = '#f6d98c', goldDeep = '#8a5c16';
+  var wood = '#4a2f1d', woodDark = '#23160e';
+  var steelMid = '#b3c0c9', crimson = '#bd372d', crimsonDeep = '#7a1b16';
+  var i;
+  // ① 红缨（挂在吞口下方，五缕细丝）
+  for (i = 0; i < 5; i++) {
+    var sx = L * (0.548 - i * 0.004), sy = L * 0.010;
+    var ex = L * (0.415 - i * 0.018), ey = -L * (0.062 + i * 0.022);
+    var c1x = L * (0.525 - i * 0.010), c1y = -L * (0.030 + i * 0.010);
+    var c2x = L * (0.460 - i * 0.014), c2y = -L * (0.075 + i * 0.018);
+    ctx.strokeStyle = crimsonDeep; ctx.lineWidth = Math.max(1.7, L * 0.013);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.bezierCurveTo(c1x, c1y, c2x, c2y, ex, ey); ctx.stroke();
+    ctx.strokeStyle = crimson; ctx.lineWidth = Math.max(0.8, L * 0.006);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.bezierCurveTo(c1x, c1y + L * 0.004, c2x, c2y + L * 0.004, ex, ey + L * 0.006); ctx.stroke();
+  }
+  ctx.fillStyle = gold; ctx.strokeStyle = goldDeep; ctx.lineWidth = Math.max(0.9, L * 0.007);
+  roundRect(ctx, L * 0.538, -L * 0.026, L * 0.024, L * 0.052, L * 0.010); ctx.fill(); ctx.stroke();
+  // ② 笔直矛杆（整根沿 +x 直线，占全长约六成）
+  var butt = L * 0.038, neck = L * 0.585;
+  ctx.strokeStyle = woodDark; ctx.lineWidth = Math.max(2.6, L * 0.044);
+  ctx.beginPath(); ctx.moveTo(butt, 0); ctx.lineTo(neck, 0); ctx.stroke();
+  ctx.strokeStyle = wood; ctx.lineWidth = Math.max(1.7, L * 0.030);
+  ctx.beginPath(); ctx.moveTo(butt, 0); ctx.lineTo(neck, 0); ctx.stroke();
+  ctx.strokeStyle = 'rgba(214,168,106,0.55)'; ctx.lineWidth = Math.max(0.8, L * 0.008);
+  ctx.beginPath(); ctx.moveTo(L * 0.075, -L * 0.009); ctx.lineTo(L * 0.548, -L * 0.009); ctx.stroke();
+  // 杆尾铜鐏
+  ctx.fillStyle = goldDeep; ctx.strokeStyle = woodDark; ctx.lineWidth = Math.max(0.9, L * 0.007);
+  ctx.beginPath();
+  ctx.moveTo(L * 0.006, 0); ctx.lineTo(L * 0.030, -L * 0.032); ctx.lineTo(L * 0.058, -L * 0.028);
+  ctx.lineTo(L * 0.058, L * 0.028); ctx.lineTo(L * 0.030, L * 0.032); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // 四道金箍
+  var bands = [0.10, 0.25, 0.40, 0.525];
+  for (i = 0; i < bands.length; i++) {
+    var bx = L * bands[i], bw = L * (i === 3 ? 0.028 : 0.020), bh = Math.max(L * 0.068, 3.0);
+    ctx.fillStyle = i % 2 ? goldDeep : gold;
+    ctx.strokeStyle = goldDeep; ctx.lineWidth = Math.max(0.7, L * 0.006);
+    roundRect(ctx, bx, -bh * 0.5, bw, bh, bw * 0.35); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,242,200,0.58)';
+    roundRect(ctx, bx + bw * 0.16, -bh * 0.40, bw * 0.30, bh * 0.28, 1); ctx.fill();
+  }
+  // ③ 金色蛇首吞口
+  var gy = L * 0.060, gg;
+  ctx.save();
+  ctx.shadowColor = 'rgba(238,192,92,0.55)'; ctx.shadowBlur = Math.max(1.5, L * 0.028);
+  if (ctx.createLinearGradient) {
+    gg = ctx.createLinearGradient(L * 0.535, -gy, L * 0.65, gy);
+    gg.addColorStop(0, goldHi); gg.addColorStop(0.48, gold); gg.addColorStop(1, goldDeep);
+    ctx.fillStyle = gg;
+  } else ctx.fillStyle = gold;
+  ctx.strokeStyle = goldDeep; ctx.lineWidth = Math.max(1, L * 0.008);
+  ctx.beginPath();
+  ctx.moveTo(L * 0.538, 0);
+  ctx.quadraticCurveTo(L * 0.552, -gy * 1.02, L * 0.596, -gy);
+  ctx.quadraticCurveTo(L * 0.632, -gy * 0.70, L * 0.648, 0);
+  ctx.quadraticCurveTo(L * 0.632, gy * 0.70, L * 0.596, gy);
+  ctx.quadraticCurveTo(L * 0.552, gy * 1.02, L * 0.538, 0);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = crimsonDeep;
+  ctx.beginPath(); ctx.arc(L * 0.588, -L * 0.020, Math.max(0.9, L * 0.009), 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(L * 0.588, L * 0.020, Math.max(0.9, L * 0.009), 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(110,72,18,0.68)'; ctx.lineWidth = Math.max(0.7, L * 0.006);
+  ctx.beginPath(); ctx.arc(L * 0.618, 0, L * 0.028, 0.7, Math.PI - 0.7); ctx.stroke();
+  ctx.restore();
+  // ④ 修长的 1.5 波蛇形钢刃（上刃亮线 + 中脊暗线 + 蛇鳞纹）
+  var N = 24, center = [], tops = [], bots = [];
+  var x0 = L * 0.615, bladeLen = L * 0.380, amp = L * 0.030;
+  for (i = 0; i <= N; i++) {
+    var u = i / N;
+    var cx0 = x0 + bladeLen * u;
+    var cy0 = amp * Math.sin(u * Math.PI * 3) * (1 - 0.12 * u);
+    var du = 0.004;
+    var cy1b = amp * Math.sin((u + du) * Math.PI * 3) * (1 - 0.12 * (u + du));
+    var tx = bladeLen * du, ty = cy1b - cy0, tlen = Math.sqrt(tx * tx + ty * ty) || 1;
+    var nx = -ty / tlen, ny = tx / tlen;
+    var hw = L * 0.031 * Math.pow(1 - u, 0.68) + L * 0.0035;
+    center.push([cx0, cy0]);
+    tops.push([cx0 + nx * hw, cy0 + ny * hw]);
+    bots.push([cx0 - nx * hw, cy0 - ny * hw]);
+  }
+  center[N] = [L * 0.995, 0]; tops[N] = [L * 0.995, 0]; bots[N] = [L * 0.995, 0];
+  ctx.save();
+  if (ctx.createLinearGradient) {
+    var bg = ctx.createLinearGradient(x0, -L * 0.060, L * 0.995, L * 0.060);
+    bg.addColorStop(0, '#fbfdfe'); bg.addColorStop(0.45, steelMid); bg.addColorStop(1, '#f4f8fb');
+    ctx.fillStyle = bg;
+  } else ctx.fillStyle = steelMid;
+  ctx.strokeStyle = '#2f3a42'; ctx.lineWidth = Math.max(1.2, L * 0.010);
+  ctx.beginPath();
+  ctx.moveTo(tops[0][0], tops[0][1]);
+  for (i = 1; i <= N; i++) ctx.lineTo(tops[i][0], tops[i][1]);
+  for (i = N - 1; i >= 0; i--) ctx.lineTo(bots[i][0], bots[i][1]);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.88)'; ctx.lineWidth = Math.max(0.9, L * 0.007);
+  ctx.beginPath();
+  for (i = 0; i <= N; i++) { if (i === 0) ctx.moveTo(tops[i][0], tops[i][1]); else ctx.lineTo(tops[i][0], tops[i][1]); }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(66,84,98,0.55)'; ctx.lineWidth = Math.max(0.9, L * 0.008);
+  ctx.beginPath();
+  for (i = 0; i <= N; i++) { if (i === 0) ctx.moveTo(center[i][0], center[i][1]); else ctx.lineTo(center[i][0], center[i][1]); }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(62,82,98,0.52)'; ctx.lineWidth = Math.max(0.8, L * 0.007);
+  for (i = 5; i <= 15; i += 5) {
+    ctx.beginPath();
+    ctx.moveTo(tops[i][0] + (bots[i][0] - tops[i][0]) * 0.18, tops[i][1] + (bots[i][1] - tops[i][1]) * 0.18);
+    ctx.lineTo(tops[i][0] + (bots[i][0] - tops[i][0]) * 0.55, tops[i][1] + (bots[i][1] - tops[i][1]) * 0.55);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function StrokeDraw(platform) {
+  this.p = platform;
+  this.k = 2;
+  this.cache = {};
+}
+
+StrokeDraw.prototype.setK = function (k) {
+  k = Math.max(1, Math.min(3, Math.round(k * 2) / 2));
+  if (k !== this.k) { this.k = k; this.cache = {}; }
+};
+
+StrokeDraw.prototype.hasRig = function (type) { return rigs.hasRig(type); };
+
+// 把骨架画到当前 ctx 上：cx,cy 为字框中心，box 为字框边长（设计单位）
+// opts:{warp, bend, coil, hideWeapon, regrow, alpha}
+StrokeDraw.prototype.draw = function (ctx, type, cx, cy, box, color, opts) {
+  var rig = rigs.rigOf(type), o = opts || {}, warp = o.warp || 0, bend = o.bend || 0, coil = o.coil || 0;
+  if (!rig) return;
+  var unit = box / 100, i, s, st, pts = [], ws = [], k, np, tip = rig.tip;
+  var regrow = o.regrow, clipping = regrow !== undefined && regrow !== null && regrow >= 0 && regrow < 1;
+  var maxWX = 0;
+  for (i = 0; i < rig.strokes.length; i++) {
+    s = rig.strokes[i];
+    if (s.role !== 'weapon') continue;
+    for (k = 0; k < s.pts.length; k++) if (s.pts[k][0] > maxWX) maxWX = s.pts[k][0];
+  }
+  ctx.save();
+  if (o.alpha !== undefined) ctx.globalAlpha *= o.alpha;
+  ctx.translate(cx - box / 2, cy - box / 2);
+  ctx.scale(unit, unit);
+  for (i = 0; i < rig.strokes.length; i++) {
+    s = rig.strokes[i];
+    if (s.role === 'weapon') {
+      if (o.hideWeapon) continue;
+      if (clipping) {
+        if (regrow <= 0) continue;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(-20, -20, 20 + maxWX * regrow, 140);
+        ctx.clip();
+      }
+    }
+    pts = [];
+    for (k = 0; k < s.pts.length; k++) {
+      if (bend) { np = geom.benden(s.pts[k][0], s.pts[k][1], bend); pts.push(np); }
+      else if (warp) { np = geom.warpen(s.pts[k][0], s.pts[k][1], warp); pts.push(np); }
+      else if (coil) { np = geom.coilen(s.pts[k][0], s.pts[k][1], coil); pts.push(np); }
+      else pts.push([s.pts[k][0], s.pts[k][1]]);
+    }
+    ws = [];
+    for (k = 0; k < (s.w ? s.w.length : pts.length); k++) ws.push(s.w && s.w[k] !== undefined ? s.w[k] : 3.6);
+    while (ws.length < pts.length) ws.push(ws[ws.length - 1] || 3.6);
+    st = smoothStroke(pts, ws);
+    fillVariableStroke(ctx, st.pts, st.w, color);
+    if (s.role === 'weapon' && clipping) ctx.restore();
+  }
+  // 静态箭头（枪木旁顶箭头；隐藏兵器笔或木旁还没长回时一并隐藏）
+  if (tip && !o.hideWeapon && !(clipping && regrow < 0.85)) {
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y - tip.h * 0.5);
+    ctx.lineTo(tip.x + tip.w * 0.5, tip.y + tip.h * 0.5);
+    ctx.lineTo(tip.x, tip.y + tip.h * 0.12);
+    ctx.lineTo(tip.x - tip.w * 0.5, tip.y + tip.h * 0.5);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+};
+
+StrokeDraw.prototype.keyFor = function (type, box, color, hideWeapon) {
+  return type + '|' + box + '|' + color + '|' + (hideWeapon ? 1 : 0);
+};
+
+StrokeDraw.prototype.get = function (type, box, color, hideWeapon) {
+  var key = this.keyFor(type, box, color, hideWeapon), g = this.cache[key], k = this.k, side, pad, c, x;
+  if (g) return g;
+  box = Math.max(6, Math.round(box));
+  pad = Math.ceil(box * 0.06 * k) + 2;
+  side = Math.ceil(box * k) + pad * 2;
+  c = this.p.createCanvas();
+  c.width = Math.max(1, side); c.height = Math.max(1, side);
+  x = c.getContext('2d');
+  this.draw(x, type, side / 2, side / 2, box * k, color, { hideWeapon: !!hideWeapon });
+  g = { canvas: c, w: side / k, h: side / k };
+  this.cache[key] = g;
+  return g;
+};
+
+StrokeDraw.prototype.drawCached = function (ctx, type, cx, cy, box, color, hideWeapon) {
+  var g = this.get(type, box, color, hideWeapon);
+  ctx.drawImage(g.canvas, cx - g.w / 2, cy - g.h / 2, g.w, g.h);
+};
+
+// ---------- 兵器轮廓模板（与发射源分离：字决定从哪一笔/哪一阶段出来，这里决定变成什么形状） ----------
+// x,y 是尾端（像素）；ang 是朝向；len 是像素长度；opts:{gold,big,alpha,scale,cell}
+StrokeDraw.prototype.drawWeapon = function (ctx, cls, x, y, ang, len, opts) {
+  var o = opts || {}, gold = !!o.gold, big = !!o.big, scale = o.scale === undefined ? 1 : o.scale;
+  var tone = o.tone || '';   // v0.6.22：装备武器主色（同一动作下按实际装备换外观）
+  var lw, w, h, i, sgn, a, sp, pxMc = pxPerMc(len, o);
+  ctx.save();
+  if (o.alpha !== undefined) ctx.globalAlpha *= o.alpha;
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.scale(scale, scale);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (cls === 'spearline') {
+    // 枪兵（定稿）：木旁化作的连体黑色直矛——直杆 + 叶形/三角枪头，无箭羽（与弓箭区分）
+    var slInk = gold ? C.gold : '#231d18';
+    var slW = Math.max(3.4, Math.min(pxMc * 34, len * 0.05, pxMc * B.lineMaxW * 0.8));
+    ctx.strokeStyle = slInk;
+    ctx.lineWidth = slW;
+    ctx.beginPath();
+    ctx.moveTo(len * 0.02, 0);
+    ctx.lineTo(len * 0.82, 0);
+    ctx.stroke();
+    // 杆上浅高光/木色芯线
+    ctx.strokeStyle = gold ? C.goldHi : '#6b4a2c';
+    ctx.lineWidth = Math.max(1, slW * 0.26);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.06, -slW * 0.18);
+    ctx.lineTo(len * 0.74, -slW * 0.18);
+    ctx.stroke();
+    // 金箍（小）
+    ctx.fillStyle = C.gold;
+    roundRect(ctx, len * 0.76, -slW * 0.9, Math.max(3, len * 0.035), slW * 1.8, 1.2);
+    ctx.fill();
+    // 枪头：修长叶形尖（尖端 len*0.99）
+    var slH = Math.max(3, Math.min(pxMc * 42, len * 0.08));
+    ctx.fillStyle = '#1d1712';
+    ctx.strokeStyle = '#1d1712';
+    ctx.lineWidth = Math.max(1, pxMc * 8);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.91, -slH, len * 0.79, -slH * 0.45);
+    ctx.lineTo(len * 0.82, 0);
+    ctx.lineTo(len * 0.79, slH * 0.45);
+    ctx.quadraticCurveTo(len * 0.91, slH, len * 0.99, 0);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cls === 'maopie') {
+    // 矛兵（用户自设计）：撇笔直线穿刺，起笔粗、收笔尖；总宽 ≤ thrustMaxW（≤0.05 格）
+    var mpC = gold ? C.gold : '#231d18';
+    var mn = 10, mpts = [], mws = [], mp, mcurve = len * 0.035;
+    var maxHalf = pxMc * B.thrustMaxW / 2;
+    for (i = 0; i <= mn; i++) {
+      mp = i / mn;
+      mpts.push([len * (0.02 + 0.96 * mp), mcurve * Math.sin(mp * Math.PI) * 0.5]);
+      mws.push(Math.min(len * (0.024 + 0.02 * (1 - mp)) * (1 - mp * 0.78), maxHalf));
+    }
+    fillVariableStroke(ctx, mpts, mws, mpC);
+    ctx.fillStyle = mpC;
+    ctx.beginPath();
+    ctx.arc(len * 0.03, 0, Math.min(len * 0.026, maxHalf * 0.9), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (cls === 'inkarrow' || (cls === 'qiang' && !gold)) {
+    // 枪兵：黑毛笔箭（取消小兵蓝杆金枪模板，金枪只属于马超神兵）
+    paintInkArrow(ctx, len, pxMc, big);
+  } else if (cls === 'qiang' || cls === 'mao') {
+    var heavy = cls === 'mao';
+    if (gold) {
+      paintGoldSpear(ctx, len, heavy);
+    } else {
+      // 非金色蛇矛（兵种装武器时的重矛轮廓）：深墨杆 + 暗金箍 + 两侧钩刃
+      var shaft = C.ink;
+      var headC = '#3a2c20';
+      w = Math.max(2, Math.min(len * 0.052, pxMc * B.lineMaxW));
+      ctx.strokeStyle = shaft;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(len * 0.02, 0);
+      ctx.lineTo(len * 0.78, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#8a6a3a';
+      roundRect(ctx, len * 0.68, -w * 1.05, Math.max(3, len * 0.045), w * 2.1, 1.5);
+      ctx.fill();
+      h = len * 0.085;
+      ctx.fillStyle = headC;
+      ctx.strokeStyle = '#1a1512';
+      ctx.lineWidth = Math.max(1.2, len * 0.008);
+      ctx.beginPath();
+      ctx.moveTo(len * 0.99, 0);
+      ctx.quadraticCurveTo(len * 0.9, -h * 1.15, len * 0.8, -h * 0.75);
+      ctx.lineTo(len * 0.76, -h * 0.34);
+      ctx.quadraticCurveTo(len * 0.7, 0, len * 0.76, h * 0.34);
+      ctx.lineTo(len * 0.8, h * 0.75);
+      ctx.quadraticCurveTo(len * 0.9, h * 1.15, len * 0.99, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (heavy) {
+        ctx.strokeStyle = headC;
+        ctx.lineWidth = Math.max(2, w * 0.7);
+        for (i = -1; i <= 1; i += 2) {
+          ctx.beginPath();
+          ctx.moveTo(len * 0.8, i * h * 0.5);
+          ctx.quadraticCurveTo(len * 0.66, i * h * 1.7, len * 0.5, i * h * 1.0);
+          ctx.stroke();
+        }
+      }
+    }
+  } else if (cls === 'gong') {
+    // 弓：小号细线墨箭（小尖头 + 短羽；金色仅用于武将神兵）
+    paintBowArrow(ctx, len, pxMc, gold);
+  } else if (cls === 'qi') {
+    // 骑：附着极细墨线 + 小箭头 + 短羽（尾端连在字上，不画独立飞行物/金弧/速度线）
+    paintAttachedArrow(ctx, len, pxMc);
+  } else if (cls === 'dao') {
+    // 刀：整字弯折+月牙为主；此轮廓仅给武将刀系神兵或兜底用（起笔粗、收笔尖的墨/金笔）
+    var pieC = gold ? (tone || C.gold) : '#231d18';
+    var n = 12, pts = [], ws = [], p, curve = len * 0.14;
+    for (i = 0; i <= n; i++) {
+      p = i / n;
+      pts.push([len * (0.04 + 0.92 * p) + len * 0.03 * p, -curve * p + curve * 2 * p * (1 - p) + curve * p * p]);
+      ws.push(len * (0.052 + 0.03 * (1 - p)) * (1 - p * 0.86));
+    }
+    fillVariableStroke(ctx, pts, ws, pieC);
+    ctx.fillStyle = pieC;
+    ctx.beginPath();
+    ctx.arc(len * 0.05, -curve * 0.02, Math.max(1.4, len * 0.042), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (cls === 'jian') {
+    // 剑：直剑 + 剑格 + 柄（金色为武将/神兵，墨色为兵装剑）
+    var jc = gold ? (tone || '#e3b34a') : '#2b221b';
+    w = len * 0.058 * (big ? 1.1 : 1);   // 2026-12-23：加宽剑身，避免细针感
+    ctx.fillStyle = jc;
+    ctx.strokeStyle = gold ? C.goldDeep : '#1a1512';
+    ctx.lineWidth = Math.max(1.4, len * 0.006);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.lineTo(len * 0.8, -w);
+    ctx.lineTo(len * 0.2, -w * 0.72);
+    ctx.lineTo(len * 0.14, -w * 0.36);
+    ctx.lineTo(len * 0.14, w * 0.36);
+    ctx.lineTo(len * 0.2, w * 0.72);
+    ctx.lineTo(len * 0.8, w);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    if (gold) {
+      ctx.strokeStyle = 'rgba(255,244,200,0.75)';
+      ctx.lineWidth = Math.max(1.2, w * 0.24);
+      ctx.beginPath();
+      ctx.moveTo(len * 0.3, 0);
+      ctx.lineTo(len * 0.86, 0);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = gold ? '#c99a36' : '#3a2c20';
+    ctx.lineWidth = Math.max(2.4, len * 0.02);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.14, -w * 1.5);
+    ctx.lineTo(len * 0.14, w * 1.5);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(2.4, len * 0.024);
+    ctx.strokeStyle = gold ? '#6a4a22' : '#4a3a2a';
+    ctx.beginPath();
+    ctx.moveTo(len * 0.0, 0);
+    ctx.lineTo(len * 0.14, 0);
+    ctx.stroke();
+    ctx.fillStyle = jc;
+    ctx.beginPath();
+    ctx.arc(len * 0.02, 0, Math.max(1.6, len * 0.018), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (cls === 'kuojian') {
+    // 张翼·七里剑（演示）：阔剑——宽厚金刃 + 宽剑格 + 深褐握柄，明显区别于细长的普通剑
+    var kjC = gold ? (tone || '#f2cf6a') : '#2b221b';
+    shaftLine(ctx, len, 0.0, 0.16, '#5a3a1e', Math.max(3, len * 0.065), null);
+    w = len * 0.12;
+    ctx.fillStyle = kjC;
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.8, len * 0.011);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.lineTo(len * 0.86, -w);
+    ctx.lineTo(len * 0.22, -w * 0.94);
+    ctx.lineTo(len * 0.15, -w * 0.55);
+    ctx.lineTo(len * 0.15, w * 0.55);
+    ctx.lineTo(len * 0.22, w * 0.94);
+    ctx.lineTo(len * 0.86, w);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 中脊高光（宽刃分面，避免糊成一根细针）
+    ctx.strokeStyle = 'rgba(255,247,214,0.82)';
+    ctx.lineWidth = Math.max(1.6, w * 0.22);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.24, 0);
+    ctx.lineTo(len * 0.9, 0);
+    ctx.stroke();
+    // 宽剑格 + 圆剑首
+    ctx.strokeStyle = gold ? '#b9862c' : '#3a2c20';
+    ctx.lineWidth = Math.max(3.2, len * 0.05);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(len * 0.15, -w * 1.65);
+    ctx.lineTo(len * 0.15, w * 1.65);
+    ctx.stroke();
+    ctx.fillStyle = kjC;
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.2, len * 0.008);
+    ctx.beginPath();
+    ctx.arc(len * 0.02, 0, Math.max(2.6, len * 0.035), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (cls === 'xuanyuan') {
+    // 刘备·轩辕剑：金脊玉纹宽剑 + 双翼剑格 + 玉环剑首
+    shaftLine(ctx, len, 0.02, 0.16, '#5a3a1e', Math.max(2.6, len * 0.03), null);
+    w = len * 0.052;
+    ctx.fillStyle = '#f0cf72';
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.4, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.lineTo(len * 0.9, -w);
+    ctx.lineTo(len * 0.25, -w * 0.86);
+    ctx.lineTo(len * 0.2, 0);
+    ctx.lineTo(len * 0.25, w * 0.86);
+    ctx.lineTo(len * 0.9, w);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = C.jade;
+    ctx.lineWidth = Math.max(1.4, w * 0.3);
+    ctx.beginPath(); ctx.moveTo(len * 0.27, 0); ctx.lineTo(len * 0.9, 0); ctx.stroke();
+    ctx.fillStyle = C.gold;
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.2, len * 0.006);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.2, -w * 2.1);
+    ctx.quadraticCurveTo(len * 0.17, -w * 0.5, len * 0.13, 0);
+    ctx.quadraticCurveTo(len * 0.17, w * 0.5, len * 0.2, w * 2.1);
+    ctx.quadraticCurveTo(len * 0.24, w * 0.5, len * 0.22, 0);
+    ctx.quadraticCurveTo(len * 0.24, -w * 0.5, len * 0.2, -w * 2.1);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = C.jade;
+    ctx.lineWidth = Math.max(1.8, len * 0.02);
+    ctx.beginPath(); ctx.arc(len * 0.03, 0, Math.max(2, len * 0.03), 0, Math.PI * 2); ctx.stroke();
+  } else if (cls === 'qinglong') {
+    // 关羽·青龙偃月刀：长杆 + 阔背青龙弯月刀刃（玉绿刃口）
+    shaftLine(ctx, len, 0.02, 0.62, '#3a2c1c', Math.max(2.8, len * 0.036), '#7a5a34');
+    goldBand(ctx, len, 0.60, len * 0.02, len * 0.05);
+    var qh = len * 0.115;
+    ctx.fillStyle = gold ? '#e8c25a' : '#8a8a82';
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.4, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.9, -qh * 1.15, len * 0.72, -qh * 1.2);
+    ctx.lineTo(len * 0.62, -qh * 0.45);
+    ctx.lineTo(len * 0.66, 0);
+    ctx.lineTo(len * 0.62, qh * 0.45);
+    ctx.lineTo(len * 0.72, qh * 1.2);
+    ctx.quadraticCurveTo(len * 0.9, qh * 1.15, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = C.jade;
+    ctx.lineWidth = Math.max(1.4, len * 0.014);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.68, -qh * 0.5);
+    ctx.quadraticCurveTo(len * 0.86, -qh * 1.02, len * 0.955, 0);
+    ctx.quadraticCurveTo(len * 0.86, qh * 1.02, len * 0.68, qh * 0.5);
+    ctx.stroke();
+  } else if (cls === 'shemo') {
+    // 2026-12-24 张飞·丈八蛇矛重画：直柄 + 铜鐏 + 四金箍 + 蛇首吞口 + 红缨 + 蛇形钢刃（见 paintZhanba）
+    paintZhanba(ctx, len);
+  } else if (cls === 'goldSpear') {
+    // 2026-12-25 马超·虎头湛金枪（用户确认设计图落地）：深蓝靛枪杆 + 大亮金焰形枪叶 + 虎首护耳；
+    // 普攻（绕卡金枪/贯穿光束）、漫天长矛、拒敌枪阵统一用这套高反差造型（opts.glow 点亮枪尖芒星）。
+    paintGoldSpearHi(ctx, len, !!o.glow);
+  } else if (cls === 'luoriBow') {
+    // 2026-12-25 黄忠·落日弓：按 74 号设计图改为反曲金弓（金棕外缘 + 亮金内芯 + V 弦 + 弓梢金叶），
+    // 与普攻/贯日箭的弓身同款，不再是一支孤零零的箭。
+    paintLuoriBow(ctx, len, 0, false);
+  } else if (cls === 'silverSpear') {
+    // 赵云·龙胆亮银枪：银杆 + 银叶枪头 + 金蓝枪缨
+    shaftLine(ctx, len, 0.02, 0.78, C.silverDeep, Math.max(2.6, len * 0.036), C.silver);
+    goldBand(ctx, len, 0.74, len * 0.018, len * 0.045);
+    ctx.strokeStyle = C.azure; ctx.lineWidth = Math.max(1.6, len * 0.018);
+    ctx.beginPath(); ctx.moveTo(len * 0.68, 0); ctx.quadraticCurveTo(len * 0.62, len * 0.07, len * 0.56, len * 0.04); ctx.stroke();
+    h = len * 0.075;
+    ctx.fillStyle = C.silver;
+    ctx.strokeStyle = C.silverDeep;
+    ctx.lineWidth = Math.max(1.4, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.92, -h, len * 0.8, -h * 0.55);
+    ctx.lineTo(len * 0.78, 0);
+    ctx.lineTo(len * 0.8, h * 0.55);
+    ctx.quadraticCurveTo(len * 0.92, h, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (cls === 'halberd') {
+    // 2026-12-27 吕布·方天画戟重做：直杆 + 长中锋 + 两侧对称大月牙刃（和枪一眼区分）
+    paintFangtianHalberd(ctx, len);
+  } else if (cls === 'hookSpear') {
+    // 张辽·钩镰枪：直枪尖 + 侧钩镰刃
+    shaftLine(ctx, len, 0.02, 0.8, '#3a3028', Math.max(2.6, len * 0.034), '#7a6a58');
+    goldBand(ctx, len, 0.74, len * 0.016, len * 0.04);
+    h = len * 0.065;
+    ctx.fillStyle = '#d8c898';
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.2, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.lineTo(len * 0.84, -h * 0.55);
+    ctx.lineTo(len * 0.8, 0);
+    ctx.lineTo(len * 0.84, h * 0.55);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // 2026-12-27：侧钩只做在枪头旁（不把杆折弯）
+    ctx.strokeStyle = C.gold; ctx.lineWidth = Math.max(2, len * 0.022);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.84, -h * 0.3);
+    ctx.quadraticCurveTo(len * 0.73, -h * 1.15, len * 0.66, -h * 0.6);
+    ctx.stroke();
+  } else if (cls === 'qixingDao') {
+    // 吕蒙·七星刀：短柄弯刀 + 刀身七星点
+    shaftLine(ctx, len, 0.02, 0.34, '#4a2e1e', Math.max(2.6, len * 0.032), '#8a6a44');
+    goldBand(ctx, len, 0.32, len * 0.018, len * 0.04);
+    h = len * 0.09;
+    ctx.fillStyle = '#c9ccd2';
+    ctx.strokeStyle = '#5a606c';
+    ctx.lineWidth = Math.max(1.2, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.82, -h * 1.1, len * 0.42, -h * 0.62);
+    ctx.lineTo(len * 0.46, -h * 0.2);
+    ctx.quadraticCurveTo(len * 0.74, -h * 0.35, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = C.gold;
+    for (i = 0; i < 7; i++) {
+      sp = 0.5 + i * 0.065;
+      ctx.beginPath();
+      ctx.arc(len * sp, -h * (0.52 - 0.05 * i), Math.max(1.1, len * 0.01), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (cls === 'pearSpear') {
+    // 李典 / 张郃·梨花枪（2026-12-27 重画）：笔直素杆 + 枪头根部一圈放射状白花瓣簇（五瓣围成一朵），
+    // 不再是沿杆排成一串的白圈（那样看起来像弹簧 / 三节棍）。
+    shaftLine(ctx, len, 0.02, 0.80, '#6a5e50', Math.max(2.4, len * 0.032), '#b4a68e');
+    goldBand(ctx, len, 0.78, len * 0.016, len * 0.036);
+    var pfx = len * 0.79, pfr = len * 0.062;
+    for (i = 0; i < 5; i++) {
+      a = -Math.PI / 2 + i * Math.PI * 2 / 5;
+      ctx.fillStyle = i % 2 ? '#fbf7ec' : '#f2ecdb';
+      ctx.strokeStyle = '#b8a988';
+      ctx.lineWidth = Math.max(1, len * 0.006);
+      ctx.beginPath();
+      ctx.ellipse(pfx + Math.cos(a) * pfr * 0.62, Math.sin(a) * pfr * 0.62, pfr * 0.52, pfr * 0.30, a, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = C.gold;
+    ctx.beginPath(); ctx.arc(pfx, 0, Math.max(1.4, len * 0.018), 0, Math.PI * 2); ctx.fill();
+    // 枪头：细长叶形尖，尖端在 0.99
+    h = len * 0.055;
+    ctx.fillStyle = '#e8e2d2';
+    ctx.strokeStyle = '#8a7c62';
+    ctx.lineWidth = Math.max(1.2, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.92, -h, len * 0.82, -h * 0.45);
+    ctx.lineTo(len * 0.82, h * 0.45);
+    ctx.quadraticCurveTo(len * 0.92, h, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = Math.max(1, len * 0.008);
+    ctx.beginPath(); ctx.moveTo(len * 0.85, 0); ctx.lineTo(len * 0.96, 0); ctx.stroke();
+  } else if (cls === 'changdao') {
+    // 黄盖·长刀：长柄阔背重刀 + 金环
+    shaftLine(ctx, len, 0.02, 0.5, '#3c2c1e', Math.max(3, len * 0.038), '#7a5a38');
+    goldBand(ctx, len, 0.48, len * 0.02, len * 0.05);
+    ctx.strokeStyle = C.gold; ctx.lineWidth = Math.max(1.8, len * 0.02);
+    ctx.beginPath(); ctx.arc(len * 0.04, 0, Math.max(2, len * 0.028), 0, Math.PI * 2); ctx.stroke();
+    h = len * 0.13;
+    ctx.fillStyle = '#c8b070';
+    ctx.strokeStyle = '#5a4420';
+    ctx.lineWidth = Math.max(1.4, len * 0.008);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.9, -h * 0.95, len * 0.62, -h * 0.86);
+    ctx.lineTo(len * 0.54, -h * 0.4);
+    ctx.lineTo(len * 0.62, 0);
+    ctx.quadraticCurveTo(len * 0.8, h * 0.35, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (cls === 'ironSpear') {
+    // 张苞·点钢枪：黑铁重杆 + 点钢菱形枪头
+    shaftLine(ctx, len, 0.02, 0.78, '#2c2824', Math.max(3.2, len * 0.04), '#5a544c');
+    goldBand(ctx, len, 0.73, len * 0.016, len * 0.048);
+    h = len * 0.06;
+    ctx.fillStyle = '#6e6a64';
+    ctx.strokeStyle = '#1a1613';
+    ctx.lineWidth = Math.max(1.4, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.lineTo(len * 0.88, -h);
+    ctx.lineTo(len * 0.8, 0);
+    ctx.lineTo(len * 0.88, h);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#c9c4ba'; ctx.lineWidth = Math.max(1, len * 0.006);
+    ctx.beginPath(); ctx.moveTo(len * 0.82, 0); ctx.lineTo(len * 0.94, 0); ctx.stroke();
+  } else if (cls === 'qiaobianSpear') {
+    // 张郃·巧变枪：金银缠杆 + 双刃矛头
+    shaftLine(ctx, len, 0.02, 0.8, '#d8dde8', Math.max(2.4, len * 0.032), '#ffffff');
+    // 2026-12-27：删除缠绕折线（看起来像三节棍），改为笔直白杆 + 两道直金箍
+    ctx.strokeStyle = C.gold; ctx.lineWidth = Math.max(2, len * 0.022);
+    for (i = 0; i < 2; i++) {
+      sp = 0.26 + i * 0.28;
+      goldBand(ctx, len, sp, len * 0.016, len * 0.036);
+    }
+    h = len * 0.06;
+    ctx.fillStyle = C.gold;
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.2, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.lineTo(len * 0.86, -h);
+    ctx.lineTo(len * 0.78, -h * 0.25);
+    ctx.lineTo(len * 0.7, -h * 0.7);
+    ctx.lineTo(len * 0.76, 0);
+    ctx.lineTo(len * 0.7, h * 0.7);
+    ctx.lineTo(len * 0.78, h * 0.25);
+    ctx.lineTo(len * 0.86, h);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (cls === 'pojunSpear') {
+    // 关平·破军枪：宽刃长枪 + 两侧破甲逆刺
+    shaftLine(ctx, len, 0.02, 0.76, '#5a3a24', Math.max(3, len * 0.036), '#9a7448');
+    goldBand(ctx, len, 0.72, len * 0.02, len * 0.052);
+    h = len * 0.085;
+    ctx.fillStyle = '#e6c05a';
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.4, len * 0.008);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.9, -h * 1.1, len * 0.76, -h * 0.8);
+    ctx.lineTo(len * 0.8, -h * 0.2);
+    ctx.lineTo(len * 0.7, -h * 0.5);
+    ctx.lineTo(len * 0.78, 0);
+    ctx.lineTo(len * 0.7, h * 0.5);
+    ctx.lineTo(len * 0.8, h * 0.2);
+    ctx.lineTo(len * 0.76, h * 0.8);
+    ctx.quadraticCurveTo(len * 0.9, h * 1.1, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (cls === 'huxiaoSpear') {
+    // 关兴·虎啸枪：黑金虎纹枪杆 + 焰形枪头
+    shaftLine(ctx, len, 0.02, 0.8, '#2e2620', Math.max(2.6, len * 0.034), '#8a6a3a');
+    // 2026-12-27：去掉枪杆上的折线虎纹（像拐弯/三节棍），改成笔直黑金杆 + 两道金箍
+    goldBand(ctx, len, 0.28, len * 0.016, len * 0.04);
+    goldBand(ctx, len, 0.60, len * 0.016, len * 0.04);
+    h = len * 0.07;
+    ctx.fillStyle = C.gold;
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.2, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.9, -h, len * 0.78, -h * 0.95);
+    ctx.quadraticCurveTo(len * 0.84, -h * 0.4, len * 0.76, -h * 0.1);
+    ctx.lineTo(len * 0.8, 0);
+    ctx.lineTo(len * 0.76, h * 0.1);
+    ctx.quadraticCurveTo(len * 0.84, h * 0.4, len * 0.78, h * 0.95);
+    ctx.quadraticCurveTo(len * 0.9, h, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = C.crimson; ctx.lineWidth = Math.max(1.2, len * 0.01);
+    ctx.beginPath(); ctx.moveTo(len * 0.92, 0); ctx.lineTo(len * 0.8, 0); ctx.stroke();
+  } else if (cls === 'bawangBow') {
+    // 黄祖·霸王弓：玄铁重箭 + 赤金重镞
+    paintBowArrow(ctx, len, pxMc, false);
+    h = Math.max(2.4, Math.min(pxMc * 44, len * 0.085, pxMc * B.lineMaxW / 2));
+    ctx.fillStyle = C.gold;
+    ctx.strokeStyle = C.goldDeep;
+    ctx.lineWidth = Math.max(1.2, len * 0.007);
+    ctx.beginPath();
+    ctx.moveTo(len * 0.99, 0);
+    ctx.quadraticCurveTo(len * 0.93, -h * 1.15, len * 0.76, -h * 0.84);
+    ctx.lineTo(len * 0.74, 0);
+    ctx.lineTo(len * 0.76, h * 0.84);
+    ctx.quadraticCurveTo(len * 0.93, h * 1.15, len * 0.99, 0);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = C.crimson; ctx.lineWidth = Math.max(1.4, len * 0.012);
+    ctx.beginPath(); ctx.moveTo(len * 0.75, 0); ctx.lineTo(len * 0.65, 0); ctx.stroke();
+  } else {
+    // 2026-12-27 用户裁决：锤子统一画成圆形锤头（不要狼牙棒形长方铁块）
+    paintRoundHammer(ctx, len, !!o.big, o.cell || len);
+  }
+  ctx.restore();
+};
+
+// 刀：按原版 84.13–84.21s 的 3 帧复刻——两条细金月牙贴着字格外缘、朝目标方向绕字扫过，
+// 同时一条细黑斩线从字内朝目标刺出；不是一整块粗月牙，也没有飞行物。radius 为 API 像素（约 0.33 格）。
+// ===== 2026-12-25 马超三组视觉（用户确认设计图逐帧落地；只改表现层，规则数值不动） =====
+// 普攻 / 漫天长矛 / 拒敌枪阵共用以下画法，参数与 .workbuddy/shots/machao-overlay.js 设计预览一一对应。
+StrokeDraw.prototype.mcCardGlow = function (ctx, cx, cy, w, h, alpha, cell) {
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = Math.max(2, cell * 0.05);
+  ctx.strokeRect(cx - w / 2 + 4, cy - h / 2 + 4, w - 8, h - 8);
+  ctx.restore();
+};
+
+// 金色三层旋弧光环（绕卡心，分段透明度模拟渐隐尾迹）
+StrokeDraw.prototype.mcGoldArc = function (ctx, cx, cy, r, a1, a2, alpha, cell) {
+  if (a2 <= a1 || alpha <= 0.01) return;
+  var segs = 10, i, s0, s1, k;
+  ctx.save(); ctx.lineCap = 'round';
+  for (i = 0; i < segs; i++) {
+    k = (i + 1) / segs; // 越靠近当前角度越亮
+    s0 = a1 + (a2 - a1) * (i / segs);
+    s1 = a1 + (a2 - a1) * ((i + 1.15) / segs);
+    ctx.strokeStyle = 'rgba(255,192,48,' + (0.30 * alpha * k) + ')';
+    ctx.lineWidth = cell * 0.26 * (0.4 + 0.6 * k);
+    ctx.beginPath(); ctx.arc(cx, cy, r, s0, s1); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,220,100,' + (0.72 * alpha * k) + ')';
+    ctx.lineWidth = cell * 0.11 * (0.45 + 0.55 * k);
+    ctx.beginPath(); ctx.arc(cx, cy, r, s0, s1); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,252,226,' + (0.92 * alpha * k) + ')';
+    ctx.lineWidth = cell * 0.035;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.99, s0, s1); ctx.stroke();
+  }
+  ctx.restore();
+};
+
+// 巨型贯穿金焰光束（外焰 + 中金 + 白炽芯）
+StrokeDraw.prototype.mcGoldBeam = function (ctx, x0, y0, x1, y1, alpha, scale, cell) {
+  if (alpha <= 0.01) return;
+  var s = scale || 1;
+  ctx.save(); ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,182,32,' + (0.44 * alpha) + ')';
+  ctx.lineWidth = cell * 0.66 * s;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,214,86,' + (0.76 * alpha) + ')';
+  ctx.lineWidth = cell * 0.34 * s;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,250,222,' + (0.94 * alpha) + ')';
+  ctx.lineWidth = cell * 0.12 * s;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.restore();
+};
+
+// 金色命中爆点（放射金线 + 金环 + 白芯）；e∈[0,1] 为爆点进度
+StrokeDraw.prototype.mcHitBurst = function (ctx, x, y, e, scale, cell) {
+  if (e < 0 || e > 1) return;
+  var a = 1 - mcClamp01(e), k, ang, r, s = scale || 1;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,188,60,' + (0.92 * a) + ')';
+  ctx.lineWidth = Math.max(1.6, cell * 0.05 * (1 - 0.5 * e) * s);
+  mcCircle(ctx, x, y, cell * (0.20 + 0.52 * e) * s); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,236,160,' + (0.85 * a) + ')';
+  ctx.lineWidth = Math.max(1.2, cell * 0.026 * s);
+  for (k = 0; k < 8; k++) {
+    ang = k * Math.PI / 4 + 0.3 + e * 0.5;
+    r = cell * (0.24 + 0.26 * (k % 2)) * s;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * cell * 0.10 * s, y + Math.sin(ang) * cell * 0.10 * s);
+    ctx.lineTo(x + Math.cos(ang) * (cell * 0.12 * s + r * (0.7 + 0.4 * e)), y + Math.sin(ang) * (cell * 0.12 * s + r * (0.7 + 0.4 * e)));
+    ctx.stroke();
+  }
+  if (e < 0.5) {
+    ctx.fillStyle = 'rgba(255,250,220,' + (0.80 * (1 - e * 2)) + ')';
+    mcCircle(ctx, x, y, cell * 0.16 * s); ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 斜插/穿刺锥形流光尾
+StrokeDraw.prototype.mcTrail = function (ctx, tipX, tipY, ang, len, width, alpha) {
+  if (alpha <= 0.01 || len <= 0) return;
+  var cx = Math.cos(ang), sy = Math.sin(ang);
+  var x0 = tipX - cx * len, y0 = tipY - sy * len;
+  var x1 = tipX - cx * len * 0.28, y1 = tipY - sy * len * 0.28;
+  var nx = -sy, ny = cx;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  var g1 = ctx.createLinearGradient(x0, y0, x1, y1);
+  g1.addColorStop(0, 'rgba(255,214,100,0)');
+  g1.addColorStop(1, 'rgba(255,236,160,0.78)');
+  ctx.fillStyle = g1;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1 + nx * width * 0.5, y1 + ny * width * 0.5);
+  ctx.lineTo(tipX - cx * len * 0.16, tipY - sy * len * 0.16);
+  ctx.lineTo(x1 - nx * width * 0.5, y1 - ny * width * 0.5);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+};
+
+// 马超普攻精画（与设计图 drawSpinBeamArt 逐帧同式）：tc 为本次普攻局部时间（0-900ms，命中 480ms）
+// 0-480ms：卡片金框亮起 + 金枪嵌在三层金弧轨道上绕卡一周（0-30ms 停在起手角，30-480ms 扫完 450ms）；
+// 480-670ms：从卡片左缘沿目标方向射出巨型贯穿金焰枪束（卡缘外 1.72 格；加卡心到卡缘 1.0 格覆盖 2.5 格判定边）；
+// 670-900ms：光束收势淡出（白炽芯高光同步收束）。
+StrokeDraw.prototype.drawMcSpinBeam = function (ctx, cx, cy, halfW, angFire, tc, cell, R) {
+  var rOrbit = cell * 1.22, ang, tailX, tailY, len;
+  this.mcCardGlow(ctx, cx, cy, halfW * 2, cell, 0.25 + 0.40 * Math.sin(mcClamp01(tc / 480) * Math.PI), cell);
+  if (tc < 480) {
+    var orbitA = angFire + 1.05 - (2 * Math.PI + 1.05) * mcEaseInOut(mcClamp01((tc - 30) / 450));
+    if (tc < 30) orbitA = angFire + 1.05;
+    this.mcGoldArc(ctx, cx, cy, rOrbit, orbitA, orbitA + 3.25, mcEaseOut(mcClamp01(tc / 100)), cell);
+    // 枪身中段嵌在光环轨道上，沿切线向前甩（枪和光环一体，像风火轮甩枪）
+    ang = orbitA - Math.PI * 0.55;
+    len = cell * 1.36;
+    var cxO = cx + Math.cos(orbitA) * rOrbit, cyO = cy + Math.sin(orbitA) * rOrbit;
+    tailX = cxO - Math.cos(ang) * len * 0.48;
+    tailY = cyO - Math.sin(ang) * len * 0.48;
+    this.drawWeapon(ctx, 'goldSpear', tailX, tailY, ang, len, { gold: true, alpha: 1, scale: 1, cell: cell, glow: true });
+  } else {
+    var fade = tc < 670 ? 1 : mcClamp01(1 - (tc - 670) / 230);
+    if (fade <= 0.01) return;
+    var reachPx = cell * 1.72;
+    var ux = Math.cos(angFire), uy = Math.sin(angFire);
+    // 起点精确落在卡片矩形边缘沿发射射线的交点（不压字卡）
+    var tX = Math.abs(ux) > 0.001 ? halfW / Math.abs(ux) : 99999;
+    var tY = Math.abs(uy) > 0.001 ? (cell * 0.48) / Math.abs(uy) : 99999;
+    var startOff = Math.min(tX, tY);
+    var bx0 = cx + ux * startOff, by0 = cy + uy * startOff;
+    if (R) {
+      // 贴棋盘边时把光束夹在盘内；设计图的中路位置不会触发（长度仍为 1.72 格）
+      var padB = cell * 0.06, maxReach = reachPx;
+      if (ux > 0.001) maxReach = Math.min(maxReach, (R.x + R.w - padB - bx0) / ux);
+      else if (ux < -0.001) maxReach = Math.min(maxReach, (bx0 - (R.x + padB)) / (-ux));
+      if (uy > 0.001) maxReach = Math.min(maxReach, (R.y + R.h - padB - by0) / uy);
+      else if (uy < -0.001) maxReach = Math.min(maxReach, (by0 - (R.y + padB)) / (-uy));
+      reachPx = Math.max(0, maxReach);
+    }
+    var bx1 = cx + ux * (startOff + reachPx), by1 = cy + uy * (startOff + reachPx);
+    // 1. 金焰外束
+    this.mcGoldBeam(ctx, bx0, by0, bx1, by1, fade, 1, cell);
+    // 2. 裹在光束里的大金枪（枪尾在卡缘，枪尖直指射程尽头）
+    this.drawWeapon(ctx, 'goldSpear', bx0 - ux * cell * 0.1, by0 - uy * cell * 0.1, angFire, reachPx + cell * 0.05, { gold: true, alpha: fade, scale: 1, cell: cell, glow: true });
+    // 3. 白炽枪芯高光
+    this.mcGoldBeam(ctx, bx0, by0, bx1, by1, fade * 0.5, 0.36, cell);
+    // 出枪口一圈亮金冲击环（480~560ms）
+    if (tc < 560) {
+      ctx.save();
+      ctx.globalAlpha = (1 - (tc - 480) / 80) * 0.8;
+      ctx.strokeStyle = '#fff0b8'; ctx.lineWidth = Math.max(1.6, cell * 0.04);
+      mcCircle(ctx, bx0, by0, cell * (0.25 + (tc - 480) / 80 * 0.35)); ctx.stroke();
+      ctx.restore();
+    }
+  }
+};
+
+StrokeDraw.prototype.drawSlash = function (ctx, x, y, ang, radius, p, alpha) {
+  var R = Math.max(2, radius), base = ctx.globalAlpha * (alpha === undefined ? 1 : alpha);
+  var a0, a1, fa = 1 - 0.55 * p, s0, s1;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.lineCap = 'round';
+  // 灰底弧影（先出现、淡一些，对应原版字格底部灰色弧影）
+  ctx.globalAlpha = base * 0.34 * fa;
+  ctx.strokeStyle = '#8c7b65';
+  ctx.lineWidth = Math.max(2.5, R * 0.15);
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 0.96, -1.55 + p * 1.5, -0.55 + p * 1.5);
+  ctx.stroke();
+  // 外层淡金细弧：从上后方扫向下前方
+  a0 = -2.10 + p * 2.35; a1 = a0 + 0.95;
+  ctx.globalAlpha = base * 0.92 * fa;
+  ctx.strokeStyle = C.goldSoft;
+  ctx.lineWidth = Math.max(2.6, R * 0.15);
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 1.02, a0, a1);
+  ctx.stroke();
+  // 内层亮黄细弧：略晚一点跟上
+  s0 = -1.82 + p * 2.35; s1 = s0 + 0.72;
+  ctx.globalAlpha = base * 0.98 * fa;
+  ctx.strokeStyle = C.goldHi;
+  ctx.lineWidth = Math.max(1.8, R * 0.08);
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 0.80, s0, s1);
+  ctx.stroke();
+  // 细黑斩线：回弹同帧从字内朝目标方向刺出，前 55% 生命内可见
+  if (p < 0.55) {
+    ctx.globalAlpha = base * 0.9 * (1 - p / 0.55);
+    ctx.strokeStyle = '#241c15';
+    ctx.lineWidth = Math.max(1.6, R * 0.075);
+    ctx.beginPath();
+    ctx.moveTo(R * 0.55, R * 0.06);
+    ctx.quadraticCurveTo(R * 1.55, R * 0.12, R * 2.16, R * 0.02);
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+// 刘备·轩辕剑蓄力：实体剑下面加一层淡金辉光 + 剑尖光点（2026-12-23 刘备专项，只画表现）。
+// 不改变 evalShot 的长度/角度/边界，只让「举剑蓄力」阶段在 GIF 里一眼可见。
+StrokeDraw.prototype.drawLeapWindup = function (ctx, x, y, ang, len, alpha, p) {
+  var a = Math.max(0, Math.min(1, alpha)), cos = Math.cos(ang), sin = Math.sin(ang), i, aa, rr;
+  var tipX = x + cos * len * 0.98, tipY = y + sin * len * 0.98;
+  var pulse = 0.55 + 0.45 * Math.sin(Math.max(0, Math.min(1, p || 0)) * Math.PI);
+  ctx.save();
+  ctx.globalAlpha *= a;
+  ctx.lineCap = 'round';
+  // 剑身辉光（宽淡金 + 窄亮金），画在实体剑下面
+  ctx.strokeStyle = 'rgba(255,214,90,0.30)';
+  ctx.lineWidth = Math.max(5, len * 0.14);
+  ctx.beginPath(); ctx.moveTo(x + cos * len * 0.10, y + sin * len * 0.10); ctx.lineTo(tipX, tipY); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,244,190,0.58)';
+  ctx.lineWidth = Math.max(2, len * 0.045);
+  ctx.beginPath(); ctx.moveTo(x + cos * len * 0.18, y + sin * len * 0.18); ctx.lineTo(tipX, tipY); ctx.stroke();
+  // 剑尖光点 + 三颗上升碎光（位置固定，p 只推进角度/半径）
+  ctx.fillStyle = 'rgba(255,248,205,' + (0.9 * pulse) + ')';
+  ctx.beginPath(); ctx.arc(tipX, tipY, Math.max(2.2, len * 0.055 * pulse), 0, Math.PI * 2); ctx.fill();
+  for (i = 0; i < 3; i++) {
+    aa = -Math.PI * 0.5 + i * 2.1 + (p || 0) * 0.6;
+    rr = len * (0.22 + 0.10 * i);
+    ctx.fillStyle = 'rgba(255,226,130,' + (0.55 * (1 - (p || 0) * 0.4)) + ')';
+    ctx.beginPath();
+    ctx.arc(x + cos * len * 0.55 + Math.cos(aa) * rr, y + sin * len * 0.55 + Math.sin(aa) * rr - (p || 0) * len * 0.12,
+      Math.max(1.2, len * 0.022 * (1 - (p || 0) * 0.5)), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 刘备·跃劈落点：自上而下的竖直剑光 + 金色厚弧 + 斜向斩线 + 命中环。
+// 2026-12-23 刘备专项：替代原来那圈很淡的小弧，让「轻跳下劈」在 260px 宽的 GIF 里也能读出来。
+StrokeDraw.prototype.drawLeapSlash = function (ctx, tx, ty, ang, cell, p, alpha, phase) {
+  var a = Math.max(0, Math.min(1, alpha));
+  var prog = Math.max(0, Math.min(1, p || 0));
+  var hit = phase === 'hit';
+  var k = hit ? 1 : prog;
+  var beamTop = ty - cell * 1.35, beamBot = ty - cell * 0.02;
+  var bw = cell * (0.055 + 0.04 * k), bw2 = cell * 0.012;
+  var lg = ctx.createLinearGradient(0, beamTop, 0, beamBot);
+  var i, aa, rr, r0, a0, a1, sa, sl;
+  ctx.save();
+  ctx.globalAlpha *= a;
+  // 1. 落点上方竖直剑光柱（自上而下劈下的主体）
+  lg.addColorStop(0, 'rgba(255,214,90,0)');
+  lg.addColorStop(0.55, 'rgba(255,226,130,' + (0.34 + 0.30 * k) + ')');
+  lg.addColorStop(1, 'rgba(255,250,210,' + (0.75 + 0.20 * k) + ')');
+  ctx.fillStyle = lg;
+  ctx.beginPath();
+  ctx.moveTo(tx - bw2, beamTop);
+  ctx.lineTo(tx + bw2, beamTop);
+  ctx.lineTo(tx + bw, beamBot);
+  ctx.lineTo(tx - bw, beamBot);
+  ctx.closePath();
+  ctx.fill();
+  // 2. 剑光弧（目标上方：金色厚弧 + 亮芯）
+  ctx.save();
+  ctx.translate(tx, ty);
+  ctx.rotate(-0.12);
+  r0 = cell * (0.42 + 0.10 * k);
+  a0 = -2.5; a1 = a0 + 2.0 * k;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,190,48,' + (0.55 + 0.35 * k) + ')';
+  ctx.lineWidth = Math.max(3, cell * 0.13 * (0.75 + 0.25 * k));
+  ctx.beginPath(); ctx.arc(0, 0, r0, a0, a1); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,246,190,' + (0.80 + 0.20 * k) + ')';
+  ctx.lineWidth = Math.max(1.6, cell * 0.055);
+  ctx.beginPath(); ctx.arc(0, 0, r0 * 0.97, a0 + 0.08, a1); ctx.stroke();
+  // 3. 斜向斩线（垂直于剑路穿过目标：深色描边 + 亮芯）
+  sa = ang + Math.PI / 2;
+  sl = cell * (0.36 + 0.26 * k);
+  ctx.strokeStyle = 'rgba(60,40,16,0.65)';
+  ctx.lineWidth = Math.max(3, cell * 0.075);
+  ctx.beginPath();
+  ctx.moveTo(-Math.cos(sa) * sl, -Math.sin(sa) * sl);
+  ctx.lineTo(Math.cos(sa) * sl, Math.sin(sa) * sl);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,250,214,' + (0.70 + 0.30 * k) + ')';
+  ctx.lineWidth = Math.max(1.5, cell * 0.028);
+  ctx.beginPath();
+  ctx.moveTo(-Math.cos(sa) * sl * 0.92, -Math.sin(sa) * sl * 0.92);
+  ctx.lineTo(Math.cos(sa) * sl * 0.92, Math.sin(sa) * sl * 0.92);
+  ctx.stroke();
+  // 4. 命中环
+  if (hit) {
+    ctx.strokeStyle = 'rgba(255,226,120,0.9)';
+    ctx.lineWidth = Math.max(2, cell * 0.035);
+    ctx.beginPath(); ctx.arc(0, 0, cell * (0.20 + 0.45 * prog), 0, Math.PI * 2); ctx.stroke();
+  }
+  // 5. 沿弧的金色碎光（固定位置，不随机）
+  for (i = 0; i < 7; i++) {
+    aa = -2.4 + i * 0.31 + prog * 0.25;
+    rr = r0 * (1.02 + (i % 3) * 0.04);
+    ctx.fillStyle = 'rgba(255,238,160,' + (0.50 + 0.40 * (1 - prog)) + ')';
+    ctx.beginPath();
+    ctx.arc(Math.cos(aa) * rr, Math.sin(aa) * rr, Math.max(1.2, cell * 0.025 * (1 - prog * 0.5)), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  // 6. 落点光晕
+  var rg = ctx.createRadialGradient(tx, ty, 0, tx, ty, cell * 0.55);
+  rg.addColorStop(0, 'rgba(255,246,200,' + (0.45 * k) + ')');
+  rg.addColorStop(1, 'rgba(255,214,90,0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(tx, ty, cell * 0.55, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+};
+
+// 刘备·张翼同款普攻：目标上方落下的细长竖直金色剑气 + 金色十字痕 + 剑鸣波纹。
+// 2026-12-23 二次修订：不再画大跃劈弧，按张翼普攻资料「右缘长剑后仰→自上而下竖劈剑气」实现。
+StrokeDraw.prototype.drawSwordQi = function (ctx, tx, ty, ang, cell, p, alpha, phase) {
+  var a = Math.max(0, Math.min(1, alpha));
+  var prog = Math.max(0, Math.min(1, p || 0));
+  var hit = phase === 'hit';
+  var k = hit ? 1 : prog;
+  // 剑气从目标上方逐段向下延伸：k=0 时只在空中一小段，k=1 时贯穿目标（自上而下竖劈）
+  var top = ty - cell * 1.08, bot = ty - cell * (0.92 - 1.08 * k);
+  var halfTop = Math.max(1.2, cell * 0.012);
+  var halfMid = Math.max(1.8, cell * 0.085 * (0.35 + 0.65 * k));
+  var halfBot = Math.max(1, cell * 0.010);
+  var midY = top + (bot - top) * 0.55;
+  var i, aa, rr, ring;
+  ctx.save();
+  ctx.globalAlpha *= a;
+  // 1. 竖直剑气：上尖下细，中段略鼓，金色渐变 + 白亮芯
+  var lg = ctx.createLinearGradient(0, top, 0, bot);
+  lg.addColorStop(0, 'rgba(255,214,90,0)');
+  lg.addColorStop(0.28, 'rgba(255,226,130,' + (0.55 + 0.35 * k) + ')');
+  lg.addColorStop(0.62, 'rgba(255,248,200,' + (0.85 + 0.15 * k) + ')');
+  lg.addColorStop(1, 'rgba(255,214,90,' + (0.30 * k) + ')');
+  ctx.fillStyle = lg;
+  ctx.beginPath();
+  ctx.moveTo(tx - halfTop, top);
+  ctx.quadraticCurveTo(tx - halfMid, midY, tx - halfBot, bot);
+  ctx.lineTo(tx + halfBot, bot);
+  ctx.quadraticCurveTo(tx + halfMid, midY, tx + halfTop, top);
+  ctx.closePath();
+  ctx.fill();
+  // 剑气中心亮线
+  ctx.strokeStyle = 'rgba(255,252,220,' + (0.75 * k) + ')';
+  ctx.lineWidth = Math.max(1.2, cell * 0.018);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(tx, top + cell * 0.18);
+  ctx.lineTo(tx, bot - cell * 0.02);
+  ctx.stroke();
+  // 2. 金色十字痕（深墨描边 + 金芯），命中前后出现
+  var cl = cell * (0.20 + 0.12 * k);
+  ctx.strokeStyle = 'rgba(48,32,12,' + (0.55 * k) + ')';
+  ctx.lineWidth = Math.max(2.4, cell * 0.055);
+  ctx.beginPath();
+  ctx.moveTo(tx - cl, ty); ctx.lineTo(tx + cl, ty);
+  ctx.moveTo(tx, ty - cl); ctx.lineTo(tx, ty + cl);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,242,170,' + (0.95 * k) + ')';
+  ctx.lineWidth = Math.max(1.4, cell * 0.022);
+  ctx.beginPath();
+  ctx.moveTo(tx - cl * 0.88, ty); ctx.lineTo(tx + cl * 0.88, ty);
+  ctx.moveTo(tx, ty - cl * 0.88); ctx.lineTo(tx, ty + cl * 0.88);
+  ctx.stroke();
+  // 3. 剑鸣波纹：两圈细金环向外扩散
+  for (ring = 0; ring < 2; ring++) {
+    rr = cell * (0.24 + 0.34 * k + ring * 0.16);
+    ctx.strokeStyle = 'rgba(255,226,120,' + ((0.70 - ring * 0.22) * k) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * (0.028 - ring * 0.007));
+    ctx.beginPath();
+    ctx.arc(tx, ty, rr, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // 4. 十字四角的短碎光（固定位置，不随机）
+  for (i = 0; i < 4; i++) {
+    aa = i * Math.PI / 2 + Math.PI / 4;
+    ctx.fillStyle = 'rgba(255,238,160,' + (0.80 * k) + ')';
+    ctx.beginPath();
+    ctx.arc(tx + Math.cos(aa) * cell * (0.28 + 0.16 * k), ty + Math.sin(aa) * cell * (0.28 + 0.16 * k),
+      Math.max(1.2, cell * 0.022 * k), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 刘备·原版张翼同款普攻：长剑留在卡片朝向目标的一侧，剑尖向下斜扫，
+// 拖出一道金色龙形剑气（粗橙金身 + 亮金芯 + 龙首卷曲），命中目标时再加金色弧光与碎光。
+// 2026-12-23 三次修订：依据 20261222 实机录像 e46e 约 12.0–13.0s 的紫色「张 翼」一手帧。
+StrokeDraw.prototype.drawSwordDragon = function (ctx, ax, ay, startAng, curAng, len, tx, ty, cell, p, alpha) {
+  var a = Math.max(0, Math.min(1, alpha));
+  var prog = Math.max(0, Math.min(1, p || 0));
+  var N = 12, pts = [], ws = [], pts2 = [], ws2 = [], i, t, ang, r, off, x, y;
+  var tipX, tipY, hx, hy, q;
+  ctx.save();
+  ctx.globalAlpha *= a;
+  // 1. 龙身：沿剑尖扫过的弧线，由粗到细；垂直方向加一点弯曲，避免像直棍
+  for (i = 0; i <= N; i++) {
+    t = i / N;
+    ang = startAng + (curAng - startAng) * t;
+    r = len * (0.90 - 0.05 * t);
+    off = Math.sin(t * Math.PI) * cell * 0.12;
+    x = ax + Math.cos(ang) * r - Math.sin(ang) * off;
+    y = ay + Math.sin(ang) * r + Math.cos(ang) * off;
+    pts.push([x, y]); ws.push(cell * (0.085 * (1 - t * 0.65) + 0.012));
+    pts2.push([x, y]); ws2.push(cell * (0.040 * (1 - t * 0.50) + 0.006));
+  }
+  fillVariableStroke(ctx, pts, ws, 'rgba(255,170,35,0.58)');
+  fillVariableStroke(ctx, pts2, ws2, 'rgba(255,244,175,0.95)');
+  // 2. 龙首：从当前剑尖卷出一小段，带两只角和一只深色眼
+  tipX = ax + Math.cos(curAng) * len * 0.88;
+  tipY = ay + Math.sin(curAng) * len * 0.88;
+  hx = tipX + Math.cos(curAng + 1.2) * cell * 0.20;
+  hy = tipY + Math.sin(curAng + 1.2) * cell * 0.20;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,196,50,0.95)';
+  ctx.lineWidth = Math.max(2, cell * 0.075);
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.quadraticCurveTo(tipX + cell * 0.16, tipY + cell * 0.02, hx, hy);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,226,100,0.95)';
+  ctx.beginPath();
+  ctx.moveTo(hx, hy);
+  ctx.lineTo(hx - cell * 0.055, hy - cell * 0.085);
+  ctx.lineTo(hx - cell * 0.02, hy + cell * 0.09);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#5a3208';
+  ctx.beginPath();
+  ctx.arc(hx - cell * 0.012, hy - cell * 0.012, Math.max(1, cell * 0.014), 0, Math.PI * 2);
+  ctx.fill();
+  // 3. 命中金色弧光：目标附近一道亮金月牙 + 细亮芯
+  q = Math.max(0, Math.min(1, (prog - 0.35) / 0.65));
+  if (q > 0) {
+    ctx.strokeStyle = 'rgba(255,214,74,' + (0.90 * q) + ')';
+    ctx.lineWidth = Math.max(2.5, cell * 0.12 * q);
+    ctx.beginPath();
+    ctx.arc(tx, ty, cell * (0.28 + 0.16 * q), curAng - 1.15, curAng + 1.15);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,250,210,' + (0.95 * q) + ')';
+    ctx.lineWidth = Math.max(1.4, cell * 0.045);
+    ctx.beginPath();
+    ctx.arc(tx, ty, cell * (0.25 + 0.14 * q), curAng - 0.95, curAng + 0.95);
+    ctx.stroke();
+    // 四颗固定位置的金色碎光
+    for (i = 0; i < 4; i++) {
+      ang = curAng + (i - 1.5) * 0.42;
+      ctx.fillStyle = 'rgba(255,238,160,' + (0.85 * q) + ')';
+      ctx.beginPath();
+      ctx.arc(tx + Math.cos(ang) * cell * (0.30 + 0.18 * q), ty + Math.sin(ang) * cell * (0.30 + 0.18 * q),
+        Math.max(1.2, cell * 0.022 * q), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+};
+
+// 锤落点冲击环 + 碎土 + 插地尘点（画面层，确定性）
+StrokeDraw.prototype.drawImpact = function (ctx, x, y, r, p, alpha) {
+  var i, a, rr0, rr1;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.strokeStyle = 'rgba(90,72,50,' + (0.85 * (1 - p)) + ')';
+  ctx.lineWidth = Math.max(2, r * 0.14 * (1 - p));
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.9 * p + r * 0.2, 0, Math.PI * 2);
+  ctx.stroke();
+  for (i = 0; i < 5; i++) {
+    a = i * Math.PI * 0.4 + 0.4;
+    rr0 = r * (0.25 + p * 0.75);
+    rr1 = rr0 + r * 0.3 * (1 - p);
+    ctx.lineWidth = Math.max(1.5, r * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * rr0, y + Math.sin(a) * rr0 * 0.7);
+    ctx.lineTo(x + Math.cos(a) * rr1, y + Math.sin(a) * rr1 * 0.7 - r * 0.18 * p);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(110,92,66,' + (0.65 * (1 - p)) + ')';
+  for (i = 0; i < 4; i++) {
+    a = i * Math.PI * 0.5 + 0.8;
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(a) * r * 0.55 * p, y + Math.sin(a) * r * 0.32 * p - r * 0.22 * (1 - p), r * 0.085 * (1 - p * 0.4), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 2026-12-24 关羽技能的金色「关」字（金红渐变 + 深墨描边）
+StrokeDraw.prototype.drawGuanyuGlyph = function (ctx, x, y, size, alpha) {
+  var fs = Math.max(10, Math.round(size)), g;
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha *= alpha;
+  ctx.font = 'bold ' + fs + 'px "STXingkai","Kaiti SC","KaiTi",serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (ctx.createLinearGradient) {
+    g = ctx.createLinearGradient(x, y - fs * 0.5, x, y + fs * 0.5);
+    g.addColorStop(0, '#fff4b8'); g.addColorStop(0.5, '#f2c23e'); g.addColorStop(1, '#c9861c');
+    ctx.fillStyle = g;
+  } else ctx.fillStyle = '#f2c23e';
+  ctx.strokeStyle = '#5a3a10';
+  ctx.lineWidth = Math.max(2, fs * 0.075);
+  ctx.lineJoin = 'round';
+  ctx.strokeText('关', x, y);
+  ctx.fillText('关', x, y);
+  ctx.restore();
+};
+
+// ---------- 2026-12-25 黄忠专项设计图部件（74 号方案，用户确认落地） ----------
+// 移植 .workbuddy/shots/huangzhong-overlay.js 的落日弓 / 金箭 / 橙球爆 / 小火苗，
+// 保证游戏内渲染与三组动态对比设计图逐帧一致（E01~E18 避坑自查见 74 号）。
+function hzClamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function hzClamp01(v) { return hzClamp(v, 0, 1); }
+function hzLerp(a, b, t) { return a + (b - a) * t; }
+function hzEaseOut(t) { t = hzClamp01(t); return 1 - (1 - t) * (1 - t); }
+function hzEaseIn(t) { t = hzClamp01(t); return t * t; }
+function hzEaseInOut(t) { t = hzClamp01(t); return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); }
+function hzCircle(ctx, x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.1, r), 0, Math.PI * 2); }
+
+// 落日弓：局部坐标原点＝握把（卡左缘外），+x＝射击方向；pull 0..1，len 弓长像素
+function paintLuoriBow(ctx, len, pull, showArrow) {
+  if (len < 4) return;
+  var half = len * 0.5, bend = len * (0.16 + 0.14 * pull), tw = Math.max(2.2, len * 0.055);
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // 弓臂：金棕外缘 + 亮金内芯，两端向射击方向弯曲（反曲长弓）
+  ctx.strokeStyle = 'rgba(110,66,14,0.85)'; ctx.lineWidth = tw * 1.9;
+  ctx.beginPath();
+  ctx.moveTo(-bend, -half);
+  ctx.quadraticCurveTo(len * 0.18, -half * 0.45, len * 0.10, 0);
+  ctx.quadraticCurveTo(len * 0.18, half * 0.45, -bend, half);
+  ctx.stroke();
+  ctx.strokeStyle = '#f2c247'; ctx.lineWidth = tw;
+  ctx.beginPath();
+  ctx.moveTo(-bend, -half);
+  ctx.quadraticCurveTo(len * 0.18, -half * 0.45, len * 0.10, 0);
+  ctx.quadraticCurveTo(len * 0.18, half * 0.45, -bend, half);
+  ctx.stroke();
+  // 弓梢金叶
+  ctx.fillStyle = '#ffe182'; ctx.strokeStyle = '#7b4f10'; ctx.lineWidth = Math.max(0.8, tw * 0.28);
+  [-1, 1].forEach(function (s) {
+    ctx.beginPath();
+    ctx.moveTo(-bend, s * half);
+    ctx.lineTo(-bend - len * 0.10, s * (half + len * 0.055));
+    ctx.lineTo(-bend + len * 0.035, s * (half + len * 0.015));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  });
+  // 弓弦：拉满时成 V 形，弦扣往回拉，搭箭在弦扣
+  var nock = -bend * (0.25 + 1.15 * pull);
+  ctx.strokeStyle = 'rgba(70,46,18,0.92)'; ctx.lineWidth = Math.max(1, tw * 0.28);
+  ctx.beginPath(); ctx.moveTo(-bend, -half); ctx.lineTo(nock, 0); ctx.lineTo(-bend, half); ctx.stroke();
+  // 搭箭（拉弓期可见）
+  if (showArrow) {
+    ctx.strokeStyle = '#5a3a12'; ctx.lineWidth = Math.max(1.4, tw * 0.42);
+    ctx.beginPath(); ctx.moveTo(nock, 0); ctx.lineTo(len * 0.62, 0); ctx.stroke();
+    ctx.fillStyle = '#ffd85a'; ctx.strokeStyle = '#7b4f10'; ctx.lineWidth = Math.max(0.7, tw * 0.2);
+    ctx.beginPath(); ctx.moveTo(len * 0.62, 0); ctx.lineTo(len * 0.50, -tw * 0.9);
+    ctx.lineTo(len * 0.52, 0); ctx.lineTo(len * 0.50, tw * 0.9); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// 金箭：局部坐标箭尾为原点、沿 +x 延伸 len；big=true 为贯日巨箭
+function paintGoldArrow(ctx, len, big) {
+  if (len <= 2) return;
+  var w = Math.max(2.4, len * (big ? 0.11 : 0.05)), headL = len * (big ? 0.36 : 0.24);
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // 高反差暗底描边（土黄棋盘上不糊）
+  ctx.strokeStyle = 'rgba(255,228,126,0.55)'; ctx.lineWidth = w * 2.1;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len - headL * 0.4, 0); ctx.stroke();
+  ctx.strokeStyle = '#5a3a12'; ctx.lineWidth = w;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len - headL * 0.55, 0); ctx.stroke();
+  ctx.strokeStyle = '#ffd86a'; ctx.lineWidth = Math.max(1, w * 0.45);
+  ctx.beginPath(); ctx.moveTo(len * 0.04, -w * 0.18); ctx.lineTo(len - headL * 0.6, -w * 0.18); ctx.stroke();
+  // 尾羽（两片小金羽）
+  ctx.fillStyle = '#f0c24a'; ctx.strokeStyle = '#6c4412'; ctx.lineWidth = Math.max(0.7, w * 0.2);
+  [-1, 1].forEach(function (s) {
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len * 0.10, s * w * 1.6);
+    ctx.lineTo(len * 0.20, s * w * 0.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  });
+  // 叶形金箭头
+  var hx = len - headL;
+  var gr = ctx.createLinearGradient(hx, -headL * 0.3, len, headL * 0.3);
+  gr.addColorStop(0, '#d99318'); gr.addColorStop(0.55, '#ffe06a'); gr.addColorStop(1, '#fff9d8');
+  ctx.fillStyle = gr; ctx.strokeStyle = '#6b450c'; ctx.lineWidth = Math.max(0.9, w * 0.28);
+  ctx.beginPath(); ctx.moveTo(hx, -w * 0.9);
+  ctx.quadraticCurveTo(len - headL * 0.25, -headL * 0.38, len, 0);
+  ctx.quadraticCurveTo(len - headL * 0.25, headL * 0.38, hx, w * 0.9);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+// 橙色命中爆（对齐原版一手帧的橙球火点 + 少量白烟，不做黑色波浪条纹，守 E11）
+StrokeDraw.prototype.drawOrangeBurst = function (ctx, x, y, e, scale) {
+  if (e <= 0.01) return;
+  var r = (10 + 15 * hzEaseOut(e)) * scale;
+  ctx.save(); ctx.globalAlpha *= hzClamp01(1.15 - e);
+  var gr = ctx.createRadialGradient(x, y, 1, x, y, r * 1.5);
+  gr.addColorStop(0, 'rgba(255,250,210,0.95)'); gr.addColorStop(0.35, 'rgba(255,168,48,0.85)');
+  gr.addColorStop(0.72, 'rgba(214,92,24,0.45)'); gr.addColorStop(1, 'rgba(214,92,24,0)');
+  ctx.fillStyle = gr; hzCircle(ctx, x, y, r * 1.5); ctx.fill();
+  for (var i = 0; i < 3; i++) {
+    var a = -Math.PI * 0.75 + i * 0.62, d = (4 + 10 * e) * scale;
+    ctx.fillStyle = i === 1 ? 'rgba(255,205,92,0.95)' : 'rgba(240,126,34,0.92)';
+    ctx.strokeStyle = 'rgba(132,64,14,0.65)'; ctx.lineWidth = Math.max(0.6, scale);
+    hzCircle(ctx, x + Math.cos(a) * d, y + Math.sin(a) * d, (3.4 + 1.5 * (1 - e)) * scale); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,252,240,0.65)';
+  for (i = 0; i < 2; i++) {
+    hzCircle(ctx, x + (i ? 9 : -8) * scale * e, y - (8 + 6 * e) * scale, (2.4 + 2 * e) * scale); ctx.fill();
+  }
+  ctx.restore();
+};
+
+// 低调小火苗（仅对天散射命中点用，无文字徽章）
+StrokeDraw.prototype.drawSmallFlame = function (ctx, x, y, alpha) {
+  if (alpha <= 0.01) return;
+  ctx.save(); ctx.globalAlpha *= alpha * 0.75;
+  ctx.fillStyle = '#f28a2e';
+  ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.quadraticCurveTo(x - 4, y - 6, x, y - 10);
+  ctx.quadraticCurveTo(x + 4, y - 6, x + 3, y); ctx.closePath(); ctx.fill();
+  ctx.restore();
+};
+
+// 黄忠普攻（ha_huangzhong，640ms / 命中 470ms）：同原版黄忠一手 20 帧——
+// 完整两字卡静止不跃起 → 卡左缘落日弓拉 V 弦 → 朝左射单箭 → 橙球爆 + 白烟 → 弓回位。
+StrokeDraw.prototype.drawHuangzhongAttack = function (ctx, an, tt, cell, R) {
+  var bowX = layout.px(R, an.cx) - cell * 0.98, bowY = layout.py(R, an.cy) + cell * 0.08;
+  var ang = Math.PI; // 敌军从左侧路径来，一律朝左（E02）
+  var pull = 0, bowAlpha = 0, arrow = null, hitE = -1;
+  var pxTx = layout.px(R, an.x2), pyTy = layout.py(R, an.y2);
+  if (tt < 90) { bowAlpha = 0.35 + 0.65 * (tt / 90); pull = 0.05; }
+  else if (tt < 280) { bowAlpha = 1; pull = hzEaseOut((tt - 90) / 190); }
+  else if (tt < 320) { bowAlpha = 1; pull = 1 - (tt - 280) / 40; }
+  else if (tt < 470) { bowAlpha = 1 - (tt - 320) / 150; pull = 0; }
+  else { bowAlpha = hzClamp01(1 - (tt - 470) / 170); pull = 0; }
+  if (tt >= 320 && tt < 550) {
+    var fp = hzClamp01((tt - 320) / 150);
+    var sx = bowX - cell * 0.15, sy = bowY;
+    arrow = { x: hzLerp(sx, pxTx - cell * 0.35, fp), y: hzLerp(sy, pyTy, fp),
+      len: cell * 0.42, alpha: tt < 470 ? 1 : hzClamp01(1 - (tt - 470) / 80) };
+  }
+  if (tt >= 470) hitE = hzClamp01((tt - 470) / 170);
+  ctx.save();
+  ctx.globalAlpha *= bowAlpha;
+  ctx.translate(bowX, bowY); ctx.rotate(ang);
+  paintLuoriBow(ctx, cell * 1.12, pull, pull > 0.05);
+  ctx.restore();
+  if (arrow) {
+    ctx.save(); ctx.globalAlpha *= arrow.alpha;
+    ctx.translate(arrow.x, arrow.y); ctx.rotate(ang);
+    paintGoldArrow(ctx, arrow.len, false);
+    ctx.restore();
+  }
+  if (hitE >= 0 && hitE < 1) this.drawOrangeBurst(ctx, pxTx, pyTy, hitE, 1.18);
+};
+
+// 黄忠主动技能「对天散射」（74 号设计图）：起手 0-180ms 卡左缘金弓上举 + 金色箭气上冲引线；
+// 每个目标 3 支火箭（t0=180, tHit=360，按目标组 delay i*45ms），自上方右斜落 + 橙爆/小火苗。
+StrokeDraw.prototype.drawSkyScatter = function (ctx, s, cell, R, an) {
+  var t = s.clock || 0, seg = an.seg === undefined ? 0 : an.seg;
+  var j = ((seg % 3) + 3) % 3;
+  var tx = layout.px(R, an.x2), ty = layout.py(R, an.y2);
+  var bx = layout.px(R, an.cx) - cell * 0.95, by = layout.py(R, an.cy) + cell * 0.02;
+  var t0 = 180, tHit = 360;
+  // 每组首支箭带起手金弓上举与冲天箭气引线（原点来自卡面，不悬空，E04）
+  if (j === 0 && t < 260) {
+    var a0 = t < 180 ? hzEaseOut(t / 180) : hzClamp01(1 - (t - 180) / 80);
+    ctx.save(); ctx.globalAlpha *= a0;
+    ctx.translate(bx, by); ctx.rotate(Math.PI - 0.28);
+    paintLuoriBow(ctx, cell * 1.10, a0, a0 > 0.05);
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha *= a0 * 0.55;
+    var up = ctx.createLinearGradient(bx, by, bx + cell * 0.9, by - cell * 2.4);
+    up.addColorStop(0, 'rgba(255,224,110,0.9)'); up.addColorStop(1, 'rgba(255,224,110,0)');
+    ctx.strokeStyle = up; ctx.lineWidth = Math.max(2, cell * 0.035); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(bx, by);
+    ctx.quadraticCurveTo(bx + cell * 0.2, by - cell * 1.3, bx + cell * 0.9, by - cell * 2.4);
+    ctx.stroke(); ctx.restore();
+  }
+  if (t < t0 || t > tHit + 320) return;
+  var ex = tx + (j - 1) * cell * 0.16, ey = ty;
+  var sx = tx + cell * (0.55 + j * 0.16), sy = ty - cell * (2.10 + j * 0.22);
+  var ang = Math.atan2(ey - sy, ex - sx), len = cell * 0.30;
+  if (t <= tHit) {
+    var p = hzEaseIn((t - t0) / (tHit - t0));
+    var x0 = hzLerp(sx, ex, p), y0 = hzLerp(sy, ey, p);
+    ctx.save(); ctx.globalAlpha *= 0.95;
+    ctx.translate(x0 - Math.cos(ang) * len, y0 - Math.sin(ang) * len); ctx.rotate(ang);
+    paintGoldArrow(ctx, len, false);
+    ctx.restore();
+    // 橙红焰尾（不堆黑条纹）
+    ctx.save(); ctx.globalAlpha *= 0.55; ctx.strokeStyle = '#f28a2e';
+    ctx.lineWidth = Math.max(1.5, cell * 0.025);
+    ctx.beginPath();
+    ctx.moveTo(x0 - Math.cos(ang) * len * 0.85, y0 - Math.sin(ang) * len * 0.85);
+    ctx.lineTo(x0 - Math.cos(ang) * len * 2.2, y0 - Math.sin(ang) * len * 2.2);
+    ctx.stroke(); ctx.restore();
+  } else {
+    var e = hzClamp01((t - tHit) / 320);
+    if (j === 1) this.drawOrangeBurst(ctx, ex, ey, e, 0.90);
+    else if (e < 0.55) this.drawSmallFlame(ctx, ex + (j - 1) * 6, ey, 1 - e / 0.55);
+  }
+};
+
+// 黄忠专武「贯日箭」（74 号设计图）：0-450ms 拉满蓄力（仅弓身外沿淡金光晕，不改卡框/武器形体）；
+// 450-620ms 粗大金色巨箭贯穿至射程末端 x2,y2（3000 硬裁切）；620-900ms 金线淡出 + 各命中点橙爆。
+StrokeDraw.prototype.drawGuanjian = function (ctx, s, cell, R, an) {
+  var t = s.clock || 0;
+  var bx = layout.px(R, s.x1) - cell * 0.98, by = layout.py(R, s.y1) + cell * 0.08;
+  var endX = layout.px(R, s.x2), endY = layout.py(R, s.y2);
+  var ang = Math.atan2(endY - by, endX - bx);
+  var ux = Math.cos(ang), uy = Math.sin(ang);
+  var pull = 0, bowAlpha = 0, isBig = false;
+  if (t < 450) { bowAlpha = 1; pull = hzEaseInOut(t / 450); isBig = true; }
+  else if (t < 620) { bowAlpha = hzClamp01(1 - (t - 450) / 170); pull = 1 - (t - 450) / 170; }
+  else { bowAlpha = hzClamp01(1 - (t - 620) / 220); pull = 0; }
+  // 蓄力期：弓身外侧淡金光晕（只作用武器外沿，不改卡框、不改武器形态，守 E10）
+  if (t < 450 && pull > 0.25) {
+    ctx.save(); ctx.globalAlpha = 0.20 + 0.35 * pull;
+    var gr = ctx.createRadialGradient(bx, by, 2, bx, by, cell * (0.45 + 0.25 * pull));
+    gr.addColorStop(0, 'rgba(255,228,120,0.75)'); gr.addColorStop(1, 'rgba(255,228,120,0)');
+    ctx.fillStyle = gr; hzCircle(ctx, bx, by, cell * (0.45 + 0.25 * pull)); ctx.fill(); ctx.restore();
+  }
+  ctx.save(); ctx.globalAlpha *= bowAlpha;
+  ctx.translate(bx, by); ctx.rotate(ang);
+  paintLuoriBow(ctx, cell * (isBig ? 1.28 : 1.12), pull, pull > 0.05);
+  ctx.restore();
+  if (t >= 450 && t < 620) {
+    var fp = hzEaseOut((t - 450) / 170);
+    var tipX = hzLerp(bx, endX, fp), tipY = hzLerp(by, endY, fp);
+    var bigLen = Math.max(2, Math.sqrt((tipX - bx) * (tipX - bx) + (tipY - by) * (tipY - by)));
+    ctx.save();
+    ctx.translate(bx, by); ctx.rotate(ang);
+    paintGoldArrow(ctx, bigLen, true);
+    ctx.restore();
+    // 巨箭外侧金色流光（单束粗光，不刷屏）
+    ctx.save(); ctx.globalAlpha = 0.42;
+    var lg = ctx.createLinearGradient(bx, by, tipX, tipY);
+    lg.addColorStop(0, 'rgba(255,226,120,0.85)'); lg.addColorStop(1, 'rgba(255,226,120,0)');
+    ctx.strokeStyle = lg; ctx.lineWidth = Math.max(2, cell * 0.06);
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tipX, tipY); ctx.stroke(); ctx.restore();
+  }
+  if (t >= 620) {
+    var e = hzClamp01((t - 620) / 280);
+    var lineAlpha = hzClamp01(1 - e * 1.6);
+    if (lineAlpha > 0.01) {
+      ctx.save(); ctx.globalAlpha = lineAlpha * 0.85;
+      var bg = ctx.createLinearGradient(bx, by, endX, endY);
+      bg.addColorStop(0, 'rgba(255,236,150,0.85)'); bg.addColorStop(0.6, 'rgba(255,196,68,0.75)');
+      bg.addColorStop(1, 'rgba(255,196,68,0)');
+      ctx.strokeStyle = bg; ctx.lineWidth = Math.max(2, cell * 0.09); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(endX, endY); ctx.stroke(); ctx.restore();
+    }
+    var pts = an.pts || null;
+    if (pts) {
+      for (var i = 0; i < pts.length; i++) {
+        this.drawOrangeBurst(ctx, layout.px(R, pts[i][0]), layout.py(R, pts[i][1]), e, 1.18);
+      }
+    }
+  }
+};
+
+// 2026-12-22 原版 12 将独立分镜绘制（见 60 号 §5.4）。
+// 只画动作语义与墨/金特效，不放大实体兵器体量；所有半径按格宽 cell 归一化，遵守 bounds。
+// 2026-12-24：sx/sy 为动画起点（张飞/关羽卡面中心）像素坐标；s.clock 为真实毫秒时钟。
+StrokeDraw.prototype.drawHeroSkill = function (ctx, kind, x, y, tx, ty, s, cell, sx, sy, an, cx, cy) {
+  var r = cell * Math.min(0.8, (s.r || 0) / 1000), i, a, ang, len, w;
+  ctx.save();
+  ctx.globalAlpha *= s.alpha;
+  // 2026-12-26 v3 新技能（13 将主动 + 武器技能）交给 render/v3-skills.js；an / cx / cy 是牌面信息（牌心像素），老分镜不用
+  if (V3.KINDS[kind]) { V3.draw(ctx, this, kind, x, y, tx, ty, s, cell, sx, sy, an, cx, cy); ctx.restore(); return; }
+  if (kind === 'qiji') {
+    // 赵云·七进七出：银白幻象枪影 + 半透明「赵」字分身，沿突进方向
+    ang = Math.atan2(ty - s.y, tx - s.x);
+    len = cell * 0.52;
+    ctx.save();
+    ctx.translate(s.x, s.y); ctx.rotate(ang);
+    ctx.fillStyle = 'rgba(120,132,158,0.42)';
+    ctx.font = Math.round(cell * 0.42) + 'px "STXingkai","Kaiti SC","KaiTi",serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('赵', -len * 0.25, 0);
+    ctx.strokeStyle = '#dfe6f2'; ctx.lineWidth = Math.max(1.6, cell * 0.032);
+    ctx.beginPath(); ctx.moveTo(-len * 0.45, 0); ctx.lineTo(len * 0.55, 0); ctx.stroke();
+    ctx.fillStyle = '#f5f8ff';
+    ctx.beginPath(); ctx.moveTo(len * 0.72, 0); ctx.lineTo(len * 0.42, -cell * 0.055); ctx.lineTo(len * 0.42, cell * 0.055); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  } else if (kind === 'roar') {
+    // 张飞/关平·大喝：三道同心声波纹（墨金交替），半径 ≤0.8 格
+    for (i = 0; i < 3; i++) {
+      w = r * (0.42 + i * 0.29);
+      if (w <= 0) continue;
+      ctx.strokeStyle = i === 1 ? 'rgba(242,194,62,0.75)' : 'rgba(36,28,21,0.62)';
+      ctx.lineWidth = Math.max(1.4, cell * (0.045 - i * 0.008) * (1 - s.p * 0.55));
+      ctx.beginPath();
+      ctx.arc(x, y, w, -Math.PI * 0.85, Math.PI * 0.85);
+      ctx.stroke();
+    }
+  } else if (kind === 'leapslash') {
+    // 关羽/张翼·跳斩：落地扇形青龙刀气 + 下劈墨痕
+    ang = Math.atan2(ty - y, tx - x);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    if (s.phase === 'slash') {
+      ctx.fillStyle = 'rgba(72,120,104,0.28)';
+      ctx.strokeStyle = 'rgba(36,28,21,0.85)';
+      ctx.lineWidth = Math.max(1.8, cell * 0.04);
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.arc(0, 0, r, -0.85, 0.85);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#8fb8a8';
+      ctx.lineWidth = Math.max(1.4, cell * 0.024);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.72, -0.78, 0.78); ctx.stroke();
+    } else {
+      // 跃起期：字卡上方短刀光预备
+      ctx.strokeStyle = 'rgba(242,194,62,0.7)';
+      ctx.lineWidth = Math.max(1.5, cell * 0.03);
+      ctx.beginPath(); ctx.moveTo(-cell * 0.25, -cell * 0.35); ctx.lineTo(cell * 0.25, -cell * 0.35); ctx.stroke();
+    }
+    ctx.restore();
+  } else if (kind === 'rocket') {
+    // 黄忠·火箭烈：细墨杆 + 橙红焰头 + 火焰尾，竖直下落
+    len = cell * 0.42;
+    ctx.strokeStyle = '#2b2118'; ctx.lineWidth = Math.max(1.6, cell * 0.028);
+    ctx.beginPath(); ctx.moveTo(x, y - len * 0.55); ctx.lineTo(x, y + len * 0.45); ctx.stroke();
+    ctx.fillStyle = '#e05a2b';
+    ctx.beginPath(); ctx.moveTo(x, y + len * 0.72); ctx.lineTo(x - cell * 0.055, y + len * 0.35); ctx.lineTo(x + cell * 0.055, y + len * 0.35); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(242,158,60,0.72)';
+    ctx.beginPath(); ctx.moveTo(x, y - len * 0.55); ctx.lineTo(x - cell * 0.05, y - len * 0.95); ctx.lineTo(x + cell * 0.05, y - len * 0.95); ctx.closePath(); ctx.fill();
+  } else if (kind === 'holy') {
+    // 刘备·圣剑：天降金剑 + 十字光裂（一柄实体，不做全屏大剑）
+    len = cell * 0.78;
+    ctx.strokeStyle = 'rgba(242,194,62,0.55)';
+    ctx.lineWidth = Math.max(1.5, cell * 0.035);
+    ctx.beginPath(); ctx.moveTo(x, y - len * 0.9); ctx.lineTo(x, y + len * 0.35); ctx.stroke();
+    ctx.fillStyle = '#f2c23e';
+    ctx.beginPath(); ctx.moveTo(x, y + cell * 0.28); ctx.lineTo(x - cell * 0.075, y - cell * 0.12); ctx.lineTo(x + cell * 0.075, y - cell * 0.12); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#8a621a'; ctx.lineWidth = Math.max(1.5, cell * 0.03);
+    ctx.beginPath(); ctx.moveTo(x - cell * 0.2, y - cell * 0.12); ctx.lineTo(x + cell * 0.2, y - cell * 0.12); ctx.stroke();
+    if (s.phase === 'impact') {
+      ctx.strokeStyle = 'rgba(255,210,74,0.8)';
+      ctx.lineWidth = Math.max(1.4, cell * 0.024);
+      ctx.beginPath(); ctx.moveTo(x - r * 0.7, y); ctx.lineTo(x + r * 0.7, y); ctx.stroke();
+    }
+  } else if (kind === 'swordrain') {
+    // 黄祖·箭雨：3 支密集细墨箭，无火无击退
+    for (i = -1; i <= 1; i++) {
+      var ax = x + i * cell * 0.12, ay = y + Math.abs(i) * cell * 0.08;
+      ctx.strokeStyle = 'rgba(36,28,21,0.82)'; ctx.lineWidth = Math.max(1.3, cell * 0.022);
+      ctx.beginPath(); ctx.moveTo(ax, ay - cell * 0.3); ctx.lineTo(ax, ay + cell * 0.16); ctx.stroke();
+      ctx.fillStyle = '#241c15';
+      ctx.beginPath(); ctx.moveTo(ax, ay + cell * 0.25); ctx.lineTo(ax - cell * 0.035, ay + cell * 0.12); ctx.lineTo(ax + cell * 0.035, ay + cell * 0.12); ctx.closePath(); ctx.fill();
+    }
+  } else if (kind === 'slowAll') {
+    // 2026-12-23 v0.6.21 新设计 7 个技能分镜
+    // 刘备·仁德：四层蓝色仁德波 + 内圈淡蓝辉光 + 八颗冰蓝减速碎光（半径 ≤0.9 格，格宽归一化）。
+    // 2026-12-23 刘备专项：加粗/加亮，让源格的仁德波在 GIF 里比原来更清楚。
+    var sr = Math.max(0, r);
+    var sfade = 1 - (s.p || 0) * 0.55;
+    if (sr > 1) {
+      ctx.fillStyle = 'rgba(93,159,214,' + (0.12 * sfade) + ')';
+      ctx.beginPath(); ctx.arc(x, y, sr * 0.95, 0, Math.PI * 2); ctx.fill();
+    }
+    for (i = 0; i < 4; i++) {
+      w = sr * (0.34 + i * 0.20);
+      if (w <= 0) continue;
+      ctx.strokeStyle = i === 1 ? 'rgba(160,220,255,0.92)' : 'rgba(74,127,181,0.72)';
+      ctx.lineWidth = Math.max(1.6, cell * (0.058 - i * 0.009) * (1 - (s.p || 0) * 0.45));
+      ctx.beginPath(); ctx.arc(x, y, w, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(160,215,250,' + (0.80 * sfade) + ')';
+    for (i = 0; i < 8; i++) {
+      a = i * Math.PI / 4 + (s.p || 0) * 1.1;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * sr * (0.55 + (i % 3) * 0.12), y + Math.sin(a) * sr * (0.55 + (i % 3) * 0.12),
+        Math.max(1.5, cell * 0.035 * (1 - (s.p || 0) * 0.5)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'warlordKill') {
+    // 2026-12-24 关羽「单骑」技能分镜：
+    //   0-260 卡面绿光 + 寒光/僵直波从关羽卡面扩散 + 青龙偃月刀带「关」字出鞘
+    //   260-620 金「关」拖青龙刀直取武将（穿过僵直小兵）
+    //   620-1260 回马偃月斩：绕目标卷斩大月牙 + 关字 + 红色斩印（不再显示血量%提示）
+    var gck = s.clock === undefined ? 0 : s.clock;
+    var gsx = sx === undefined ? x : sx, gsy = sy === undefined ? y : sy;
+    var gAng = Math.atan2(ty - gsy, tx - gsx);
+    var gCg = Math.max(0, 1 - Math.abs(gck - 150) / 320);
+    if (gCg > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= 0.42 * gCg;
+      ctx.strokeStyle = '#5fd38a';
+      ctx.lineWidth = Math.max(2, cell * 0.07);
+      roundRect(ctx, gsx - cell * 0.96, gsy - cell * 0.46, cell * 1.92, cell * 0.92, cell * 0.14);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (gck < 260) {
+      var gfw = Math.max(0, Math.min(1, gck / 260));
+      ctx.save();
+      ctx.globalAlpha *= Math.min(1, 0.86 * (1 - gfw * 0.55));
+      ctx.strokeStyle = 'rgba(178,238,218,0.9)';
+      ctx.lineWidth = Math.max(1.6, cell * 0.05 * (1 - gfw * 0.45));
+      ctx.beginPath(); ctx.arc(gsx, gsy, cell * (0.42 + gfw * 1.35), 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(242,194,62,0.58)';
+      ctx.lineWidth = Math.max(1.3, cell * 0.032);
+      ctx.beginPath(); ctx.arc(gsx, gsy, cell * (0.28 + gfw * 0.95), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      if (gck >= 100) {
+        var ggp = Math.max(0, Math.min(1, (gck - 100) / 160));
+        ctx.save();
+        ctx.translate(gsx, gsy); ctx.rotate(gAng);
+        this.drawWeapon(ctx, 'qinglong', -cell * 0.4, 0, -0.16, cell * 1.05 * (0.5 + 0.5 * ggp), { gold: true, alpha: 0.92, cell: cell, hero: true, tone: '#3f9a52' });
+        ctx.restore();
+        ctx.save();
+        ctx.translate(gsx, gsy);
+        var gsc = 0.68 + 0.32 * geom.easeOut(ggp);
+        ctx.scale(gsc, gsc);
+        this.drawGuanyuGlyph(ctx, 0, 0, cell * 0.60, 0.96);
+        ctx.restore();
+      }
+    } else if (gck < 620) {
+      var gdq = Math.max(0, Math.min(1, (gck - 260) / 360));
+      var gux = Math.cos(gAng), guy = Math.sin(gAng);
+      ctx.save();
+      ctx.globalAlpha *= 0.88;
+      if (ctx.createLinearGradient) {
+        var gtg = ctx.createLinearGradient(gsx, gsy, x, y);
+        gtg.addColorStop(0, 'rgba(95,211,138,0)');
+        gtg.addColorStop(0.55, 'rgba(95,211,138,0.55)');
+        gtg.addColorStop(1, 'rgba(255,224,120,0.9)');
+        ctx.strokeStyle = gtg;
+      } else ctx.strokeStyle = 'rgba(120,220,160,0.75)';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(2.5, cell * 0.11);
+      ctx.beginPath();
+      ctx.moveTo(gsx + (x - gsx) * Math.max(0, gdq - 0.42), gsy + (y - gsy) * Math.max(0, gdq - 0.42));
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(242,194,62,0.5)';
+      ctx.lineWidth = Math.max(1.4, cell * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(gsx + (x - gsx) * Math.max(0, gdq - 0.24), gsy + (y - gsy) * Math.max(0, gdq - 0.24));
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.restore();
+      // 拖在身后的青龙偃月刀
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(gAng + Math.PI + 0.16 * Math.sin(gck * 0.045));
+      this.drawWeapon(ctx, 'qinglong', -cell * 0.16, 0, 0, cell * 1.08, { gold: true, alpha: 0.92, cell: cell, hero: true, tone: '#3f9a52' });
+      ctx.restore();
+      // 金色「关」
+      ctx.save(); ctx.translate(x, y); ctx.rotate(-0.08);
+      this.drawGuanyuGlyph(ctx, 0, 0, cell * 0.64, 1);
+      ctx.restore();
+      // 穿兵尾焰（低透明绿光，不盖住小兵）
+      ctx.fillStyle = 'rgba(120,220,170,' + (0.16 * (1 - gdq * 0.4)) + ')';
+      ctx.beginPath(); ctx.arc(x, y, cell * 0.42, 0, Math.PI * 2); ctx.fill();
+      if (gux || guy) { /* 方向已用在尾焰/刀角度，保持确定 */ }
+    } else {
+      var ghst = gck - 620;
+      // 回马偃月斩：青龙偃月刀绕目标卷斩
+      var gsp = Math.max(0, Math.min(1, ghst / 240));
+      var gse = geom.easeOut(gsp);
+      ctx.save();
+      ctx.translate(x, y);
+      this.drawWeapon(ctx, 'qinglong', 0, 0, geom.lerp(-2.35, 0.25, gse), cell * 1.42, { gold: true, alpha: Math.max(0, 1 - ghst / 780), cell: cell, hero: true, tone: '#3f9a52' });
+      ctx.restore();
+      // 大月牙刀气（绿 + 金双层，弧线扫过）
+      var gsa = 1 - Math.max(0, Math.min(1, (ghst - 180) / 480));
+      if (gsa > 0.02) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(95,211,138,' + (0.85 * gsa) + ')';
+        ctx.lineWidth = Math.max(3, cell * 0.12);
+        ctx.beginPath(); ctx.arc(0, 0, cell * 1.16, -2.35, geom.lerp(-2.35, 0.62, gse)); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,226,140,' + (0.8 * gsa) + ')';
+        ctx.lineWidth = Math.max(1.8, cell * 0.05);
+        ctx.beginPath(); ctx.arc(0, 0, cell * 0.94, -2.1, geom.lerp(-2.1, 0.55, gse)); ctx.stroke();
+        ctx.restore();
+      }
+      // 关字砸在目标上（短促淡出）
+      if (ghst < 330) {
+        var gga = 1 - Math.max(0, Math.min(1, ghst / 330));
+        ctx.save(); ctx.translate(x, y);
+        this.drawGuanyuGlyph(ctx, 0, 0, cell * 0.6, gga * 0.9);
+        ctx.restore();
+      }
+      // 斩印：红色裂光 + 金色「斩」字 + 冲击环（无血量数字）
+      var gstp = Math.max(0, Math.min(1, (ghst - 40) / 220));
+      var gSa = 1 - Math.max(0, Math.min(1, (ghst - 40) / 640));
+      if (gstp > 0 && gSa > 0.02) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.globalAlpha *= gSa;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(201,48,44,0.9)';
+        ctx.lineWidth = Math.max(3, cell * 0.075);
+        var grl = cell * (0.42 + 0.34 * geom.easeOut(gstp));
+        ctx.beginPath();
+        ctx.moveTo(-grl, -grl * 0.82); ctx.lineTo(grl, grl * 0.82);
+        ctx.moveTo(grl, -grl * 0.82); ctx.lineTo(-grl, grl * 0.82);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,214,120,0.75)';
+        ctx.lineWidth = Math.max(2, cell * 0.045);
+        ctx.beginPath(); ctx.arc(0, 0, cell * (0.55 + 0.65 * geom.easeOut(gstp)), 0, Math.PI * 2); ctx.stroke();
+        ctx.font = 'bold ' + Math.round(cell * (0.72 + 0.24 * geom.easeOut(gstp))) + 'px "STXingkai","Kaiti SC","KaiTi",serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = Math.max(2, cell * 0.045);
+        ctx.strokeStyle = 'rgba(80,14,10,0.9)';
+        ctx.strokeText('斩', 0, -cell * 0.04);
+        ctx.fillStyle = '#e8503a';
+        ctx.fillText('斩', 0, -cell * 0.04);
+        ctx.restore();
+      }
+    }
+  } else if (kind === 'feiRoar') {
+    // 2026-12-24 张飞·怒吼：一切从张飞卡面原点发出——蓄力红光 → 三道金红声波环 → 「吼」字只升到卡顶附近
+    var fck = s.clock === undefined ? 0 : s.clock;
+    var fcx = x, fcy = y;
+    // 卡面蓄力光
+    var fGlow = Math.max(0, 1 - Math.abs(fck - 130) / 300);
+    if (fGlow > 0.02) {
+      ctx.save();
+      ctx.globalAlpha *= 0.5 * fGlow;
+      ctx.strokeStyle = '#e8503a';
+      ctx.lineWidth = Math.max(2.5, cell * 0.085);
+      roundRect(ctx, fcx - cell * 0.96, fcy - cell * 0.46, cell * 1.92, cell * 0.92, cell * 0.14);
+      ctx.stroke();
+      ctx.restore();
+      // 蓄力时向卡面收拢的细线（低透明）
+      ctx.save();
+      ctx.globalAlpha *= 0.5 * fGlow;
+      ctx.strokeStyle = 'rgba(255,196,100,0.75)';
+      ctx.lineWidth = Math.max(1.2, cell * 0.022);
+      for (i = 0; i < 6; i++) {
+        a = i * Math.PI / 3 + 0.3;
+        var fr0 = cell * (1.15 - 0.55 * (1 - fGlow));
+        ctx.beginPath();
+        ctx.moveTo(fcx + Math.cos(a) * fr0, fcy + Math.sin(a) * fr0 * 0.6);
+        ctx.lineTo(fcx + Math.cos(a) * cell * 1.15, fcy + Math.sin(a) * cell * 1.15 * 0.6);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 三道金红同心声波环（圆心=张飞卡面中心；扩张到 2.85 格后淡出）
+    var waves = [[145, 520, 2.85, '#f2c23e'], [175, 520, 2.55, '#e8503a'], [205, 540, 2.30, '#ffcf6a']];
+    for (i = 0; i < waves.length; i++) {
+      var fwq = (fck - waves[i][0]) / waves[i][1];
+      if (fwq < 0 || fwq > 1) continue;
+      var fwr = cell * (0.58 + (waves[i][2] - 0.58) * geom.easeOut(fwq));
+      ctx.save();
+      ctx.globalAlpha *= 0.88 * (1 - fwq * 0.78);
+      ctx.strokeStyle = waves[i][3];
+      ctx.lineWidth = Math.max(2, cell * 0.13 * (1 - fwq * 0.6));
+      ctx.beginPath(); ctx.arc(fcx, fcy, fwr, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+    // 「吼」字：从卡面中央冒出，只升到卡顶附近（0.16格高 → 0.64格高），不悬在屏幕正中
+    if (fck >= 140 && fck < 920) {
+      var fhp = Math.max(0, Math.min(1, (fck - 140) / 300));
+      var fhe = geom.easeOut(fhp);
+      var fhy = fcy - cell * (0.16 + 0.48 * fhe);
+      var fha = Math.min(1, fhp * 2.5) * (1 - Math.max(0, Math.min(1, (fck - 680) / 240)));
+      if (fha > 0.02) {
+        ctx.save();
+        ctx.translate(fcx, fhy);
+        var fhsc = 0.72 + 0.28 * fhe;
+        ctx.scale(fhsc, fhsc);
+        ctx.globalAlpha *= fha;
+        var fhfs = Math.max(12, Math.round(cell * 0.54));
+        ctx.font = 'bold ' + fhfs + 'px "STXingkai","Kaiti SC","KaiTi",serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        if (ctx.createLinearGradient) {
+          var fhg = ctx.createLinearGradient(0, -fhfs * 0.5, 0, fhfs * 0.5);
+          fhg.addColorStop(0, '#ffe38a'); fhg.addColorStop(0.55, '#f2a03a'); fhg.addColorStop(1, '#c93a2c');
+          ctx.fillStyle = fhg;
+        } else ctx.fillStyle = '#f2c23e';
+        ctx.strokeStyle = '#3a1c10';
+        ctx.lineWidth = Math.max(2, fhfs * 0.09);
+        ctx.lineJoin = 'round';
+        ctx.strokeText('吼', 0, 0);
+        ctx.fillText('吼', 0, 0);
+        ctx.restore();
+      }
+    }
+  } else if (kind === 'whirlLine') {
+    // 张飞·旋风穿刺：沿直线滚动的旋风枪刃（三道旋转弧 + 前指矛头）
+    ang = Math.atan2(ty - y, tx - x);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    len = cell * 0.5;
+    for (i = 0; i < 3; i++) {
+      w = len * (1 - i * 0.22);
+      var wph = (s.p || 0) * 9 + i * 2.1;
+      ctx.strokeStyle = i === 0 ? 'rgba(242,194,62,0.85)' : 'rgba(223,230,242,0.7)';
+      ctx.lineWidth = Math.max(1.6, cell * (0.04 - i * 0.008));
+      ctx.beginPath();
+      ctx.arc(-len * 0.1 * i, 0, w * 0.34, wph, wph + Math.PI * 1.35);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#2b2118';
+    ctx.lineWidth = Math.max(2, cell * 0.032);
+    ctx.beginPath(); ctx.moveTo(-len * 0.35, 0); ctx.lineTo(len * 0.62, 0); ctx.stroke();
+    ctx.fillStyle = C.gold;
+    ctx.beginPath();
+    ctx.moveTo(len * 0.95, 0);
+    ctx.lineTo(len * 0.55, -cell * 0.07);
+    ctx.lineTo(len * 0.55, cell * 0.07);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (kind === 'skySpears') {
+    // 2026-12-25 用户确认设计图落地（规则不变：前 topN 350% / 其余 100%，眩晕 2 秒由 core 结算）：
+    // 每支分镜画一杆枪（主矛 1 支/敌军锁格心，前 topN 大金枪、其余中金枪；伴飞枪 0.74 格按 0.29 格错开平行斜插）。
+    // 420ms 命中 → 420-535ms 沿弹道“钉入地下”缩短消失 → 之后只留地面金色椭圆地波余晖 + 头顶三颗小星星。
+    var skT = s.clock === undefined ? 0 : s.clock;
+    var skBig = s.spTier === 2;
+    var skMain = !!s.spMain;
+    // ① 起势 0-130ms：马超卡面淡金描边（只由第 1 支分镜画一次，避免多支叠加）
+    if (skT < 130 && s.spIdx === 0) {
+      this.mcCardGlow(ctx, sx, sy, cell * 2, cell, 0.7 * (1 - skT / 130), cell);
+    }
+    // ② 命中地波余晖（420~780ms）：只由 1 支/敌军的“主矛”画一次，不赖着枪杆挡字
+    if (skT >= 420 && skMain) {
+      var wspAge = skT - 420, wspP = wspAge / 340;
+      if (wspAge < 340) {
+        ctx.save();
+        ctx.globalAlpha *= (1 - wspP) * 0.85;
+        // 贴地透视的金色椭圆地波（一圈亮金）
+        ctx.strokeStyle = skBig ? '#ffd85e' : '#f0c44a';
+        ctx.lineWidth = Math.max(1.4, cell * (skBig ? 0.042 : 0.03) * (1 - wspP * 0.5));
+        ctx.beginPath();
+        ctx.ellipse(tx, ty + cell * 0.06, cell * (0.20 + 0.46 * wspP) * (skBig ? 1.12 : 0.92), cell * (0.12 + 0.26 * wspP), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        this.mcHitBurst(ctx, tx, ty, wspAge / 260, skBig ? 0.95 : 0.75, cell);
+      }
+    }
+    // ③ 金枪本体：下落段平行斜插（带锥形流光）→ 钉入地下段逐渐缩短
+    if (skT >= (s.spDelay || 0) && s.len > 0.5) {
+      var skAng = s.ang, skLen = s.len / 1000 * cell;
+      if (skT < 420) {
+        this.mcTrail(ctx, x + Math.cos(skAng) * skLen * 0.8, y + Math.sin(skAng) * skLen * 0.8, skAng, skLen * 1.5, skLen * (skBig ? 0.20 : 0.14), 0.85);
+      }
+      var skAlpha = skT < 420 ? 1 : (1 - ((skT - 420) / 115) * 0.35);
+      // 设计图 drawGoldSpear 锚点=枪尾：枪尖在 (x,y)，往 -ang 反方向退 skLen 得枪尾
+      this.drawWeapon(ctx, 'goldSpear', x - Math.cos(skAng) * skLen, y - Math.sin(skAng) * skLen, skAng, skLen,
+        { gold: true, alpha: skAlpha, scale: 1, cell: cell, glow: skBig });
+    }
+  } else if (kind === 'hammerRain') {
+    // 典韦·大铁锤从天而降：一柄放大铁锤自上方竖直砸向目标格
+    len = cell * 0.72;
+    ctx.save();
+    ctx.translate(x, y - cell * 0.18);
+    ctx.rotate(Math.PI / 2);
+    this.drawWeapon(ctx, 'chui', 0, 0, 0, len, { gold: true, big: true, scale: 1.8, cell: cell });
+    ctx.restore();
+    if (s.phase === 'impact') {
+      ctx.strokeStyle = 'rgba(242,194,62,0.78)';
+      ctx.lineWidth = Math.max(1.6, cell * 0.032);
+      ctx.beginPath(); ctx.arc(x, y, cell * 0.3, 0, Math.PI * 2); ctx.stroke();
+    }
+  } else if (kind === 'skyScatter') {
+    // 黄忠·对天散射：三支金箭扇形抛物线落向目标
+    ang = Math.atan2(ty - y, tx - x);
+    len = cell * 0.36;
+    for (i = -1; i <= 1; i++) {
+      ctx.save();
+      ctx.translate(x + i * cell * 0.1, y - Math.abs(i) * cell * 0.06);
+      ctx.rotate(ang + i * 0.16);
+      paintBowArrow(ctx, len, cell / 1000, true);
+      ctx.restore();
+    }
+    if (s.phase === 'impact') {
+      ctx.strokeStyle = 'rgba(242,194,62,0.8)';
+      ctx.lineWidth = Math.max(1.6, cell * 0.03);
+      ctx.beginPath(); ctx.arc(x, y, cell * 0.26, 0, Math.PI * 2); ctx.stroke();
+    }
+  } else if (kind === 'executeCombo') {
+    // 吕布·连招：突进戟影 → 双色月牙连斩 → 红色斩杀裂光
+    ang = Math.atan2(ty - y, tx - x);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    if (s.phase === 'slash') {
+      var ep = s.slash === undefined ? 0.5 : s.slash;
+      for (i = 0; i < 2; i++) {
+        ctx.strokeStyle = i === 0 ? 'rgba(242,194,62,0.9)' : 'rgba(201,48,44,0.85)';
+        ctx.lineWidth = Math.max(1.8, cell * (0.05 - i * 0.012));
+        ctx.beginPath();
+        ctx.arc(-cell * 0.08, 0, cell * (0.34 + i * 0.1), -1.05 + ep * 0.35, 0.95 + ep * 0.25);
+        ctx.stroke();
+      }
+    } else if (s.phase === 'dash') {
+      ctx.strokeStyle = 'rgba(242,194,62,0.72)';
+      ctx.lineWidth = Math.max(2, cell * 0.04);
+      ctx.beginPath(); ctx.moveTo(-cell * 0.4, 0); ctx.lineTo(cell * 0.24, 0); ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(201,48,44,0.9)';
+      ctx.lineWidth = Math.max(2, cell * 0.045);
+      ctx.beginPath();
+      ctx.moveTo(-cell * 0.3, -cell * 0.26); ctx.lineTo(cell * 0.3, cell * 0.26);
+      ctx.moveTo(cell * 0.3, -cell * 0.26); ctx.lineTo(-cell * 0.3, cell * 0.26);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (kind === 'cavalry') {
+    // 张辽·骑兵虚影冲锋：半透明马+骑手+金尖长矛 + 速度线
+    ang = Math.atan2(ty - y, tx - x);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.strokeStyle = 'rgba(140,123,101,0.55)';
+    ctx.lineWidth = Math.max(1.6, cell * 0.03);
+    for (i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-cell * (0.35 + i * 0.1), (i - 1) * cell * 0.12);
+      ctx.lineTo(-cell * (0.62 + i * 0.1), (i - 1) * cell * 0.12);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(60,48,36,0.72)';
+    ctx.beginPath();
+    ctx.moveTo(-cell * 0.26, -cell * 0.02);
+    ctx.quadraticCurveTo(-cell * 0.16, -cell * 0.18, cell * 0.06, -cell * 0.14);
+    ctx.quadraticCurveTo(cell * 0.18, -cell * 0.16, cell * 0.22, -cell * 0.28);
+    ctx.lineTo(cell * 0.3, -cell * 0.24);
+    ctx.lineTo(cell * 0.24, -cell * 0.1);
+    ctx.quadraticCurveTo(cell * 0.3, 0, cell * 0.22, cell * 0.06);
+    ctx.lineTo(cell * 0.08, cell * 0.04);
+    ctx.lineTo(cell * 0.04, cell * 0.2);
+    ctx.lineTo(-cell * 0.04, cell * 0.2);
+    ctx.lineTo(-cell * 0.08, cell * 0.04);
+    ctx.lineTo(-cell * 0.22, cell * 0.06);
+    ctx.lineTo(-cell * 0.3, cell * 0.2);
+    ctx.lineTo(-cell * 0.36, cell * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(36,28,21,0.82)';
+    ctx.beginPath(); ctx.arc(-cell * 0.02, -cell * 0.28, cell * 0.055, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = C.gold;
+    ctx.lineWidth = Math.max(2, cell * 0.034);
+    ctx.beginPath(); ctx.moveTo(cell * 0.04, -cell * 0.24); ctx.lineTo(cell * 0.52, -cell * 0.2); ctx.stroke();
+    ctx.fillStyle = C.gold;
+    ctx.beginPath();
+    ctx.moveTo(cell * 0.64, -cell * 0.19);
+    ctx.lineTo(cell * 0.5, -cell * 0.25);
+    ctx.lineTo(cell * 0.5, -cell * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+};
+
+// 弓（定稿）：拉弯期的墨弦 V 形 + 搭在弦上的叶形头墨箭。cx,cy 为字心像素；ang 朝目标；pullP 0..1 拉满程度。
+StrokeDraw.prototype.drawBowString = function (ctx, cx, cy, ang, cell, pullP, showArrow, alpha) {
+  var ux = Math.cos(ang), uy = Math.sin(ang), nx = -uy, ny = ux;
+  var halfSpan = cell * 0.34;
+  var topX = cx + nx * halfSpan - ux * cell * 0.06, topY = cy + ny * halfSpan - uy * cell * 0.06;
+  var botX = cx - nx * halfSpan - ux * cell * 0.06, botY = cy - ny * halfSpan - uy * cell * 0.06;
+  var back = cell * 0.38 * pullP;
+  var px = cx - ux * back, py = cy - uy * back;
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha *= alpha;
+  // 墨弦
+  ctx.strokeStyle = '#241c15';
+  ctx.lineWidth = Math.max(1.6, cell * 0.022);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(topX, topY);
+  ctx.lineTo(px, py);
+  ctx.lineTo(botX, botY);
+  ctx.stroke();
+  // 搭在弦上的墨箭（箭尾在弦中点，箭尖朝目标）
+  if (showArrow) {
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(ang);
+    paintBowArrow(ctx, Math.min(cell * 0.62, 560 / 1000 * cell), cell / 1000, false);
+    ctx.restore();
+  }
+  ctx.restore();
+};
+
+// ===== 2026-12-27 弩兵（80 号设计 HTML 逐式复刻）=====
+// 局部坐标 +x 朝目标；x,y 为武器中心像素；Cpx 为格宽像素；设计稿按 60px 一格画，固定线宽按 k 缩放。
+function nuSeg(ctx, x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+function nuDot(ctx, x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.2, r), 0, Math.PI * 2); }
+function nuLightLoaded(ctx, nockX, Cpx) {
+  var len = 0.42 * Cpx, tipX = nockX + len, w = 0.032 * Cpx;
+  ctx.save();
+  ctx.strokeStyle = '#2a2622'; ctx.lineWidth = Math.max(2.4, w); ctx.lineCap = 'round';
+  nuSeg(ctx, nockX, 0, tipX - 0.08 * Cpx, 0);
+  ctx.beginPath();
+  ctx.moveTo(tipX, 0); ctx.lineTo(tipX - 0.11 * Cpx, -0.065 * Cpx); ctx.lineTo(tipX - 0.11 * Cpx, 0.065 * Cpx);
+  ctx.closePath();
+  ctx.fillStyle = '#dfe6ee'; ctx.fill();
+  ctx.strokeStyle = '#4f5965'; ctx.lineWidth = 1.1; ctx.stroke();
+  ctx.fillStyle = '#8a3a2c';
+  ctx.beginPath(); ctx.moveTo(nockX, -0.014 * Cpx); ctx.lineTo(nockX + 0.11 * Cpx, -0.065 * Cpx); ctx.lineTo(nockX + 0.12 * Cpx, -0.026 * Cpx); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(nockX, 0.014 * Cpx); ctx.lineTo(nockX + 0.11 * Cpx, 0.065 * Cpx); ctx.lineTo(nockX + 0.12 * Cpx, 0.026 * Cpx); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function nuLogShape(ctx, nockX, Cpx, k) {
+  var len = 0.56 * Cpx, tipLen = 0.17 * Cpx, w = 0.10 * Cpx, tipX = nockX + len;
+  roundRect(ctx, nockX, -w / 2, len - tipLen, w, 0.018 * Cpx);
+  ctx.fillStyle = '#7a5230'; ctx.fill();
+  ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = 1.7 * k; ctx.stroke();
+  ctx.strokeStyle = 'rgba(50,32,16,0.45)'; ctx.lineWidth = 1 * k;
+  nuSeg(ctx, nockX + 0.05 * Cpx, -w * 0.20, nockX + len - tipLen - 0.03 * Cpx, -w * 0.20);
+  nuSeg(ctx, nockX + 0.08 * Cpx, w * 0.22, nockX + len - tipLen - 0.05 * Cpx, w * 0.22);
+  ctx.fillStyle = '#9a7a4a';
+  ctx.fillRect(nockX, -w / 2, 0.024 * Cpx, w);
+  ctx.beginPath();
+  ctx.moveTo(nockX + len - tipLen, -w * 0.62); ctx.lineTo(tipX, 0); ctx.lineTo(nockX + len - tipLen, w * 0.62);
+  ctx.closePath();
+  ctx.fillStyle = '#eed9ae'; ctx.fill();
+  ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 1.5 * k; ctx.stroke();
+  ctx.strokeStyle = 'rgba(140,110,70,0.7)'; ctx.lineWidth = 1 * k;
+  nuSeg(ctx, nockX + len - tipLen, 0, tipX - 0.02 * Cpx, 0);
+}
+// 弩身层：轻弩（细木弩臂+弦+机括+短直箭）/ 弩车（粗木臂+木床+铜箍+绞盘+粗绳+削尖木桩）
+// mode: 'light' | 'heavy'；pull 0..1；wheel 绞盘转角；showBolt 是否画搭在弦上的箭/木桩；alpha mix 透明度。
+StrokeDraw.prototype.nuCrossbow = function (ctx, mode, x, y, ang, Cpx, pull, wheel, showBolt, alpha) {
+  var k = Cpx / 60, i, a, apexX, wx, wy, wr, nockX;
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha *= alpha;
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.lineCap = 'round';
+  if (mode === 'light') {
+    // 弩身木牛
+    roundRect(ctx, -0.32 * Cpx, -0.045 * Cpx, 0.60 * Cpx, 0.09 * Cpx, 0.035 * Cpx);
+    ctx.fillStyle = '#6b4a2a'; ctx.fill();
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 1.5 * k; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,235,200,0.28)'; ctx.lineWidth = 1 * k;
+    nuSeg(ctx, -0.26 * Cpx, -0.018 * Cpx, 0.15 * Cpx, -0.018 * Cpx);
+    // 弩臂（横向弧木）
+    ctx.beginPath();
+    ctx.moveTo(0.02 * Cpx, -0.37 * Cpx);
+    ctx.quadraticCurveTo(0.23 * Cpx, -0.22 * Cpx, 0.23 * Cpx, 0);
+    ctx.quadraticCurveTo(0.23 * Cpx, 0.22 * Cpx, 0.02 * Cpx, 0.37 * Cpx);
+    ctx.strokeStyle = '#8a5a2a'; ctx.lineWidth = 0.055 * Cpx; ctx.stroke();
+    // 臂端金帽
+    ctx.fillStyle = '#d9a63c'; ctx.strokeStyle = '#8a621a'; ctx.lineWidth = 1 * k;
+    nuDot(ctx, 0.02 * Cpx, -0.37 * Cpx, 0.034 * Cpx); ctx.fill(); ctx.stroke();
+    nuDot(ctx, 0.02 * Cpx, 0.37 * Cpx, 0.034 * Cpx); ctx.fill(); ctx.stroke();
+    // 弦（拉满成 V）
+    apexX = (0.06 - pull * 0.28) * Cpx;
+    ctx.strokeStyle = 'rgba(46,38,30,0.92)'; ctx.lineWidth = 2 * k;
+    ctx.beginPath();
+    ctx.moveTo(0.02 * Cpx, -0.37 * Cpx); ctx.lineTo(apexX, 0); ctx.lineTo(0.02 * Cpx, 0.37 * Cpx);
+    ctx.stroke();
+    // 机括 + 扳机小柄
+    ctx.fillStyle = '#d9a63c'; ctx.strokeStyle = '#8a621a'; ctx.lineWidth = 1 * k;
+    nuDot(ctx, apexX, 0, 0.024 * Cpx); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 1.8 * k;
+    nuSeg(ctx, -0.11 * Cpx, 0.045 * Cpx, -0.17 * Cpx, 0.115 * Cpx);
+    if (showBolt) {
+      nockX = Math.min(apexX + 0.02 * Cpx, 0.28 * Cpx - 0.42 * Cpx);
+      nuLightLoaded(ctx, nockX, Cpx);
+    }
+  } else {
+    // 支架腿
+    ctx.strokeStyle = '#4a3420'; ctx.lineWidth = 0.05 * Cpx;
+    nuSeg(ctx, -0.12 * Cpx, 0.06 * Cpx, -0.26 * Cpx, 0.19 * Cpx);
+    nuSeg(ctx, -0.12 * Cpx, -0.06 * Cpx, -0.26 * Cpx, -0.19 * Cpx);
+    // 木床
+    roundRect(ctx, -0.34 * Cpx, -0.075 * Cpx, 0.52 * Cpx, 0.15 * Cpx, 0.035 * Cpx);
+    ctx.fillStyle = '#5a3e22'; ctx.fill();
+    ctx.strokeStyle = '#2e2114'; ctx.lineWidth = 2 * k; ctx.stroke();
+    ctx.strokeStyle = 'rgba(40,26,12,0.4)'; ctx.lineWidth = 1 * k;
+    nuSeg(ctx, -0.29 * Cpx, -0.028 * Cpx, 0.10 * Cpx, -0.028 * Cpx);
+    nuSeg(ctx, -0.29 * Cpx, 0.03 * Cpx, 0.10 * Cpx, 0.03 * Cpx);
+    // 铜箍
+    ctx.fillStyle = '#c9a24a'; ctx.strokeStyle = '#7a5a1c'; ctx.lineWidth = 1 * k;
+    ctx.fillRect(-0.24 * Cpx, -0.078 * Cpx, 0.045 * Cpx, 0.156 * Cpx); ctx.strokeRect(-0.24 * Cpx, -0.078 * Cpx, 0.045 * Cpx, 0.156 * Cpx);
+    ctx.fillRect(-0.02 * Cpx, -0.078 * Cpx, 0.045 * Cpx, 0.156 * Cpx); ctx.strokeRect(-0.02 * Cpx, -0.078 * Cpx, 0.045 * Cpx, 0.156 * Cpx);
+    // 粗弩臂
+    ctx.beginPath();
+    ctx.moveTo(0.02 * Cpx, -0.40 * Cpx);
+    ctx.quadraticCurveTo(0.24 * Cpx, -0.24 * Cpx, 0.24 * Cpx, 0);
+    ctx.quadraticCurveTo(0.24 * Cpx, 0.24 * Cpx, 0.02 * Cpx, 0.40 * Cpx);
+    ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 0.09 * Cpx; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,230,190,0.28)'; ctx.lineWidth = 0.022 * Cpx;
+    ctx.beginPath();
+    ctx.moveTo(0.03 * Cpx, -0.395 * Cpx);
+    ctx.quadraticCurveTo(0.235 * Cpx, -0.24 * Cpx, 0.235 * Cpx, 0);
+    ctx.quadraticCurveTo(0.235 * Cpx, 0.24 * Cpx, 0.03 * Cpx, 0.40 * Cpx);
+    ctx.stroke();
+    // 臂端铁帽
+    ctx.fillStyle = '#3a322a'; ctx.strokeStyle = '#1f1a15'; ctx.lineWidth = 1 * k;
+    nuDot(ctx, 0.02 * Cpx, -0.40 * Cpx, 0.04 * Cpx); ctx.fill(); ctx.stroke();
+    nuDot(ctx, 0.02 * Cpx, 0.40 * Cpx, 0.04 * Cpx); ctx.fill(); ctx.stroke();
+    // 绞盘
+    wx = -0.25 * Cpx; wy = 0.15 * Cpx; wr = 0.085 * Cpx;
+    ctx.fillStyle = '#8a6a3a'; ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = 1.5 * k;
+    nuDot(ctx, wx, wy, wr); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = 1.6 * k;
+    for (i = 0; i < 4; i++) {
+      a = wheel + i * Math.PI / 2;
+      nuSeg(ctx, wx - Math.cos(a) * wr * 0.85, wy - Math.sin(a) * wr * 0.85, wx + Math.cos(a) * wr * 0.85, wy + Math.sin(a) * wr * 0.85);
+    }
+    ctx.fillStyle = '#c9a24a';
+    nuDot(ctx, wx, wy, wr * 0.28); ctx.fill();
+    // 粗绳弦
+    apexX = (0.04 - pull * 0.34) * Cpx;
+    ctx.strokeStyle = '#3a2e22'; ctx.lineWidth = 0.032 * Cpx;
+    ctx.beginPath();
+    ctx.moveTo(0.02 * Cpx, -0.40 * Cpx); ctx.lineTo(apexX, 0); ctx.lineTo(0.02 * Cpx, 0.40 * Cpx);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(240,220,180,0.22)'; ctx.lineWidth = 1 * k;
+    ctx.beginPath();
+    ctx.moveTo(0.02 * Cpx, -0.40 * Cpx); ctx.lineTo(apexX, 0); ctx.lineTo(0.02 * Cpx, 0.40 * Cpx);
+    ctx.stroke();
+    if (showBolt) {
+      nockX = Math.min(apexX + 0.02 * Cpx, 0.28 * Cpx - 0.56 * Cpx);
+      nuLogShape(ctx, nockX, Cpx, k);
+    }
+  }
+  ctx.restore();
+};
+// 飞行中的轻弩箭：tipX/tipY 是箭尖像素；箭长 0.46 格；直线飞行不抛物线。
+StrokeDraw.prototype.nuArrow = function (ctx, tipX, tipY, ang, Cpx) {
+  var len = 0.46 * Cpx, k = Cpx / 60;
+  ctx.save();
+  ctx.translate(tipX, tipY); ctx.rotate(ang);
+  ctx.strokeStyle = '#2a2622'; ctx.lineWidth = Math.max(2.4, 0.034 * Cpx); ctx.lineCap = 'round';
+  nuSeg(ctx, -len, 0, -0.08 * Cpx, 0);
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(-0.12 * Cpx, -0.07 * Cpx); ctx.lineTo(-0.12 * Cpx, 0.07 * Cpx);
+  ctx.closePath(); ctx.fillStyle = '#dfe6ee'; ctx.fill();
+  ctx.strokeStyle = '#4f5965'; ctx.lineWidth = 1.1 * k; ctx.stroke();
+  ctx.fillStyle = '#8a3a2c';
+  ctx.beginPath(); ctx.moveTo(-len, -0.014 * Cpx); ctx.lineTo(-len + 0.12 * Cpx, -0.07 * Cpx); ctx.lineTo(-len + 0.13 * Cpx, -0.028 * Cpx); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-len, 0.014 * Cpx); ctx.lineTo(-len + 0.12 * Cpx, 0.07 * Cpx); ctx.lineTo(-len + 0.13 * Cpx, 0.028 * Cpx); ctx.closePath(); ctx.fill();
+  ctx.restore();
+};
+// 飞行中的重弩木桩（前端削尖）：tipX/tipY 是尖端像素；长 0.56 格；alpha 用于越过第 3 人后淡出。
+StrokeDraw.prototype.nuLog = function (ctx, tipX, tipY, ang, Cpx, alpha) {
+  var len = 0.56 * Cpx, k = Cpx / 60;
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha *= alpha;
+  ctx.translate(tipX, tipY); ctx.rotate(ang);
+  nuLogShape(ctx, -len, Cpx, k);
+  ctx.restore();
+};
+
+module.exports = { StrokeDraw: StrokeDraw, roundRect: roundRect };
+
+};
+__m["src/render/stroke-geom.js"] = function (module, exports, require) {
+'use strict';
+// 笔画动画的纯几何/时间求值：输入动画记录与时间（毫秒），输出各阶段的位置、角度、长度、字身变形与命中时刻。
+// 不碰 canvas、不用时间接口和随机数——同一输入同一时刻结果完全一致，可在 Node 里直接做时间快照测试。
+// 2026-12-22 v0.6.16 按一手 24fps 抽帧重做（见 docs/02-需求/47、48、52）：
+//   刀 morphSlash（整字弯折→淡金~亮黄月牙→回正，无飞行物）
+//   弓 bowWarp（整字拉弯→离弦射小号细线墨箭→回正）
+//   枪 muArrow（木旁整组化黑箭→离格只剩仓→穿行命中→木旁长回）
+//   骑 attachedLine（字不动，从右上横画末端附着伸出极细线→命中收回）
+//   锤 hammer / 矛 thrust 保留用户自设计语义，只按 bounds 收敛尺寸。
+var animCfg = require('../config/anim.js');
+var rigs = require('./stroke-rigs.js');
+var B = animCfg.bounds;
+var GBOX = animCfg.glyphBox * 1000;   // 字框在源格里的大小（毫格，0.62 格）
+var TIP = 0.99;                       // 兵器尖端到尾端的比例（与 drawWeapon 各轮廓最远笔尖一致，用于命中不越目标格心）
+
+function clamp01(p) { return p < 0 ? 0 : (p > 1 ? 1 : p); }
+function lerp(a, b, p) { return a + (b - a) * p; }
+function easeOut(p) { p = clamp01(p); return 1 - Math.pow(1 - p, 3); }
+function easeIn(p) { p = clamp01(p); return p * p; }
+function easeInOut(p) { p = clamp01(p); return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+function deg(d) { return d * Math.PI / 180; }
+
+// 弓字变形（一手 74.25–74.58s）：整字拉成 W/双弧弓——上部抬起、下部往右下拉开。
+function warpen(x, y, a) {
+  var nx = x, ny = y;
+  if (y < 55) {
+    ny = y - a * (55 - y) * 0.30;
+    nx = x + a * 3 * Math.sin(y / 100 * Math.PI);
+  } else {
+    nx = x + a * (y - 50) * 0.58;
+    ny = y + a * (y - 50) * 0.20;
+  }
+  return [nx, ny];
+}
+// 刀字变形（一手 83.88–84.08s）：整字弯折成「フ/竖弯刀」——右侧与撇笔一起向中线弯，
+// 上部略抬、下部往左下甩；幅度控制在字框内（字框 0.62 格，±12% 仍在源格内）。
+function benden(x, y, a) {
+  var t = y / 100, bow = Math.sin(t * Math.PI);
+  var nx = x + a * bow * (x > 50 ? -7 : 5);
+  var ny = y - a * bow * 7 + a * (x > 50 ? 3 : -2) * (t - 0.5);
+  return [nx, ny];
+}
+function deformStrokes(type, a, fn) {
+  var rig = rigs.rigOf(type), out = [], i, j, s, pts, np;
+  if (!rig) return out;
+  for (i = 0; i < rig.strokes.length; i++) {
+    s = rig.strokes[i];
+    pts = [];
+    for (j = 0; j < s.pts.length; j++) {
+      np = a ? fn(s.pts[j][0], s.pts[j][1], a) : [s.pts[j][0], s.pts[j][1]];
+      pts.push(np);
+    }
+    out.push({ id: s.id, role: s.role, pts: pts, w: s.w.slice() });
+  }
+  return out;
+}
+// 返回变形后的笔画副本（不修改原始骨架表；测试用来断言变形幅度与可复现）
+function warpStrokes(type, a) {
+  return deformStrokes(type, a, type === 'dao' ? benden : warpen);
+}
+function bendStrokes(type, a) { return deformStrokes(type, a, benden); }
+
+// 矛字蓄力「往后弯」：a∈[0,1]，字身整体向发射反方向弓起（离锚点越远弯得越多），
+// 像拉弓一样把撇笔往后带。纯函数，不修改骨架。与弓的 warpen 分开，避免互相干扰。
+function coilen(x, y, a) {
+  var nx = x, ny = y;
+  // 发射方向在 rig.anchor=[30,70]（撇笔起点，左下），故「往后」= 右上方向
+  var back = (x - 30) / 70 + (70 - y) / 70;
+  back = clamp01(back / 2);
+  nx = x + a * back * 10;
+  ny = y - a * back * 12;
+  return [nx, ny];
+}
+function coilStrokes(type, a) { return deformStrokes(type, a, coilen); }
+
+// 源格中心（源格范围 [cx-500, cx+500] × [cy-500, cy+500]，单位毫格）：
+// 优先用 spawnStroke 传入的源格中心；没有时由兵种锚点反推（x1/y1 是字框内锚点）。
+function sourceCell(anim) {
+  if (typeof anim.cx === 'number' && typeof anim.cy === 'number') return { x: anim.cx, y: anim.cy };
+  var rig = rigs.rigOf(anim.rig);
+  if (rig) {
+    var a = rig.anchor;
+    return { x: anim.x1 - (a[0] - 50) / 100 * GBOX, y: anim.y1 - (a[1] - 50) / 100 * GBOX };
+  }
+  return { x: anim.x1, y: anim.y1 };
+}
+// 2026-12-27 弓系武将的「持弓手位」：与待机兵器同一点（卡片左缘往里 0.22 格、牌心往下 0.08 格），
+// 不再拿两字牌正中间当弦心（马忠/黄祖普攻的弓会压在名字缝上，和待机武器位置对不上）。单位：毫格。
+// 横放牌（dir=0）牌宽 ext 格：x = 牌心 - ext/2 格 + 0.22 格；竖放牌（dir=1）牌宽 1 格：x = 牌心 - 0.28 格，
+// y 与 draw.js 待机武器一致（cr.y + cr.h * 0.58）。
+function heroHandOf(anim) {
+  var ext = (anim && anim.ext) || 1, dir = (anim && anim.dir) || 0;
+  var cx = anim && anim.cx, cy = anim && anim.cy;
+  if (typeof cx !== 'number' || typeof cy !== 'number') {
+    var c = sourceCell(anim);
+    cx = c.x; cy = c.y;
+  }
+  if (dir === 1) return { x: cx - 280, y: cy + 0.08 * ext * 1000 };
+  return { x: cx - ext * 500 + 220, y: cy + 80 };
+}
+// 从格内一点 (x,y) 沿 ang 方向到源格内缩边界（留 pad）的最长射线距离：用于起手/蓄力阶段不越界。
+function rayToCell(x, y, ang, cx, cy, pad) {
+  var cos = Math.cos(ang), sin = Math.sin(ang);
+  var pd = pad === undefined ? 40 : pad;
+  var minX = cx - 500 + pd, maxX = cx + 500 - pd, minY = cy - 500 + pd, maxY = cy + 500 - pd;
+  var t = 1e9;
+  if (cos > 1e-6) t = Math.min(t, (maxX - x) / cos);
+  else if (cos < -1e-6) t = Math.min(t, (minX - x) / cos);
+  if (sin > 1e-6) t = Math.min(t, (maxY - y) / sin);
+  else if (sin < -1e-6) t = Math.min(t, (minY - y) / sin);
+  return Math.max(0, t);
+}
+
+// 2026-12-23 v0.6.21：逐将普攻 kind = 'ha_' + 武将 id（配置见 config/anim.js heroAtk）
+function heroAtkOf(kind) {
+  var HA;
+  if (typeof kind !== 'string' || kind.indexOf('ha_') !== 0) return null;
+  HA = animCfg.heroAtk[kind.slice(3)];
+  return HA || null;
+}
+
+// 每种出手方式的时间线汇总
+function timelineOf(kind) {
+  if (kind.indexOf && kind.indexOf('ha_') === 0) {
+    var ha = heroAtkOf(kind);
+    if (!ha) return null;
+    return { hitAt: ha.hitAt, total: ha.total, stabs: ha.stabs || null };
+  }
+  var T = animCfg.timeline[kind];
+  if (!T) return null;
+  if (kind === 'morphSlash') {
+    var warpEnd = T.warp, bSnapEnd = warpEnd + T.snap, bSettleEnd = bSnapEnd + T.settle;
+    return {
+      warpEnd: warpEnd, snapEnd: bSnapEnd, settleEnd: bSettleEnd,
+      bendEnd: warpEnd, slashEnd: bSnapEnd,
+      hitAt: bSnapEnd, total: bSettleEnd + T.fade
+    };
+  }
+  if (kind === 'bowWarp') {
+    var iEnd = T.idle || 0, pullEnd = iEnd + T.pull, releaseEnd = pullEnd + T.release, bFlyEnd = releaseEnd + T.fly, bHitEnd = bFlyEnd + T.hit;
+    return { idleEnd: iEnd, pullStart: iEnd, pullEnd: pullEnd, releaseEnd: releaseEnd, flyEnd: bFlyEnd, hitAt: bFlyEnd, hitEnd: bHitEnd, total: bHitEnd + (T.settle || 0) };
+  }
+  if (kind === 'muArrow') {
+    var qIdle = T.idle || 0, coilEnd = qIdle + T.coil, thrustEnd = coilEnd + T.thrust, holdEnd = thrustEnd + T.hold, retractEnd = holdEnd + T.retract, regrowEnd = retractEnd + T.regrow;
+    return { idleEnd: qIdle, coilEnd: coilEnd, thrustStart: coilEnd, morphEnd: coilEnd, thrustEnd: thrustEnd, detach: thrustEnd, flyEnd: thrustEnd, hitAt: thrustEnd, hitEnd: holdEnd, holdEnd: holdEnd, gapEnd: retractEnd, retractEnd: retractEnd, regrowStart: retractEnd, regrowEnd: regrowEnd, total: regrowEnd + (T.settle || 0) };
+  }
+  if (kind === 'attachedLine') {
+    var aIdle = T.idle || 0, liftEnd = aIdle + T.lift, landEnd = liftEnd + T.land, chargeEnd = landEnd + T.charge, settleEnd = chargeEnd + T.settle;
+    return { idleEnd: aIdle, liftEnd: liftEnd, landEnd: landEnd, chargeStart: landEnd, chargeEnd: chargeEnd, flyEnd: chargeEnd, hitAt: chargeEnd, hitEnd: settleEnd, settleEnd: settleEnd, total: settleEnd + T.fade };
+  }
+  // hammer：windup 脑后摇锤 → throw 抛出 → hitAt 在抛出结束（砸地那一刻）
+  if (kind === 'hammer') return { windupEnd: T.windup, throwEnd: T.windup + T.throw, hitAt: T.windup + T.throw, impactAt: T.windup + T.throw, total: T.windup + T.throw + T.impact };
+  // thrust（矛定稿）：待机→长蓄力后仰→蓄满微颤→整字猛前倾抛出→直线穿透命中→收势→撇笔长回→归位
+  if (kind === 'thrust') {
+    var tIdle = T.idle || 0, coilE = tIdle + T.coil, holdE = coilE + T.hold, throwE = holdE + T.throw, hitE = throwE + T.hit, recE = hitE + T.recover, rgE = recE + T.regrow;
+    return { idleEnd: tIdle, coilStart: tIdle, coilEnd: coilE, holdEnd: holdE, throwStart: holdE, throwEnd: throwE, pierceEnd: throwE, hitAt: throwE, hitEnd: hitE, recoverEnd: recE, regrowStart: recE, regrowEnd: rgE, total: rgE + (T.settle || 0) };
+  }
+  if (kind === 'seed') {
+    var growEnd = T.grow, holdEnd = growEnd + T.hold, tiltEnd = holdEnd + T.tilt, sFlyEnd = tiltEnd + T.fly;
+    return { growEnd: growEnd, holdEnd: holdEnd, tiltEnd: tiltEnd, flyEnd: sFlyEnd, hitAt: sFlyEnd, total: sFlyEnd + T.hit };
+  }
+  // 2026-12-27 弩兵（80 号设计 HTML 分镜，毫秒严格对齐）
+  //   轻弩：待机 0-80 | 上弦 80-380 | 撒放+飞行 380-580 | 命中 580-670 | 归位 670-900
+  //   重弩：待机 0-80 | 绞盘上弦 80-440 | 撒放后坐 440-480 | 木桩穿刺 480-740（560/610/660 三段命中）| 归位 740-1200
+  if (kind === 'nuLight') {
+    return { idleEnd: T.idle, loadStart: T.idle, loadEnd: T.idle + T.load, flyStart: T.idle + T.load,
+      flyEnd: T.hitAt, hitAt: T.hitAt, hitEnd: T.hitAt + T.hit, total: T.total };
+  }
+  if (kind === 'nuHeavy') {
+    var hnLoad = T.idle + T.load, hnRel = hnLoad + T.release;
+    return { idleEnd: T.idle, loadStart: T.idle, loadEnd: hnLoad, releaseEnd: hnRel, flyStart: hnRel,
+      flyEnd: hnRel + T.fly, hitAt: T.hitAt, hitEnd: hnRel + T.fly, staggerMs: T.stagger, total: T.total };
+  }
+  // 2026-12-22 原版 12 将独立分镜：统一由 config/anim.js 的 total / hitAt 驱动
+  if (T && T.total !== undefined) return { hitAt: T.hitAt, total: T.total };
+  return null;
+}
+function hitAt(kind) { var tl = timelineOf(kind); return tl ? tl.hitAt : 0; }
+function durationOf(kind) { var tl = timelineOf(kind); return tl ? tl.total : 0; }
+
+// 字身层：当前这一时刻该字要不要变形、要不要暂时隐藏兵器笔（兵器已经长出来飞走了）
+// 返回 { warp, bend, coil, hideWeapon, regrow }；regrow 为 null 表示无长回动画，0..1 为木旁从左侧长回进度。
+function glyphState(anim, t) {
+  var kind = anim.kind, tl = timelineOf(kind), p;
+  var out = { warp: 0, bend: 0, coil: 0, hideWeapon: false, regrow: null };
+  if (!tl) return out;
+  if (kind === 'morphSlash') {
+    // 刀：不再用整字 bend；字形动作改由 bodyState 的 pieRot/pieLen/mainTilt 驱动。
+    out.bend = 0;
+  } else if (kind === 'bowWarp') {
+    // 弓：拉弯程度只作为辅助字段；实际字形弯弓由 bodyState 的缩放/后倾/切片弯曲驱动
+    if (t > tl.pullStart && t < tl.pullEnd) out.warp = easeOut((t - tl.pullStart) / (tl.pullEnd - tl.pullStart));
+    else if (t >= tl.pullEnd && t < tl.releaseEnd) out.warp = 1 - easeOut((t - tl.pullEnd) / (tl.releaseEnd - tl.pullEnd));
+    else out.warp = 0;
+    out.warp = clamp01(out.warp);
+  } else if (kind === 'muArrow') {
+    // 枪：待机/后坐蓄势期保留完整「枪」；仓前冲戳出期木旁由连体直矛代替（缺笔只显示「仓」）；
+    // 拔回后木旁从左侧 0→1 长回，之后恢复整字。
+    if (t < tl.thrustStart) { out.hideWeapon = false; out.regrow = null; }
+    else if (t < tl.regrowStart) { out.hideWeapon = true; out.regrow = 0; }
+    else if (t <= tl.regrowEnd) {
+      out.hideWeapon = false;
+      out.regrow = clamp01((t - tl.regrowStart) / (tl.regrowEnd - tl.regrowStart));
+    } else { out.hideWeapon = false; out.regrow = 1; }
+  } else if (kind === 'hammer') {
+    // 摇锤/抛出期：钅旁的竖钩由锤层代替；砸地后可恢复
+    out.hideWeapon = t >= 0 && t < tl.throwEnd;
+  } else if (kind === 'thrust') {
+    // 矛：待机/长蓄力/微颤期保留完整「矛」；抛出后撇笔离格只显示「予」，收势后撇笔从左侧长回。
+    if (t < tl.throwStart) { out.hideWeapon = false; out.regrow = null; out.coil = (t > tl.coilStart) ? clamp01((t - tl.coilStart) / (tl.coilEnd - tl.coilStart)) : 0; }
+    else if (t < tl.regrowStart) { out.hideWeapon = true; out.regrow = 0; out.coil = 0; }
+    else if (t <= tl.regrowEnd) {
+      out.hideWeapon = false;
+      out.regrow = clamp01((t - tl.regrowStart) / (tl.regrowEnd - tl.regrowStart));
+      out.coil = 0;
+    } else { out.hideWeapon = false; out.regrow = 1; out.coil = 0; }
+  }
+  return out;
+}
+
+// v0.6.17 字身本体动作（纯函数）：不再用骨架重画字身，而是对同一张系统行楷字图做
+// 平移(dx,dy 毫格)、旋转(rot 弧度)、缩放(scaleX/scaleY)、横向切片弯曲(curveX 毫格)；
+// 白格/等级数字/武将框不参与。要求：t<=0 与 t>=总时长时全部回到静止值（dx=dy=rot=curveX=0, scale=1），
+// 且字形盒经缩放/旋转/弯曲后仍完全留在源格 ±500 毫格内（WD-99）。
+// 骑按一手抽帧字身不动；武将神兵只动右缘金枪（卡片和名字不动），都返回静止值。
+function bodyState(anim, t) {
+  // pieRot：撇绕上端枢轴的旋转角(弧度)；pieLen：撇沿原方向的拉伸倍数；mainTilt：横折钩微倾角。
+  // 这三个字段只给 morphSlash（刀）用，其余兵种恒为 0/1/0。
+  var out = {
+    dx: 0, dy: 0, rot: 0, scaleX: 1, scaleY: 1, curveX: 0, pieRot: 0, pieLen: 1, mainTilt: 0,
+    rideLift: 0, rideLand: 0, ride: 0, rideBob: 0
+  };
+  if (!anim) return out;
+  var kind = anim.kind, tl = timelineOf(kind), cell, vx, vy, len, ux, uy, sgn, p, q, k1;
+  if (!tl || kind === 'seed') return out;
+  if (t <= 0 || t >= tl.total) return out;
+  cell = sourceCell(anim);
+  vx = anim.x2 - cell.x; vy = anim.y2 - cell.y;
+  len = Math.sqrt(vx * vx + vy * vy) || 1;
+  ux = vx / len; uy = vy / len;
+  sgn = ux < 0 ? -1 : 1;   // 倾斜方向跟随目标左右
+  var HA = heroAtkOf(kind);
+  if (HA) {
+    // 2026-12-23 v0.6.21 逐将普攻：只做小幅受力反馈（白格/金框/等级数字/完整两字保持不动），
+    // 位移/旋转/缩放全部在 ±90 毫格、0.09 弧度、1.05 倍以内，远小于源格 0.62 字框留白。
+    var hm = HA.motion, hh = tl.hitAt, hp, hq, hHold, hEnd;
+    if (hm === 'zySlash') {
+      // 2026-12-23 张翼演示：卡面两字几乎不动，只向左侧目标前倾约 3px（±18 毫格），
+      // 主体动作在卡左侧外侧的长剑斜劈（不跃起、不拆字）。
+      var zP = t < hh ? easeOut(t / hh) : 1 - easeOut((t - hh) / (tl.total - hh));
+      out.dx = ux * 18 * zP; out.dy = uy * 18 * zP; out.rot = 0.025 * sgn * zP;
+    } else if (hm === 'swordQi') {
+      // 2026-12-23 刘备二次修订：同原版张翼普攻——字卡只轻抬约 4px 等效（-24 毫格），
+      // 不做大跃起；主体动作是右缘长剑蓄势后自上而下竖劈剑气。
+      if (t < 130) {
+        out.dy = 0; out.rot = 0; out.scaleY = 1;
+      } else if (t < 230) {
+        hp = easeOut((t - 130) / 100);
+        out.dy = -24 * hp; out.rot = -0.025 * sgn * hp; out.scaleY = 1 + 0.015 * hp;
+      } else if (t < hh) {
+        hq = easeIn((t - 230) / (hh - 230));
+        out.dy = lerp(-24, 4, hq); out.dx = ux * 18 * hq;
+        out.rot = lerp(-0.025, 0.035, hq) * sgn; out.scaleY = lerp(1.015, 0.995, hq);
+      } else {
+        hq = 1 - easeOut((t - hh) / (tl.total - hh));
+        out.dx = ux * 18 * hq; out.dy = 4 * hq; out.rot = 0.035 * sgn * hq;
+        out.scaleY = 1 - 0.005 * hq;
+      }
+    } else if (hm === 'leapSlash') {
+      // 2026-12-23 刘备专项：把「轻跳下劈」做得更清楚——
+      // 先屈膝（字卡略沉）→ 跃起到上限 -100 毫格悬停 → 加速前扑下劈 → 命中后落回。
+      // 全部位移/旋转/缩放仍在源格 0.62 字框内（test/anim.js 的 ext / |dy| 硬约束）。
+      if (t < 90) {
+        hp = easeOut(t / 90);
+        out.dy = 18 * hp; out.scaleY = 1 - 0.05 * hp; out.scaleX = 1 + 0.03 * hp;
+      } else if (t < 170) {
+        hp = easeOut((t - 90) / 80);
+        out.dy = lerp(18, -100, hp); out.scaleY = lerp(0.95, 1.06, hp);
+        out.scaleX = lerp(1.03, 1.02, hp); out.rot = -0.06 * sgn * hp;
+      } else if (t < hh) {
+        hq = easeIn((t - 170) / (hh - 170));
+        out.dy = lerp(-100, -12, hq); out.dx = ux * 88 * hq;
+        out.rot = lerp(-0.06, 0.08, hq) * sgn;
+        out.scaleY = lerp(1.06, 0.96, hq); out.scaleX = lerp(1.02, 1, hq);
+      } else {
+        hq = 1 - easeOut((t - hh) / (tl.total - hh));
+        out.dx = ux * 88 * hq; out.dy = -12 * hq; out.rot = 0.08 * sgn * hq;
+        out.scaleY = 1 - 0.04 * hq;
+      }
+    } else if (hm === 'spinSweep') {
+      // 2026-12-24 关羽：0-90 起势、90-520 绕卡旋转一圈、520-660 收势（与 evalShot 同节拍）
+      hHold = Math.min(tl.total - 140, hh + 220);
+      if (t < 90) {
+        hp = easeOut(t / 90);
+        out.dx = -ux * 30 * hp; out.dy = -uy * 30 * hp; out.rot = -0.04 * sgn * hp;
+      } else if (t < hHold) {
+        hq = (t - 90) / (hHold - 90);
+        out.dx = ux * 36 * Math.sin(hq * Math.PI); out.dy = uy * 36 * Math.sin(hq * Math.PI);
+        out.rot = lerp(-0.04, 0.05, hq) * sgn; out.scaleX = 1 + 0.025 * Math.sin(hq * Math.PI);
+      } else {
+        hq = 1 - easeOut((t - hHold) / (tl.total - hHold));
+        out.dx = ux * 20 * hq; out.dy = uy * 20 * hq; out.rot = 0.05 * sgn * hq;
+      }
+    } else if (hm === 'zhanbaThrust') {
+      // 2026-12-24 张飞：「张」「飞」两字一起做“跳下来落地震慑”——
+      // 0-90ms 跃起放大到 1.28 倍 → 90-165ms 落下时压小到 0.92 倍 → 165-245ms 刺出回弹到 1.10 倍
+      // → 245-360ms 落稳回 1.0 倍 → 360-500ms 顶住 → 500-680ms 随矛收回归位。
+      // 缩放/位移都留在自己白格内（字形本身只占 0.52 格高，1.28 倍仍不碰格边）。
+      if (t < 90) {
+        hp = easeOut(t / 90);
+        out.dx = -ux * 10 * hp; out.dy = -40 * hp;
+        out.rot = -0.02 * sgn * hp;
+        out.scaleX = 1 + 0.28 * hp; out.scaleY = 1 + 0.28 * hp;
+      } else if (t < 165) {
+        hp = easeOut((t - 90) / 75);
+        out.dx = -ux * 10 * (1 - hp); out.dy = lerp(-40, 30, hp);
+        out.rot = lerp(-0.02, 0.04, hp) * sgn;
+        var zscDown = lerp(1.28, 0.92, hp);
+        out.scaleX = zscDown; out.scaleY = zscDown;
+      } else if (t < hh) {
+        hq = easeOut((t - 165) / (hh - 165));
+        out.dx = ux * 32 * hq; out.dy = lerp(30, -6, hq);
+        out.rot = lerp(0.04, 0.02, hq) * sgn;
+        var zscHit = lerp(0.92, 1.10, hq);
+        out.scaleX = zscHit; out.scaleY = zscHit;
+      } else if (t < 360) {
+        hq = easeOut((t - hh) / (360 - hh));
+        out.dx = ux * 32; out.dy = lerp(-6, uy * 32, hq);
+        out.rot = lerp(0.02, 0.03, hq) * sgn;
+        var zscSettle = lerp(1.10, 1.0, hq);
+        out.scaleX = zscSettle; out.scaleY = zscSettle;
+      } else if (t < 500) {
+        out.dx = ux * 32; out.dy = uy * 32; out.rot = 0.03 * sgn;
+      } else {
+        hq = 1 - easeOut((t - 500) / (tl.total - 500));
+        out.dx = ux * 32 * hq; out.dy = uy * 32 * hq; out.rot = 0.03 * sgn * hq;
+      }
+    } else if (hm === 'rapidThrust') {
+      // 2026-12-24 赵云：同原版“频繁戳刺”——卡面保持稳定，只做极轻的呼吸/回弹，不跃起不旋转
+      hp = clamp01(t / 620);
+      out.scaleX = 1 + 0.012 * Math.sin(hp * Math.PI);
+      out.dx = ux * 6 * Math.sin(hp * Math.PI);
+    } else if (hm === 'spinBeam') {
+      // 2026-12-24 马超：最初版赵云普攻方案（绕卡旋转 + 巨型贯穿光束），卡面只轻前倾/呼吸，不跃起不拆字
+      hp = t < hh ? easeOut(t / hh) : 1 - easeOut((t - hh) / (tl.total - hh));
+      out.dx = ux * 26 * hp; out.dy = uy * 26 * hp;
+      out.rot = 0.03 * sgn * hp;
+      out.scaleX = 1 + 0.025 * Math.sin(clamp01(t / tl.total) * Math.PI);
+    } else if (hm === 'coilThrust') {
+      hHold = Math.round(hh * 0.7); hEnd = hh + 140;
+      if (t < hHold) {
+        hp = easeOut(t / hHold);
+        out.dx = -ux * 70 * hp; out.dy = -uy * 70 * hp;
+        out.rot = -0.06 * sgn * hp; out.curveX = -16 * sgn * hp;
+      } else if (t < hh) {
+        hq = easeOut((t - hHold) / (hh - hHold));
+        out.dx = lerp(-70, 80, hq) * ux; out.dy = lerp(-70, 80, hq) * uy;
+        out.rot = lerp(-0.06, 0.08, hq) * sgn; out.curveX = lerp(-16, 8, hq) * sgn;
+      } else if (t < hEnd) {
+        out.dx = ux * 80; out.dy = uy * 80; out.rot = 0.08 * sgn; out.curveX = 8 * sgn;
+      } else {
+        hq = 1 - easeOut((t - hEnd) / (tl.total - hEnd));
+        out.dx = ux * 80 * hq; out.dy = uy * 80 * hq;
+        out.rot = 0.08 * sgn * hq; out.curveX = 8 * sgn * hq;
+      }
+    } else if (hm === 'spearPierce' || hm === 'hookThrust' || hm === 'v3Reach') {
+      // 2026-12-26 v3：13 将近战出手（v3Reach）沿用先微后坐、再朝目标前倾的小幅受力反馈
+      hHold = Math.round(hh * 0.5); hEnd = hh + 110;
+      if (t < hHold) {
+        hp = easeOut(t / hHold);
+        out.dx = -ux * 44 * hp; out.dy = -uy * 44 * hp; out.rot = -0.04 * sgn * hp; out.scaleX = 1 + 0.03 * hp;
+      } else if (t < hh) {
+        hq = easeOut((t - hHold) / (hh - hHold));
+        out.dx = lerp(-44, 84, hq) * ux; out.dy = lerp(-44, 84, hq) * uy;
+        out.rot = lerp(-0.04, 0.05, hq) * sgn; out.scaleX = lerp(1.03, 1, hq);
+      } else if (t < hEnd) {
+        out.dx = ux * 84; out.dy = uy * 84; out.rot = 0.05 * sgn; out.scaleX = 0.98;
+      } else {
+        hq = 1 - easeOut((t - hEnd) / (tl.total - hEnd));
+        out.dx = ux * 84 * hq; out.dy = uy * 84 * hq; out.rot = 0.05 * sgn * hq; out.scaleX = lerp(0.98, 1, hq);
+      }
+    } else if (hm === 'bow') {
+      if (t < 90) return out;
+      if (t < 280) {
+        hp = easeOut((t - 90) / 190);
+        out.dx = -ux * 60 * hp; out.dy = -uy * 60 * hp; out.rot = -0.05 * sgn * hp;
+        out.scaleX = 1 + 0.04 * hp; out.curveX = 30 * sgn * hp;
+      } else if (t < 320) {
+        hq = easeOut((t - 280) / 40);
+        out.dx = ux * lerp(-60, 26, hq); out.dy = uy * lerp(-60, 26, hq);
+        out.rot = lerp(-0.05, 0.03, hq) * sgn; out.scaleX = lerp(1.04, 1.01, hq); out.curveX = 30 * sgn * (1 - hq);
+      } else {
+        hq = 1 - easeInOut((t - 320) / (tl.total - 320));
+        out.dx = ux * 26 * hq; out.dy = uy * 26 * hq; out.rot = 0.03 * sgn * hq;
+        out.scaleX = 1 + 0.01 * hq; out.curveX = 12 * sgn * hq;
+      }
+    } else if (hm === 'extendSweep') {
+      hHold = Math.round(hh * 0.5);
+      hEnd = Math.round(tl.total * 0.74);
+      if (t < hHold) {
+        hp = easeOut(t / hHold);
+        out.rot = -0.05 * sgn * hp; out.dx = -ux * 24 * hp; out.scaleX = 1 + 0.02 * hp;
+      } else if (t < hEnd) {
+        hq = (t - hHold) / (hEnd - hHold);
+        out.rot = lerp(-0.05, 0.07, hq) * sgn; out.dx = ux * 50 * Math.sin(hq * Math.PI);
+        out.scaleX = 1 + 0.04 * Math.sin(hq * Math.PI); out.scaleY = 1 + 0.02 * Math.sin(hq * Math.PI);
+      } else {
+        hq = 1 - easeOut((t - hEnd) / (tl.total - hEnd));
+        out.rot = 0.07 * sgn * hq; out.dx = ux * 24 * hq; out.scaleX = 1 + 0.02 * hq;
+      }
+    } else if (hm === 'bladeSlash') {
+      hHold = Math.round(hh * 0.55);
+      if (t < hHold) {
+        hp = easeOut(t / hHold);
+        out.dx = -ux * 40 * hp; out.dy = -uy * 40 * hp; out.rot = -0.07 * sgn * hp; out.scaleX = 1 + 0.03 * hp;
+      } else if (t < hh) {
+        hq = easeOut((t - hHold) / (hh - hHold));
+        out.dx = lerp(-40, 64, hq) * ux; out.dy = lerp(-40, 64, hq) * uy;
+        out.rot = lerp(-0.07, 0.09, hq) * sgn; out.scaleX = lerp(1.03, 1.02, hq);
+      } else {
+        hq = 1 - easeOut((t - hh) / (tl.total - hh));
+        out.dx = ux * 64 * hq; out.dy = uy * 64 * hq; out.rot = 0.09 * sgn * hq; out.scaleX = 1 + 0.02 * hq;
+      }
+    } else if (hm === 'spearThrust') {
+      hHold = Math.round(hh * 0.5); hEnd = hh + 80;
+      if (t < hHold) {
+        hp = easeOut(t / hHold);
+        out.dx = -ux * 50 * hp; out.dy = -uy * 50 * hp; out.rot = -0.05 * sgn * hp;
+      } else if (t < hh) {
+        hq = easeOut((t - hHold) / (hh - hHold));
+        out.dx = lerp(-50, 86, hq) * ux; out.dy = lerp(-50, 86, hq) * uy;
+        out.rot = lerp(-0.05, 0.07, hq) * sgn;
+      } else if (t < hEnd) {
+        out.dx = ux * 86; out.dy = uy * 86; out.rot = 0.07 * sgn;
+      } else {
+        hq = 1 - easeOut((t - hEnd) / (tl.total - hEnd));
+        out.dx = ux * 86 * hq; out.dy = uy * 86 * hq; out.rot = 0.07 * sgn * hq;
+      }
+    } else if (hm === 'spearThrow') {
+      hHold = 260;
+      if (t < hHold) {
+        hp = easeOut(t / hHold);
+        out.dx = -ux * 84 * hp; out.dy = -uy * 84 * hp;
+        out.rot = -0.07 * sgn * hp; out.curveX = -18 * sgn * hp;
+      } else if (t < hh) {
+        hq = easeOut((t - hHold) / (hh - hHold));
+        out.dx = lerp(-84, 72, hq) * ux; out.dy = lerp(-84, 72, hq) * uy;
+        out.rot = lerp(-0.07, 0.09, hq) * sgn; out.curveX = lerp(-18, 10, hq) * sgn;
+      } else {
+        hq = 1 - easeOut((t - hh) / (tl.total - hh));
+        out.dx = ux * 72 * hq; out.dy = uy * 72 * hq;
+        out.rot = 0.09 * sgn * hq; out.curveX = 10 * sgn * hq;
+      }
+    }
+  } else if (kind === 'morphSlash') {
+    // 刀（按原版一手帧 83.836–84.252 逐帧复刻）：
+    //   0–70ms   撇先被带起 35°、拉长到 1.15 倍，横折钩微倾 -3°；
+    //   70–240ms 撇继续绕上端转到 145°、拉长到 1.65 倍并向上甩，横折钩倾到 -10°；
+    //   240–280ms 甩到极限 152°/1.72 倍，横折钩 -12°；
+    //   280–330ms 50ms 内瞬间弹回原字（同帧月牙出现，之后进入纯特效段）。
+    // 字心基本不动，只做很小的朝目标探身（≤35 毫格），完全在源格内。
+    var pr, pl, mt, k;
+    if (t < tl.warpEnd) {
+      if (t < 70) {
+        k = easeOut(t / 70);
+        pr = deg(35) * k; pl = 1 + 0.15 * k; mt = -deg(3) * k;
+      } else if (t < 240) {
+        k = easeInOut((t - 70) / 170);
+        pr = lerp(deg(35), deg(145), k);
+        pl = lerp(1.15, 1.65, k);
+        mt = lerp(-deg(3), -deg(10), k);
+      } else {
+        k = easeOut((t - 240) / 40);
+        pr = lerp(deg(145), deg(152), k);
+        pl = lerp(1.65, 1.72, k);
+        mt = lerp(-deg(10), -deg(12), k);
+      }
+      // 撇尖越靠近字格上沿/左沿，按实际几何把拉伸倍数夹到不越源格（保留长尾贴边效果）
+      // 实测系统行楷「刀」墨迹框：0.60×0.67 字号（字号 0.66 格 = 660 毫格），
+      // 枢轴在撇上端 rig(56,17)，撇尖 rig(7,94)（相对字格中心，毫格）。
+      var ax = 23.8, ay = -145.9;
+      var vx0 = -194.0, vy0 = 340.5;
+      var cr = Math.cos(pr * sgn), sr = Math.sin(pr * sgn);
+      var rx = vx0 * cr - vy0 * sr, ry = vx0 * sr + vy0 * cr;
+      var lim = 470, fit = 9;
+      if (rx > 0.001) fit = Math.min(fit, (lim - ax) / rx); else if (rx < -0.001) fit = Math.min(fit, (-lim - ax) / rx);
+      if (ry > 0.001) fit = Math.min(fit, (lim - ay) / ry); else if (ry < -0.001) fit = Math.min(fit, (-lim - ay) / ry);
+      pl = Math.min(pl, Math.max(0.42, fit));
+      out.pieRot = pr * sgn;
+      out.pieLen = pl;
+      out.mainTilt = mt * sgn;
+      out.dx = ux * 48 * Math.min(1, t / 120);
+      out.dy = uy * 48 * Math.min(1, t / 120);
+    } else if (t < tl.snapEnd) {
+      k = easeOut((t - tl.warpEnd) / (tl.snapEnd - tl.warpEnd));
+      // 从峰值瞬间弹回（2–3 帧），回弹与月牙出现同帧
+      out.pieRot = lerp(deg(152), 0, k) * sgn;
+      out.pieLen = lerp(1.72, 1, k);
+      out.mainTilt = lerp(-deg(12), 0, k) * sgn;
+      out.dx = ux * 48 * (1 - k); out.dy = uy * 48 * (1 - k);
+    }
+    // 330ms 后字身已完全归零，只剩余月牙/墨爆特效
+  } else if (kind === 'attachedLine') {
+    // 骑（定稿）：字格内“骑”做骑马动作——蓄势时马旁上抬/奇上马背→马旁落地→进攻期持续前倾颠簸；
+    // 路径上另由 draw.strokeShots 画“马+骑兵+长矛”冲锋，见 evalShot。
+    if (t < tl.idleEnd) return out;
+    if (t < tl.liftEnd) {
+      p = easeOut((t - tl.idleEnd) / (tl.liftEnd - tl.idleEnd));
+      out.rideLift = p;
+      out.rot = 0.13 * sgn * p;
+      out.dx = ux * 18 * p; out.dy = -18 * p;
+      out.curveX = 8 * sgn * p;
+    } else if (t < tl.landEnd) {
+      p = (t - tl.liftEnd) / (tl.landEnd - tl.liftEnd);
+      q = Math.sin(p * Math.PI);
+      out.rideLift = 1 - p;
+      out.rideLand = q;
+      out.dy = 8 * q; out.scaleX = 1 + 0.04 * q; out.scaleY = 1 - 0.05 * q;
+    } else if (t < tl.chargeEnd) {
+      p = (t - tl.chargeStart) / (tl.chargeEnd - tl.chargeStart);
+      out.ride = 1;
+      out.rideBob = Math.sin(p * Math.PI * 8);
+      out.rot = (0.15 + 0.05 * Math.sin(p * Math.PI * 4)) * sgn;
+      out.dy = out.rideBob * 22;
+      out.dx = ux * 14;
+      out.curveX = 6 * sgn * Math.sin(p * Math.PI * 4);
+    } else if (t < tl.settleEnd) {
+      p = easeOut((t - tl.chargeEnd) / (tl.settleEnd - tl.chargeEnd));
+      out.rideLift = 1 - p;
+      out.ride = 1 - p;
+      out.rot = 0.15 * sgn * (1 - p);
+      out.dy = -5 * Math.sin(p * Math.PI);
+    }
+  } else if (kind === 'bowWarp') {
+    // 弓（定稿）：整字后拉并明显拉弯成弓形（横向撑开、切片弯曲、后倾）→ 撒放回弹 → 回正
+    if (t < tl.pullStart) return out;
+    if (t < tl.pullEnd) {
+      p = easeOut((t - tl.pullStart) / (tl.pullEnd - tl.pullStart));
+      out.dx = -ux * 120 * p; out.dy = -uy * 120 * p;
+      out.rot = -0.11 * sgn * p;
+      out.scaleX = 1 + 0.10 * p; out.scaleY = 1 + 0.12 * p;
+      out.curveX = 120 * sgn * p;
+    } else if (t < tl.releaseEnd) {
+      q = easeOut((t - tl.pullEnd) / (tl.releaseEnd - tl.pullEnd));
+      out.dx = ux * lerp(-120, 30, q); out.dy = uy * lerp(-120, 30, q);
+      out.rot = lerp(-0.11 * sgn, 0.05 * sgn, q);
+      out.scaleX = lerp(1.10, 1.04, q); out.scaleY = lerp(1.12, 1.0, q);
+      out.curveX = 120 * sgn * (1 - q);
+    } else {
+      q = 1 - easeInOut((t - tl.releaseEnd) / (tl.total - tl.releaseEnd));
+      out.dx = ux * 30 * q; out.dy = uy * 30 * q;
+      out.rot = 0.05 * sgn * q;
+      out.scaleX = 1 + 0.04 * q * q; out.scaleY = 1 - 0.02 * q * q;
+      out.curveX = 50 * sgn * q * q;
+    }
+  } else if (kind === 'muArrow') {
+    // 枪（定稿）：完整枪待机 → 后坐后仰蓄势 → 仓字前冲前倾（木旁化作连体直矛）→ 顶住 → 拔回收势
+    if (t < tl.idleEnd) return out;
+    if (t < tl.thrustStart) {
+      p = easeOut((t - tl.idleEnd) / (tl.thrustStart - tl.idleEnd));
+      out.dx = -ux * 90 * p; out.dy = -uy * 90 * p;
+      out.rot = -0.16 * sgn * p;
+      out.curveX = -20 * sgn * p;
+    } else if (t < tl.thrustEnd) {
+      q = easeOut((t - tl.thrustStart) / (tl.thrustEnd - tl.thrustStart));
+      out.dx = ux * lerp(-90, 150, q); out.dy = uy * lerp(-90, 150, q);
+      out.rot = lerp(-0.16, 0.24, q) * sgn;
+      out.curveX = lerp(-20, 12, q) * sgn;
+      out.scaleX = 1 - 0.02 * q;
+    } else if (t < tl.holdEnd) {
+      p = (t - tl.thrustEnd) / (tl.holdEnd - tl.thrustEnd);
+      out.dx = ux * (150 + 10 * Math.sin(p * Math.PI)); out.dy = uy * (150 + 10 * Math.sin(p * Math.PI));
+      out.rot = (0.24 + 0.02 * Math.sin(p * Math.PI * 2)) * sgn;
+      out.curveX = 12 * sgn;
+      out.scaleX = 0.98;
+    } else if (t < tl.retractEnd) {
+      q = easeOut((t - tl.holdEnd) / (tl.retractEnd - tl.holdEnd));
+      out.dx = ux * lerp(150, 0, q); out.dy = uy * lerp(150, 0, q);
+      out.rot = lerp(0.24, 0, q) * sgn;
+      out.curveX = 12 * sgn * (1 - q);
+      out.scaleX = lerp(0.98, 1, q);
+    }
+  } else if (kind === 'hammer') {
+    // 锤：摇锤期整字后仰并左右晃，抛出期前倾，砸地后回正
+    if (t < tl.windupEnd) {
+      p = t / tl.windupEnd; k1 = easeOut(p);
+      out.dx = -ux * 70 * k1; out.dy = -uy * 70 * k1;
+      out.rot = (-0.16 + 0.11 * Math.sin(p * Math.PI * 4)) * sgn * k1;
+      out.curveX = 26 * sgn * Math.sin(p * Math.PI * 4) * k1;
+    } else if (t < tl.throwEnd) {
+      q = easeOut((t - tl.windupEnd) / (tl.throwEnd - tl.windupEnd));
+      out.dx = ux * lerp(-70, 115, q); out.dy = uy * lerp(-70, 115, q);
+      out.rot = lerp(-0.16 * sgn, 0.20 * sgn, q);
+    } else {
+      q = 1 - easeOut((t - tl.throwEnd) / (tl.total - tl.throwEnd));
+      out.dx = ux * 115 * q; out.dy = uy * 115 * q;
+      out.rot = 0.20 * sgn * q;
+    }
+  } else if (kind === 'thrust') {
+    // 矛（定稿）：整字本身明显动作——长蓄力后仰 25°+后移弯曲 → 微颤 → 猛前倾 25°送力抛出 →
+    // 命中保持前倾反震 → 收势回正。
+    if (t < tl.coilStart) return out;
+    if (t < tl.coilEnd) {
+      p = easeOut((t - tl.coilStart) / (tl.coilEnd - tl.coilStart));
+      out.dx = -ux * 110 * p; out.dy = -uy * 110 * p;
+      out.rot = -0.44 * sgn * p;
+      out.curveX = -70 * sgn * p;
+    } else if (t < tl.throwStart) {
+      p = (t - tl.coilEnd) / (tl.holdEnd - tl.coilEnd);
+      out.dx = -ux * 110; out.dy = -uy * 110;
+      out.rot = (-0.44 - 0.03 * Math.sin(p * Math.PI * 4)) * sgn;
+      out.curveX = -70 * sgn;
+    } else if (t < tl.throwEnd) {
+      q = easeOut((t - tl.throwStart) / (tl.throwEnd - tl.throwStart));
+      out.dx = ux * lerp(-110, 130, q); out.dy = uy * lerp(-110, 130, q);
+      out.rot = lerp(-0.44, 0.44, q) * sgn;
+      out.curveX = lerp(-70, 50, q) * sgn;
+    } else if (t < tl.recoverEnd) {
+      p = (t - tl.throwEnd) / (tl.recoverEnd - tl.throwEnd);
+      out.dx = ux * (130 - 10 * Math.sin(p * Math.PI)); out.dy = uy * (130 - 10 * Math.sin(p * Math.PI));
+      out.rot = (0.44 - 0.04 * Math.sin(p * Math.PI)) * sgn;
+      out.curveX = 50 * sgn;
+    } else if (t < tl.regrowEnd) {
+      q = easeOut((t - tl.recoverEnd) / (tl.regrowEnd - tl.recoverEnd));
+      out.dx = ux * 130 * (1 - q); out.dy = uy * 130 * (1 - q);
+      out.rot = 0.44 * sgn * (1 - q);
+      out.curveX = 50 * sgn * (1 - q);
+    }
+  } else if (kind === 'roar') {
+    // 张飞/关平·大喝：字身前震微放大（原版「不附带攻击特效」，靠震圈表达）
+    p = t / tl.total;
+    q = Math.sin(Math.min(1, p * 2.6) * Math.PI) * (1 - p);
+    out.dx = ux * 28 * q; out.dy = uy * 28 * q;
+    out.scaleX = 1 + 0.09 * q; out.scaleY = 1 + 0.09 * q;
+  } else if (kind === 'leapslash') {
+    // 关羽/张翼·跳斩：字身跃起后下劈（dy 向上不超过 220 毫格，源格硬约束再夹紧）
+    if (t < tl.hitAt) {
+      p = easeOut(t / tl.hitAt);
+      out.dy = -210 * Math.sin(p * Math.PI * 0.75);
+      out.scaleY = 1 + 0.06 * p;
+      out.rot = -0.08 * sgn * p;
+    } else {
+      q = 1 - easeOut((t - tl.hitAt) / (tl.total - tl.hitAt));
+      out.dy = -60 * q; out.dx = ux * 65 * q;
+      out.scaleY = 1 + 0.04 * q;
+      out.rot = 0.10 * sgn * q;
+    }
+  }
+  // 源格硬约束：把位移按当前缩放/旋转/弯曲后的字形外接盒夹紧，保证 100% 不越源格
+  var half = animCfg.glyphBox * 500;
+  var cr = Math.cos(out.rot), sr = Math.sin(out.rot);
+  var ex = half * out.scaleX * Math.abs(cr) + half * out.scaleY * Math.abs(sr) + Math.abs(out.curveX) / 2 + 6;
+  var ey = half * out.scaleX * Math.abs(sr) + half * out.scaleY * Math.abs(cr) + 6;
+  var maxDx = Math.max(0, 500 - ex), maxDy = Math.max(0, 500 - ey);
+  if (out.dx > maxDx) out.dx = maxDx; else if (out.dx < -maxDx) out.dx = -maxDx;
+  if (out.dy > maxDy) out.dy = maxDy; else if (out.dy < -maxDy) out.dy = -maxDy;
+  return out;
+}
+
+// 2026-12-26 v3 新技能分镜（13 将主动 + 武器技能）：归 render/v3-skills.js 画，这里只给通用外壳（show / clock / seg）
+var V3_KINDS = {
+  wushuang: 1, baiyi: 1, changqu: 1, kurou: 1, yanren: 1, qiaobian: 1, pojun: 1, huxiao: 1, gongxin: 1, jianyu: 1, lianzhu: 1,
+  tiaoshuai: 1, langhao: 1, swordart: 1, lihua: 1, dugu: 1, firevolley: 1, feiqiang: 1, eagle: 1, firedragon: 1,
+  ricochet: 1, meteor: 1, hutou: 1, gouliao: 1, goldHit: 1, heavy: 1, pierceBack: 1, bladeWave: 1
+};
+// ===== 2026-12-26 v3「出手必达」（77 号文档 3.2；用户评测清单「长武器都能触碰到敌军」） =====
+// 13 将近战普攻统一用 motion = 'v3Reach'：兵器握在武将牌左下（左边「姓」字的手里），出手时本体放大、
+// 细杆伸长，尖端正好停在被打的敌人字前。谁被打、打多少仍由 core/battle.js 判定，这里只管画到哪。
+// 待机兵器长度（毫格）：与 draw.unitTile 常驻兵器一致（0.66 格 × scale 0.88），起手第一帧不跳。
+var V3_IDLE_LEN = 580;
+// 把角度差折到 (-π, π]，角度插值时走最短弧（否则正左方的目标会在 ±π 之间绕远路）
+function v3Wrap(d) {
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d <= -Math.PI) d += Math.PI * 2;
+  return d;
+}
+// 已知握点、朝向、伸出进度和敌人字前的停点，算出武器尾端 / 本体长度 / 细杆长度。
+// 本体 = 夹取(尖端前伸量 × frac, 待机长, 本体上限)；握点到武器尾端那一截由细杆（rod）补。
+// ext = 0 时尖端在"沿当前朝向的待机位置"，ext = 1 时尖端在停点（敌人字前）。
+// 2026-12-27 用户第 3/4 条：延伸不能无限长——尖端最远只能到「射程 + 半格出手」（沿目标方向的真实距离，
+// 不是沿兵种直线串到的最远敌人）。握点在武将卡左下，与规则层「单位中心 + REACH」同口径。
+// 2026-12-27 用户第 3/4 条：延伸不能超过攻击范围——尖端到武将牌心的距离不得超过「射程 + 半格」。
+// 给一条从握点出发、角度 ang、想伸到长度 r 的射线，若端点在牌心圆 (cx0,cy0,maxDist) 之外，就沿该射线收回到圆上。
+function v3ClampRay(hx, hy, ang, r, cx0, cy0, maxDist) {
+  var ux = Math.cos(ang), uy = Math.sin(ang), ox = hx - cx0, oy = hy - cy0;
+  var ex = ox + ux * r, ey = oy + uy * r;
+  if (ex * ex + ey * ey <= maxDist * maxDist) return r;
+  var b = ox * ux + oy * uy, c = ox * ox + oy * oy - maxDist * maxDist, disc = b * b - c;
+  if (disc < 0) return Math.max(0, -b);
+  return Math.max(0, -b + Math.sqrt(disc));
+}
+function v3Weapon(hx, hy, ang, ext, tipX, tipY, maxBody, frac) {
+  var ux = Math.cos(ang), uy = Math.sin(ang);
+  var ix = hx + ux * V3_IDLE_LEN, iy = hy + uy * V3_IDLE_LEN;
+  var tx = ix + (tipX - ix) * ext, ty = iy + (tipY - iy) * ext;
+  var along = (tx - hx) * ux + (ty - hy) * uy;
+  if (along < 1) along = 1;
+  var body = Math.min(maxBody, Math.max(V3_IDLE_LEN, along * frac));
+  var x = tx - ux * body, y = ty - uy * body;
+  var rod = Math.sqrt((x - hx) * (x - hx) + (y - hy) * (y - hy));
+  return { x: x, y: y, ang: ang, len: body, rod: rod > 70 ? rod : 0, reach: along };
+}
+// 横扫一线的命中顺序：优先用规则层/画面层给出的 anim.order（与 core/battle.js 的 sweepOrder 同一规则），
+// 没有时按离牌心由近到远排。返回 { ord: 下标按命中先后, n }。
+function v3SweepPts(anim, cell) {
+  var pts = anim.targets, n = pts ? pts.length : 0, has = !!(anim.order && anim.order.length === n), ord = [], i;
+  for (i = 0; i < n; i++) ord.push(has ? anim.order[i] : i);
+  if (!has && n > 1) {
+    ord.sort(function (a, b) {
+      var ax = pts[a][0] - cell.x, ay = pts[a][1] - cell.y, bx = pts[b][0] - cell.x, by = pts[b][1] - cell.y;
+      return (ax * ax + ay * ay) - (bx * bx + by * by);
+    });
+  }
+  return { ord: ord, n: n };
+}
+// v3 近战兵器的本体长度上限（毫格）：按这次装备武器的类别；类别未知时退回武将默认武器的类别。
+function v3BodyCap(anim, ha) {
+  var caps = B.v3Body || { jian: 1900, qiang: 1700, mao: 2700, chui: 1900, dao: 1900 };
+  var cls = anim && anim.cls && caps[anim.cls] ? anim.cls : (ha && ha.cls && caps[ha.cls] ? ha.cls : 'jian');
+  return caps[cls];
+}
+
+// 各模型长度硬上限（毫格）
+function maxLenOf(kind, anim) {
+  var big = !!(anim && anim.big), ha;
+  if (kind === 'morphSlash') return 0;
+  if (kind === 'bowWarp') return Math.min(550, 520 * (big ? B.bigScale : 1));
+  if (kind === 'muArrow') return B.weaponMax;
+  if (kind === 'attachedLine') return 0;   // 线长=锚点到目标距离，只受目标距离约束
+  if (kind === 'hammer') return B.hammerMax;
+  if (kind === 'thrust') return B.thrustMax;
+  if (kind === 'nuLight') return 460;   // 轻弩短硬箭 0.46 格（设计稿 80 号）
+  if (kind === 'nuHeavy') return 560;   // 重弩前端削尖木桩 0.56 格
+  if (kind === 'seed') return B.heroMax * (big ? B.bigScale : 1);
+  ha = heroAtkOf(kind);
+  if (ha) {
+    // 2026-12-23 v0.6.21 逐将普攻：弓系箭矢 ≤0.56 格，其余专属神兵 ≤1.00 格（big 1.10 格）
+    // 2026-12-24 张飞专项：丈八蛇矛会伸长直刺首个敌人（最长按到目标距离，封顶 3.2 格）
+    // 2026-12-26 v3「出手必达」：13 将近战兵器本体上限按兵器类别（戟 2.7 格、剑/锤/刀 1.9 格、枪 1.7 格），不够的由细杆补
+    if (ha.motion === 'v3Reach') return v3BodyCap(anim, ha);
+    if (ha.motion === 'zhanbaThrust') return 3200;
+    // 2026-12-24 赵云专项：枪兵同款射程 2000 + 半格 REACH；枪尖最多伸约 2.02 格（命中帧不按目标回拉）
+    if (ha.motion === 'rapidThrust') return 2020;
+    // 2026-12-24 马超专项：沿用最初版赵云普攻“绕卡旋转 + 巨型贯穿光束”，按枪兵射程 2 格 + 半格 REACH 取 2.02 格
+    if (ha.motion === 'spinBeam') return 2020;
+    // 2026-12-24 关羽专项：绕卡旋转刀扫半径 1.48 格（按已确认预览），其余武将仍守 1.00 格
+    if (ha.motion === 'spinSweep' && anim && anim.heroId === 'guanyu') return 1480;
+    if (ha.motion === 'bow') return Math.min(560, 540 * (big ? B.bigScale : 1));
+    return B.heroMax * (big ? B.bigScale : 1);
+  }
+  return 0;
+}
+
+// 统一过 bounds：长度上限 + 命中淡出期尖端不越过目标格中心（沿飞行方向回拉）。
+function clampShot(anim, s) {
+  var maxLen = maxLenOf(anim.kind, anim);
+  if (maxLen && s.len > maxLen) s.len = maxLen;
+  if (anim.kind === 'morphSlash' && s.r > 550) { s.r = 550; s.len = s.r * 2; }
+  // 2026-12-24：zySlash 是固定朝左的剑击，不是朝目标飞行的飞行物；目标在左/右/上/下都不能按目标回拉剑柄，
+  // 否则命中帧会把整把剑沿剑身方向平移、把剑柄拉进自己字卡里（看起来又变成砍自己）。
+  var hAtk = heroAtkOf(anim.kind);
+  // 2026-12-26 v3「出手必达」自己管长度：本体不超过兵器上限，尖端停在敌人字前 0.22 格，不再按 1 格上限回拉
+  if (hAtk && hAtk.motion === 'v3Reach') return s;
+  if (hAtk && (hAtk.motion === 'zySlash' || hAtk.motion === 'zhanbaThrust' || hAtk.motion === 'rapidThrust' || hAtk.motion === 'spinBeam')) return s;
+  if (B.hitClamp && (s.phase === 'hit' || s.phase === 'impact')) {
+    var cos = Math.cos(s.ang), sin = Math.sin(s.ang);
+    var tipX = s.x + cos * s.len * TIP, tipY = s.y + sin * s.len * TIP;
+    var ex = (tipX - anim.x2) * cos + (tipY - anim.y2) * sin;
+    if (ex > 0) { s.x -= cos * ex; s.y -= sin * ex; }
+  }
+  return s;
+}
+
+// ===== 2026-12-25 马超·漫天长矛「金枪平行斜列」布阵（与用户确认的设计图逐帧同式） =====
+// 只做表现层落点预排：主矛 1 支/敌军，精确钉在敌军格心（前 topN 名大金枪，其余中金枪）；
+// 其余为伴飞枪，按飞行方向垂直投影强制错开 ≥290 毫格（0.29 格），同向平行、互不交叉叠成一坨。
+// 纯函数：同一 pts/count/topN 每次结果完全一致。
+var SKY_SPEAR_ANG = Math.atan2(1.36, -0.95);
+function skySpearLayout(pts, count, topN) {
+  var n = pts.length, i, j, ok, cand, guard, cp, d, shift;
+  var ang = SKY_SPEAR_ANG;
+  var ux = Math.cos(ang), uy = Math.sin(ang);
+  var nx = -uy, ny = ux;
+  function proj(pt) { return pt.x * nx + pt.y * ny; }
+  var list = [];
+  var escorts = Math.max(0, count - n);
+  if (n === 0) {
+    list.push({ x: 0, y: 0, big: true, tier: 2, main: true });
+  } else {
+    for (i = 0; i < n; i++) {
+      list.push({ x: pts[i][0], y: pts[i][1], big: i < topN, tier: i < topN ? 2 : 1, main: true });
+    }
+    for (i = 0; i < escorts; i++) {
+      var ai = (i * 5) % n;
+      var e = list[ai]; // 前 n 项是主矛，坐标就是敌军格心
+      var slot = Math.floor(i / n) + 1, side = (i % 2 === 0) ? 1 : -1;
+      var off = side * (0.45 + slot * 0.28) * 1000;
+      cand = { x: e.x + nx * off, y: e.y + ny * off, big: false, tier: 0, main: false };
+      guard = 0;
+      while (guard++ < 80) {
+        ok = true;
+        cp = proj(cand);
+        for (j = 0; j < list.length; j++) {
+          d = proj(list[j]) - cp;
+          if (Math.abs(d) < 290) {
+            shift = (d >= 0 ? -1 : 1) * (290 - Math.abs(d) + 8);
+            cand.x += nx * shift; cand.y += ny * shift;
+            ok = false; break;
+          }
+        }
+        if (ok) break;
+      }
+      list.push(cand);
+    }
+  }
+  for (i = 0; i < list.length; i++) {
+    list[i].ang = ang;
+    list[i].delay = list[i].main ? (list[i].big ? 0 : 14) : (i % 6) * 12;
+    list[i].backDist = 2550 + (i % 4) * 220;
+    list[i].len = list[i].big ? 1080 : (list[i].tier === 1 ? 920 : 740);
+  }
+  return list;
+}
+
+// 2026-12-27 弩兵动作状态（与 80 号设计 HTML 的 lightState/heavyState 逐式一致；纯函数）。
+// 设计稿以 CELL=60px 计，这里 shift/recoil 换算成毫格（1 格=1000），绘制层再按 cellPx/1000 换回像素。
+//   mix   上下分片进度：0=整字，1=只留上半「奴」（由轻弩/弩车层代替下半「弓」）
+//   pull  弦/绞盘拉满程度 0..1
+//   recoil 后坐量（毫格，正数=沿射击反方向）
+//   shift  字身沿反方向压/送的偏移（毫格，正数=后压）
+//   wheel  绞盘转角（弧度）
+var NU_PX_MC = 1000 / 60;
+function nuState(kind, t) {
+  var mix = 0, pull = 0, recoil = 0, shift = 0, wheel = 0, phase = 'idle', px = NU_PX_MC;
+  if (kind === 'nuLight') {
+    if (t >= 80 && t < 180) mix = easeOut((t - 80) / 100);
+    else if (t >= 180 && t < 760) mix = 1;
+    else if (t >= 760 && t < 860) mix = 1 - (t - 760) / 100;
+    if (t > 80 && t < 360) pull = easeInOut((t - 80) / 280);
+    else if (t >= 360 && t < 380) pull = 1;
+    else if (t >= 380 && t < 405) pull = 1 - easeIn((t - 380) / 25);
+    if (t > 380 && t < 400) recoil = 6 * easeOut((t - 380) / 20);
+    else if (t >= 400 && t < 620) recoil = 6 * (1 - easeOut((t - 400) / 220));
+    if (t > 80 && t < 380) {
+      shift = 7 * easeInOut((t - 80) / 300);
+      if (t > 320) shift += Math.sin((t - 320) / 60 * Math.PI * 2) * 1.0;
+    } else if (t >= 380 && t < 430) shift = 7 - 10 * ((t - 380) / 50);
+    else if (t >= 430 && t < 760) shift = -3 + 3 * easeOut((t - 430) / 260);
+    if (t < 80) phase = 'idle';
+    else if (t < 380) phase = 'load';
+    else if (t < 580) phase = 'fly';
+    else if (t < 670) phase = 'hit';
+    else phase = 'settle';
+  } else { // nuHeavy
+    if (t >= 80 && t < 200) mix = easeOut((t - 80) / 120);
+    else if (t >= 200 && t < 860) mix = 1;
+    else if (t >= 860 && t < 1000) mix = 1 - (t - 860) / 140;
+    if (t > 80 && t < 440) {
+      pull = easeInOut((t - 80) / 360);
+      // 绞盘棘轮：两段极小的停顿感
+      if (pull > 0.34 && pull < 0.40) pull = 0.34 + (pull - 0.34) * 0.35;
+      if (pull > 0.68 && pull < 0.74) pull = 0.68 + (pull - 0.68) * 0.35;
+    } else if (t >= 440 && t < 480) pull = 1 - easeIn((t - 440) / 40);
+    wheel = pull * 2.5 * Math.PI * 2;
+    if (t > 440 && t < 465) recoil = 16 * easeOut((t - 440) / 25);
+    else if (t >= 465 && t < 820) recoil = 16 * (1 - easeOut((t - 465) / 355));
+    if (t > 80 && t < 440) {
+      shift = 12 * easeInOut((t - 80) / 360);
+      if (t > 385) shift += Math.sin((t - 385) / 55 * Math.PI * 2) * 1.5;
+    } else if (t >= 440 && t < 500) shift = 12 - 16 * ((t - 440) / 60);
+    else if (t >= 500 && t < 800) shift = -4 + 4 * easeOut((t - 500) / 300);
+    if (t < 80) phase = 'idle';
+    else if (t < 440) phase = 'load';
+    else if (t < 480) phase = 'release';
+    else if (t < 740) phase = 'fly';
+    else phase = 'settle';
+  }
+  return { mix: clamp01(mix), pull: clamp01(pull), recoil: recoil * px, shift: shift * px, wheel: wheel, phase: phase };
+}
+
+// 飞笔层：返回当前位置/角度/长度/透明度等。x,y 为武器尾端（沿 ang 方向伸向 +x），单位与棋盘 x1/y1 相同（每格 1000）。
+function evalShot(anim, t) {
+  var kind = anim.kind, tl = timelineOf(kind), out;
+  var x1 = anim.x1, y1 = anim.y1, x2 = anim.x2, y2 = anim.y2;
+  var dx = x2 - x1, dy = y2 - y1, dist = Math.sqrt(dx * dx + dy * dy) || 1;
+  var ang = Math.atan2(dy, dx), cos = Math.cos(ang), sin = Math.sin(ang);
+  var big = !!anim.big, gs = glyphState(anim, t), len, p, pe, from, to, cell, avail, maxLen;
+  out = {
+    show: false, phase: 'idle', p: 0, x: x1, y: y1, ang: ang, len: 0,
+    alpha: 1, scale: 1, warp: gs.warp, bend: gs.bend, coil: gs.coil,
+    hideWeapon: gs.hideWeapon, regrow: gs.regrow, impact: 0, r: 0, slash: 0, isGlyph: true
+  };
+  if (!tl || t < 0) return out;
+  if (t >= tl.total) { out.phase = 'done'; return out; }
+
+  // 2026-12-27 弩兵（80 号设计 HTML 严格对齐）：
+  //   轻弩：380-580ms 短直箭从格心前 0.44 格直线飞向目标（不抛物线，箭头只朝初始方向）；
+  //   重弩：480ms 起木桩从 0.50 格起每 50ms 前进 1 格（560/610/660ms 正好到第 2/3/4 格），740ms 后 100ms 淡出，
+  //         飞到 5.6 格（越过第 3 人后）不再画。弩身/弩车本体由 draw.js 的 nuTile 在字格层画，不在这里。
+  if (kind === 'nuLight' || kind === 'nuHeavy') {
+    cell = sourceCell(anim);
+    var nuAng = (typeof anim.dirAng === 'number') ? anim.dirAng : ang;
+    var nuUx = Math.cos(nuAng), nuUy = Math.sin(nuAng), nuSt = nuState(kind, t);
+    out.phase = nuSt.phase;
+    out.show = false;
+    if (kind === 'nuLight') {
+      if (t >= 380 && t < tl.hitAt) {
+        p = clamp01((t - 380) / (tl.hitAt - 380));
+        var nuSx = cell.x + nuUx * 440, nuSy = cell.y + nuUy * 440;
+        var nuTipX = nuSx + (x2 - nuSx) * p, nuTipY = nuSy + (y2 - nuSy) * p;
+        out.show = true; out.p = p; out.ang = nuAng;
+        out.x = nuTipX - nuUx * 460; out.y = nuTipY - nuUy * 460;
+        out.len = 460; out.alpha = 1;
+      }
+      return out;
+    }
+    if (t >= 480) {
+      var nuCells = 0.50 + (t - 480) / 50;
+      var nuAlpha = t > 740 ? Math.max(0, 1 - (t - 740) / 100) : 1;
+      if (nuAlpha > 0 && nuCells < 5.6) {
+        var nuTipHX = cell.x + nuUx * (nuCells * 1000), nuTipHY = cell.y + nuUy * (nuCells * 1000);
+        out.show = true; out.ang = nuAng; out.alpha = nuAlpha;
+        out.p = clamp01((t - 480) / 260);
+        out.x = nuTipHX - nuUx * 560; out.y = nuTipHY - nuUy * 560;
+        out.len = 560;
+      }
+    }
+    return out;
+  }
+
+  // 2026-12-23 v0.6.21 逐将普攻（kind = 'ha_' + 武将 id）：10 种动作族，兵器从卡片右缘神兵位出手。
+  // 全部纯几何：首尾静止、长度不超 bounds（弓 ≤0.56 格，其它 ≤1.00 格，big ≤1.10 格）。
+  var HA = heroAtkOf(kind);
+  if (HA) {
+    var hm = HA.motion, hh = tl.hitAt, hTot = tl.total;
+    var hSgn = Math.cos(ang) < 0 ? -1 : 1;
+    var holdEndH, windEndH, tipHx, tipHy, qH, exEndH, blHoldH, spEndH, backH;
+    maxLen = maxLenOf(kind, anim);
+    cell = sourceCell(anim);
+    out.show = true; out.p = clamp01(t / hh); out.alpha = 1; out.scale = 1;
+    out.x = x1; out.y = y1; out.ang = ang; out.len = maxLen;
+    if (hm === 'bow') {
+      // 弓（黄祖/马忠等，黄忠另有 drawHuangzhongAttack）：90ms 待机 → 280ms 拉弓 → 320ms 撒放 → 飞箭 → hitAt 命中 → 收势
+      // 2026-12-27：弦心/箭起点改用 look 的持弓手位 heroHandOf（卡左缘），不再用两字牌正中间
+      var hand = heroHandOf(anim);
+      var hdx = x2 - hand.x, hdy = y2 - hand.y, hAng = Math.atan2(hdy, hdx);
+      var hCos = Math.cos(hAng), hSin = Math.sin(hAng);
+      out.ang = hAng;
+      if (t < 280) { out.phase = t < 90 ? 'idle' : 'pull'; out.show = false; return out; }
+      if (t < 320) { out.phase = 'release'; out.show = false; return out; }
+      if (t < hh) {
+        p = easeOut((t - 320) / (hh - 320));
+        out.phase = 'fly'; out.show = true; out.p = p;
+        from = { x: hand.x + hCos * 150, y: hand.y + hSin * 150 };
+        to = { x: x2 - hCos * maxLen * TIP, y: y2 - hSin * maxLen * TIP };
+        out.x = lerp(from.x, to.x, p); out.y = lerp(from.y, to.y, p);
+        out.ang = hAng; out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < hh + 90) {
+        p = clamp01((t - hh) / 90);
+        out.phase = 'hit'; out.show = true; out.p = p;
+        out.x = x2 - hCos * maxLen * TIP; out.y = y2 - hSin * maxLen * TIP;
+        out.ang = hAng; out.len = maxLen; out.alpha = 1 - 0.55 * p;
+        return clampShot(anim, out);
+      }
+      out.phase = 'settle'; out.show = false;
+      return out;
+    }
+    if (hm === 'v3Reach') {
+      // 2026-12-26 v3「出手必达」：兵器从牌左下角的握点起手（卡左 0.22 格、卡顶下 0.58 格，和待机兵器同一位置），
+      // 转向目标并伸长，尖端停在敌人字心往回收 0.22 格处；本体最多伸到该类兵器上限，不够的由细杆补。
+      // 敌人在牌的右半边时兵器换到右手（整段动作镜像），否则要横穿自己的名字才够得到。
+      //   pose（config/anim.js heroAtk）：thrust 枪·直刺 / smash 锤·抡砸 / slash 剑·斜劈 / coil 剑·回卷直刺 / sweep 戟·横扫一线。
+      //   阶段：windup 蓄力 → thrust 伸出（到 hitAt）→ hold 顶住（hitAt + 100ms）→ retract 收回；全部按 hitAt 等比缩放。
+      var vExt = anim.ext || 1, vDir = anim.dir || 0, vPose = HA.pose || 'thrust', vFrac = 0.7;
+      var vSide = x2 >= cell.x ? 1 : -1;
+      var vHx = cell.x + vSide * ((vDir === 1 ? 500 : vExt * 500) - 220);
+      var vHy = vDir === 1 ? cell.y - vExt * 500 + vExt * 580 : cell.y + 80;
+      var vA0 = vSide < 0 ? Math.PI - 0.35 : 0.35;
+      var vDA = v3Wrap(Math.atan2(y2 - vHy, x2 - vHx) - vA0), vAng = vA0 + vDA;
+      var vDist = Math.sqrt((x2 - vHx) * (x2 - vHx) + (y2 - vHy) * (y2 - vHy));
+      var vInset = Math.min(220, vDist * 0.25);
+      // 射程硬上限：尖端到牌心不超过「射程 + 半格」（枪/戟 2000+500=2500，剑/锤/刀 1000+500=1500），
+      // 敌人再远也只能停到牌心圆边上，武器不会越出攻击范围圈。
+      var vMaxRay = (HA.cls === 'mao' || HA.cls === 'qiang') ? 2500 : 1500;
+      var vTipR = v3ClampRay(vHx, vHy, vAng, Math.max(0, vDist - vInset), cell.x, cell.y, vMaxRay);
+      var vTipX = vHx + Math.cos(vAng) * vTipR, vTipY = vHy + Math.sin(vAng) * vTipR;
+      var vHold = Math.min(hh + 100, hTot - 40), vA, vB, vUp, vP, vQ, vPull = 0, vExtP = 0, vRotP = 1, vAngC = vAng, vW;
+      var vS, vAb = 0, vEb = 0, vAc, vA2, vB2, vC2, vD2, vD, vBw, vWE;
+      var vSw, vN, vO, vK, vPx, vPy, vDdx, vDdy, vDd, vAa, vIns, vStg, vTimes, vAngs, vRads, vTips, vDirS, vAStart, vAEnd, vTLast, vR;
+      out.handX = vHx; out.handY = vHy; out.rod = 0; out.reach = 0;
+      if (vPose === 'thrust' || (vPose === 'sweep' && !(anim.targets && anim.targets.length > 1))) {
+        // 枪·直刺：握点沿待机反方向后坐 0.09 格（到 32% 命中时刻最远）→ 转向目标并伸长（到 hitAt）→ 顶住 100ms → 收回
+        vFrac = 0.7;
+        vA = Math.max(1, Math.round(hh * 0.32)); vB = Math.max(vA + 1, Math.round(hh * 0.59));
+        if (t < vA) {
+          vP = easeOut(t / vA); vPull = vP; vRotP = 0.35 * vP; vExtP = 0; out.phase = 'windup';
+        } else if (t < vB) {
+          vPull = 1 - easeIn((t - vA) / (vB - vA)); vRotP = 0.35 + 0.65 * easeOut((t - vA) / (vB - vA));
+          vExtP = easeOut((t - vA) / (hh - vA)); out.phase = 'thrust';
+        } else if (t < hh) {
+          vExtP = easeOut((t - vA) / (hh - vA)); out.phase = 'thrust';
+        } else if (t < vHold) {
+          vExtP = 1 - 0.05 * Math.sin((t - hh) / (vHold - hh) * Math.PI); out.phase = 'hold';
+        } else {
+          vP = easeInOut((t - vHold) / (hTot - vHold)); vRotP = 1 - vP; vExtP = 1 - vP; out.phase = 'retract';
+        }
+        vAngC = vA0 + vDA * vRotP;
+      } else if (vPose === 'smash') {
+        // 锤·抡砸：举过脑后（到 56% 命中时刻）→ 加速抡下（到 hitAt）→ 贴着敌人顶 100ms → 提回
+        vFrac = 0.8;
+        vUp = vAng - vSide * 2.3; vA = Math.max(1, Math.round(hh * 0.56)); vB = Math.max(vA + 1, Math.round(hh * 0.6));
+        if (t < vA) {
+          vP = easeInOut(t / vA); vAngC = lerp(vA0, vUp, vP); vPull = Math.sin(vP * Math.PI) * 0.6; vExtP = 0; out.phase = 'windup';
+        } else if (t < hh) {
+          vP = easeIn((t - vA) / (hh - vA)); vAngC = lerp(vUp, vAng, vP); vExtP = easeIn((t - vB) / (hh - vB)); out.phase = 'thrust'; out.aFrom = vUp;
+        } else if (t < vHold) {
+          vAngC = vAng; vExtP = 1 - 0.04 * Math.sin((t - hh) / (vHold - hh) * Math.PI); out.phase = 'hold';
+        } else {
+          vP = easeInOut((t - vHold) / (hTot - vHold)); vAngC = lerp(vAng, vA0, vP); vExtP = 1 - vP; out.phase = 'retract';
+        }
+      } else if (vPose === 'slash') {
+        // 剑·斜劈：举到目标方向上方 1 弧度（到 36% 命中时刻）→ 斜劈，尖端贴着敌人字扫过（命中 hitAt）→ 顺势收回
+        vFrac = 0.8;
+        vA = Math.max(1, Math.round(hh * 0.36)); vB = Math.max(vA + 1, Math.round(hh * 1.04));
+        if (t < vA) {
+          vP = easeOut(t / vA); vAngC = lerp(vA0, vAng - 1.0, vP); vPull = 0.4 * Math.sin(vP * Math.PI); vExtP = 0; out.phase = 'windup';
+        } else if (t < vB) {
+          vQ = (t - vA) / (vB - vA);
+          vAngC = lerp(vAng - 1.0, vAng + 0.35, easeOut(vQ));
+          vExtP = vQ < 0.58 ? easeOut(vQ / 0.58) : (vQ < 0.95 ? 1 : 1 - easeIn((vQ - 0.95) / 0.05));
+          out.phase = 'thrust'; out.aFrom = vAng - 1.0;
+        } else {
+          vP = easeInOut((t - vB) / (hTot - vB)); vAngC = lerp(vAng + 0.35, vA0, vP); vExtP = 0; out.phase = 'retract';
+        }
+      } else if (vPose === 'coil') {
+        // 剑·回卷直刺（马谡，同原版张飞的回卷分镜）：收到身后并略缩（到 55% 命中时刻）→ 直刺（到 hitAt）→ 顶 60ms → 收
+        vFrac = 0.75;
+        vUp = vA0 - vSide * 1.55; vHold = Math.min(hh + 60, hTot - 40); vA = Math.max(1, Math.round(hh * 0.55));
+        if (t < vA) {
+          vP = easeInOut(t / vA); vAngC = lerp(vA0, vUp, vP); vPull = Math.sin(vP * Math.PI) * 0.5; vExtP = 0; out.phase = 'windup';
+          out.scale = 1 - 0.3 * Math.sin(vP * Math.PI);
+        } else if (t < hh) {
+          vQ = easeOut((t - vA) / (hh - vA)); vAngC = lerp(vUp, vAng, vQ); vExtP = vQ; out.phase = 'thrust'; out.aFrom = vUp;
+        } else if (t < vHold) {
+          vAngC = vAng; vExtP = 1 - 0.05 * Math.sin((t - hh) / (vHold - hh) * Math.PI); out.phase = 'hold';
+        } else {
+          vP = easeInOut((t - vHold) / (hTot - vHold)); vAngC = lerp(vAng, vA0, vP); vExtP = 1 - vP; out.phase = 'retract';
+        }
+      } else {
+        // 戟·横扫一线（吕布）：一次出手按"离武将由近到远"依次扫到每个敌人，第 k 个在 hitAt + k×stagger 被扫到；
+        // 从第一个敌人外侧 0.22 弧度起扫，扫到最后一个敌人外侧收招。命中顺序与 core/battle.js 的 sweepOrder 一致。
+        vFrac = 0.6;
+        vSw = v3SweepPts(anim, cell); vN = vSw.n; vO = vSw.ord;
+        vStg = Math.min(HA.stagger || 150, (hTot - 200 - hh) / Math.max(1, vN - 1));
+        vTimes = []; vAngs = []; vRads = []; vTips = [];
+        for (vK = 0; vK < vN; vK++) {
+          vPx = anim.targets[vO[vK]][0]; vPy = anim.targets[vO[vK]][1];
+          vDdx = vPx - vHx; vDdy = vPy - vHy; vDd = Math.sqrt(vDdx * vDdx + vDdy * vDdy);
+          vAa = Math.atan2(vDdy, vDdx);
+          vAa = vK === 0 ? vA0 + v3Wrap(vAa - vA0) : vAngs[vK - 1] + v3Wrap(vAa - vAngs[vK - 1]);
+          vIns = Math.min(220, vDd * 0.25);
+          // 横扫的刃口同样不越过 2 格射程 + 半格（以牌心为圆心）
+          vR = v3ClampRay(vHx, vHy, vAa, vDd - vIns, cell.x, cell.y, 2500);
+          vRads.push(vR);
+          vAngs.push(vAa); vTimes.push(hh + vK * vStg);
+        }
+        vDirS = vN > 1 && vAngs[1] < vAngs[0] ? -1 : 1;
+        vAStart = vAngs[0] - vDirS * 0.22; vAEnd = vAngs[vN - 1] + vDirS * 0.22;
+        vTLast = vTimes[vN - 1]; vWE = Math.max(1, Math.min(Math.round(hh * 0.6), hh - 1));
+        if (t < vWE) {
+          vP = easeInOut(t / vWE); vAngC = lerp(vA0, vAStart, vP); vR = lerp(V3_IDLE_LEN, vRads[0], vP); out.phase = 'windup';
+        } else if (t < hh) {
+          vP = easeOut((t - vWE) / (hh - vWE)); vAngC = lerp(vAStart, vAngs[0], vP); vR = vRads[0]; out.phase = 'thrust'; out.aFrom = vAStart;
+        } else if (t < vTLast) {
+          vK = 0;
+          while (vK < vN - 2 && t >= vTimes[vK + 1]) vK++;
+          vP = (t - vTimes[vK]) / Math.max(1, vTimes[vK + 1] - vTimes[vK]);
+          vAngC = lerp(vAngs[vK], vAngs[vK + 1], vP); vR = lerp(vRads[vK], vRads[vK + 1], vP); out.phase = 'thrust'; out.aFrom = vAStart;
+        } else if (t < vTLast + 70) {
+          vP = easeOut((t - vTLast) / 70); vAngC = lerp(vAngs[vN - 1], vAEnd, vP); vR = vRads[vN - 1]; out.phase = 'hold';
+        } else {
+          vP = easeInOut((t - vTLast - 70) / (hTot - vTLast - 70)); vAngC = lerp(vAEnd, vA0, vP); vR = lerp(vRads[vN - 1], V3_IDLE_LEN, vP); out.phase = 'retract';
+        }
+        vExtP = 1; vTipX = vHx + Math.cos(vAngC) * vR; vTipY = vHy + Math.sin(vAngC) * vR;
+      }
+      vW = v3Weapon(vHx - Math.cos(vA0) * 90 * vPull, vHy - Math.sin(vA0) * 90 * vPull, vAngC, vExtP, vTipX, vTipY, maxLen, vFrac);
+      out.show = true; out.p = clamp01(t / hh); out.alpha = 1;
+      out.x = vW.x; out.y = vW.y; out.ang = vW.ang; out.len = vW.len; out.rod = vW.rod; out.reach = vW.reach;
+      out.slash = (out.phase === 'thrust' || out.phase === 'hold') ? 1 : 0;
+      if (HA.dual && vPose === 'slash') {
+        // 吕蒙·双股剑：第二把剑比第一把晚 60ms 从身后抽出，反向上撩，与第一把交叉成 X 后淡出（握点垂直错开 0.13 格）
+        vK = hh / 250;
+        vS = t - Math.round(60 * vK);
+        if (vS > 0) {
+          vA2 = Math.max(1, Math.round(70 * vK)); vB2 = Math.max(vA2 + 1, Math.round(240 * vK));
+          vC2 = Math.max(vB2 + 1, Math.round(330 * vK)); vD2 = Math.max(vC2 + 1, Math.round(530 * vK));
+          vAb = Math.min(1, vS / Math.max(1, Math.round(60 * vK))) * (vS < vC2 ? 1 : 1 - easeInOut((vS - vC2) / (vD2 - vC2)));
+          if (vS < vA2) {
+            vAc = lerp(vAng + 1.25, vAng + 1.0, easeOut(vS / vA2)); vEb = 0;
+          } else if (vS < vB2) {
+            vQ = (vS - vA2) / (vB2 - vA2);
+            vAc = lerp(vAng + 1.0, vAng - 0.35, easeOut(vQ));
+            vEb = vQ < 0.58 ? easeOut(vQ / 0.58) : (vQ < 0.95 ? 1 : 1 - easeIn((vQ - 0.95) / 0.05));
+          } else {
+            vP = easeInOut((vS - vB2) / (vD2 - vB2)); vAc = lerp(vAng - 0.35, vA0 + vSide * 0.5, vP); vEb = 0;
+          }
+          vD = v3Weapon(vHx, vHy, vAc, vEb, vTipX, vTipY, maxLen, vFrac);
+          vBw = { x: vD.x - Math.sin(vD.ang) * 130, y: vD.y + Math.cos(vD.ang) * 130, ang: vD.ang, len: vD.len, alpha: vAb };
+          if (vAb > 0.01) out.dual = vBw;
+        }
+      }
+      return clampShot(anim, out);
+    }
+    if (hm === 'zySlash') {
+      // 2026-12-24 用户最终裁定（对照原版张翼）：剑始终在武将卡片的左侧，剑柄靠在卡片左缘
+      // （略微内缩，视觉上像握在刘备手里），剑身向左外方上举→斜劈；所有武将的兵器都向左边攻击。
+      // 旧问题：剑柄在左缘、剑尖却按目标角度伸向右上方，结果剑身横穿自己的字卡（像砍自己）。
+      // 现在角度也固定在左侧：左上举→左下斜劈，剑身永远在卡外左侧，不再指向自己字卡。
+      // 0–110ms 亮剑、110–210ms 上举蓄势、210–hitAt 斜劈、hitAt 后收势淡出。
+      // 2026-12-26 v3：吕蒙/黄盖的命中时刻是 250ms（原来是 300ms），阶段分界按 hitAt 等比缩放
+      // （300ms 时仍是 110 / 210，刘备、张翼的画面逐毫秒不变；250ms 时是 92 / 175）。
+      var zSide = -1, zGrowEnd = Math.round(hh * 0.3667), zWindEnd = Math.round(hh * 0.7);
+      var zHx = cell.x - 940, zHy = cell.y - 40;
+      var zUp = Math.PI + 0.62;        // 左上方举
+      var zHit = Math.PI - 0.16;       // 向左下斜劈
+      if (t < zGrowEnd) {
+        p = easeOut(t / zGrowEnd);
+        out.phase = 'grow'; out.show = true; out.p = p;
+        out.x = zHx; out.y = zHy; out.ang = zUp; out.startAng = zUp;
+        out.len = lerp(260, maxLen, p); out.alpha = 0.95; out.slash = 0;
+        return clampShot(anim, out);
+      }
+      if (t < zWindEnd) {
+        p = easeOut((t - zGrowEnd) / (zWindEnd - zGrowEnd));
+        out.phase = 'windup'; out.show = true; out.p = p;
+        out.x = zHx - 20 * zSide * p; out.y = zHy + 10 * p;
+        out.ang = lerp(zUp, zUp + 0.20, p); out.startAng = zUp;
+        out.len = maxLen; out.alpha = 1; out.slash = 0;
+        return clampShot(anim, out);
+      }
+      if (t < hh) {
+        p = easeIn((t - zWindEnd) / (hh - zWindEnd));
+        out.phase = 'slash'; out.show = true; out.p = p; out.slash = p;
+        out.x = zHx + 60 * zSide * p; out.y = zHy - 40 * p;
+        out.ang = lerp(zUp + 0.20, zHit, p); out.startAng = zUp;
+        out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < hh + 130) {
+        p = clamp01((t - hh) / 130);
+        out.phase = 'hit'; out.show = true; out.p = p; out.slash = 1;
+        out.x = zHx + 60 * zSide; out.y = zHy - 40; out.ang = zHit; out.startAng = zUp;
+        out.len = maxLen; out.alpha = 1 - 0.25 * p;
+        return clampShot(anim, out);
+      }
+      p = clamp01((t - hh - 130) / (hTot - hh - 130));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p;
+      out.x = zHx + zSide * lerp(60, 30, p); out.y = lerp(zHy - 40, zHy + 20, p);
+      out.ang = zHit; out.startAng = zUp;
+      out.len = maxLen * (1 - 0.3 * p); out.alpha = 0.7 * (1 - p); out.slash = 1;
+      return clampShot(anim, out);
+    }
+    if (hm === 'swordQi') {
+      // 2026-12-23 三次修订：按原版张翼一手帧重做。
+      // 原版：金色长剑从卡片「朝向目标那一侧」的边缘长出，剑身先上举/后仰，
+      // 随后向下斜劈，剑尖扫过目标，并拖出一道金色龙形剑气；卡片和名字全程不动。
+      // 因此这里按目标方向选择卡片左/右边缘作为握柄，剑身留在卡边，不飞到目标。
+      var side = -1; // 铁律：兵器始终在武将左侧
+      var ax = x1 + side * 1000;
+      var ay = y1;
+      var tAng = Math.atan2(y2 - ay, x2 - ax);
+      var startAng = -Math.PI / 2 + 0.42 * side;
+      var backAng = startAng - 0.12 * side;
+      var followAng = tAng + 0.18 * side;
+      if (t < 130) {
+        p = easeOut(t / 130);
+        out.phase = 'grow'; out.x = ax; out.y = ay; out.ang = startAng; out.startAng = startAng;
+        out.len = lerp(220, maxLen, p); out.alpha = 0.95; out.slash = 0;
+        return clampShot(anim, out);
+      }
+      if (t < 230) {
+        p = easeOut((t - 130) / 100);
+        out.phase = 'hold'; out.p = p; out.x = ax; out.y = ay;
+        out.ang = lerp(startAng, backAng, p); out.startAng = startAng;
+        out.len = maxLen; out.alpha = 1; out.slash = 0;
+        return clampShot(anim, out);
+      }
+      if (t < hh) {
+        p = easeIn((t - 230) / (hh - 230));
+        out.phase = 'slash'; out.p = p; out.slash = p; out.x = ax; out.y = ay;
+        out.startAng = startAng;
+        out.ang = lerp(backAng, followAng, p); out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < hh + 120) {
+        p = clamp01((t - hh) / 120);
+        out.phase = 'hit'; out.p = p; out.slash = 1; out.x = ax; out.y = ay;
+        out.startAng = startAng;
+        out.ang = followAng; out.len = maxLen; out.alpha = 1 - 0.30 * p;
+        return clampShot(anim, out);
+      }
+      p = clamp01((t - hh - 120) / (hTot - hh - 120));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p; out.slash = 1; out.x = ax; out.y = ay;
+      out.startAng = startAng;
+      out.ang = followAng; out.len = maxLen * (1 - 0.45 * p); out.alpha = 0.70 * (1 - p);
+      return clampShot(anim, out);
+    }
+    if (hm === 'leapSlash') {
+      // 剑（刘备）：举剑蓄力 → 跃起（弧线）→ 从上往下劈到目标 → 命中收势淡出。
+      // 2026-12-23 刘备专项：strike 段沿抛物线抬到目标上方，剑锋从「头顶向上」加速转到「向下」，
+      // 命中帧握柄在目标上方、剑尖落在目标格心（clampShot 负责回拉），读起来是下劈而不是向上戳。
+      var liftAng = -Math.PI / 2 + 0.35 * hSgn;
+      var chopAng = Math.PI / 2 + 0.14 * hSgn;
+      if (t < 150) {
+        p = easeOut(t / 150);
+        out.phase = 'windup'; out.x = x1; out.y = y1;
+        out.ang = liftAng;
+        out.len = lerp(260, maxLen, p); out.alpha = 0.92;
+        out.slash = 0;
+        return clampShot(anim, out);
+      }
+      if (t < hh) {
+        p = easeIn((t - 150) / (hh - 150));
+        out.phase = 'strike'; out.p = p; out.slash = p;
+        out.ang = lerp(liftAng, chopAng, p);
+        from = { x: x1, y: y1 };
+        to = { x: x2 - Math.cos(chopAng) * maxLen * TIP, y: y2 - Math.sin(chopAng) * maxLen * TIP };
+        out.x = lerp(from.x, to.x, p);
+        out.y = lerp(from.y, to.y, p) - Math.sin(Math.PI * p) * 300; // 跃起弧线：先上抬再落到目标上方
+        out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < hh + 130) {
+        p = clamp01((t - hh) / 130);
+        out.phase = 'hit'; out.p = p; out.slash = 1;
+        out.ang = chopAng; out.len = maxLen; out.alpha = 1 - 0.35 * p;
+        out.x = x2 - Math.cos(chopAng) * maxLen * TIP; out.y = y2 - Math.sin(chopAng) * maxLen * TIP;
+        return clampShot(anim, out);
+      }
+      p = clamp01((t - hh - 130) / (hTot - hh - 130));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p;
+      out.ang = chopAng; out.len = maxLen * (1 - 0.4 * p); out.alpha = 0.65 * (1 - p);
+      out.x = x2 - Math.cos(chopAng) * maxLen * TIP; out.y = y2 - Math.sin(chopAng) * maxLen * TIP;
+      return clampShot(anim, out);
+    }
+    if (hm === 'spinSweep') {
+      // 2026-12-24 关羽：0-90 刀出鞘 → 90-520 绕卡旋转一整圈（命中 300ms 时刀锋正对目标）
+      // → 520-660 收势淡出。锚点在卡片中心（预览：绕卡旋转刀扫）。
+      spEndH = Math.min(hTot - 140, hh + 220);
+      var spStart = 90;
+      var hitFrac = (hh - spStart) / (spEndH - spStart);
+      var baseAng = ang - Math.PI * 2 * hitFrac;
+      // 关羽绕卡片中心旋转；其他 spinSweep 武将维持原神兵位锚点
+      out.x = anim.heroId === 'guanyu' ? cell.x : x1;
+      out.y = anim.heroId === 'guanyu' ? cell.y : y1;
+      if (t < spStart) {
+        p = easeOut(t / spStart);
+        out.phase = 'grow'; out.ang = baseAng - 0.35 * (1 - p); out.startAng = baseAng - 0.35;
+        out.len = lerp(300, maxLen, p); out.alpha = 1;
+        return out;
+      }
+      if (t < spEndH) {
+        p = (t - spStart) / (spEndH - spStart);
+        out.phase = 'spin'; out.p = p; out.sweep = p; out.slash = p;
+        out.ang = baseAng + Math.PI * 2 * p; out.startAng = baseAng;
+        out.len = maxLen; out.alpha = 1;
+        return out;
+      }
+      p = clamp01((t - spEndH) / (hTot - spEndH));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p; out.slash = 1;
+      out.ang = baseAng + Math.PI * 2; out.startAng = baseAng;
+      out.len = maxLen * (1 - 0.35 * p); out.alpha = 1 - p;
+      return out;
+    }
+    if (hm === 'zhanbaThrust') {
+      // 2026-12-24 张飞专项：「张」字手握矛柄（卡片左字下方），矛身变长后直刺首个敌人。
+      // 0-120 长出到 0.62 格 → 120-165 回压蓄力到 0.52 格 → 165-310 猛地伸长到目标
+      // → 310-500 停顿 → 500-620 收回 → 620-680 淡出。命中 245ms。
+      var zGripX = cell.x - 640, zGripY = cell.y + 80;
+      var zdx = x2 - zGripX, zdy = y2 - zGripY;
+      var zDist = Math.sqrt(zdx * zdx + zdy * zdy) || 1;
+      var zAng = Math.atan2(zdy, zdx);
+      var zGrow = 360, zCoil = 520, zMax = Math.max(1650, zDist + 120);
+      if (zMax > 3200) zMax = 3200;
+      out.x = zGripX; out.y = zGripY; out.ang = zAng;
+      if (t < 120) {
+        p = easeOut(t / 120);
+        out.phase = 'grow'; out.p = p;
+        out.len = lerp(zGrow, 620, p); out.alpha = 1;
+        return out;
+      }
+      if (t < 165) {
+        p = easeOut((t - 120) / 45);
+        out.phase = 'coil'; out.p = p;
+        out.len = lerp(620, zCoil, p); out.alpha = 1;
+        return out;
+      }
+      if (t < hh) {
+        // 165-245：加速伸长，命中帧刚好够到首个敌人（距离远的敌人自动伸得更长）
+        var zReach = Math.min(zDist, zMax);
+        p = easeIn((t - 165) / (hh - 165));
+        out.phase = 'thrust'; out.p = p;
+        out.len = lerp(zCoil, zReach, p); out.alpha = 1; out.slash = p * 0.6;
+        return out;
+      }
+      if (t < 310) {
+        // 245-310：命中后余势再送一截（短目标按预览伸到 1.65 格）
+        var zReach2 = Math.min(zDist, zMax);
+        p = easeOut((t - hh) / (310 - hh));
+        out.phase = 'thrust'; out.p = 1;
+        out.len = lerp(zReach2, zMax, p); out.alpha = 1; out.slash = 0.6 + 0.4 * p;
+        return out;
+      }
+      if (t < 500) {
+        p = clamp01((t - 310) / 190);
+        out.phase = 'hold'; out.p = p; out.slash = 1;
+        out.len = zMax; out.alpha = 1;
+        return out;
+      }
+      if (t < 620) {
+        p = clamp01((t - 500) / 120);
+        out.phase = 'retract'; out.p = p; out.slash = 1;
+        out.len = lerp(zMax, zGrow, easeOut(p)); out.alpha = 1;
+        return out;
+      }
+      p = clamp01((t - 620) / (hTot - 620));
+      out.phase = 'fade'; out.show = p < 0.98; out.p = p;
+      out.len = zGrow; out.alpha = 1 - p;
+      return out;
+    }
+    if (hm === 'rapidThrust') {
+      // 2026-12-24 赵云专项：同原版“频繁戳刺的贯穿伤害”——
+      // 握把在卡面朝向敌人一侧的边缘；0-20 起手 → 20-620 连续 4 刺（每刺 150ms：55ms 快速伸出 + 短促回收）
+      // → 620-660 收势淡出。每刺最长伸到 2.02 格（与枪兵射程 2 格一致），不按目标回拉，保持整线贯穿。
+      var rSide = x2 >= cell.x ? 1 : -1;
+      var rGripX = cell.x + rSide * 940, rGripY = cell.y - 40;
+      var rAng = Math.atan2(y2 - rGripY, x2 - rGripX);
+      var rCos = Math.cos(rAng), rSin = Math.sin(rAng);
+      var rStart = 20, rCycle = 150, rOut = 55, rCount = (HA.stabs && HA.stabs.length) || 4;
+      var rShort = 1040, rLong = maxLen;
+      out.x = rGripX; out.y = rGripY; out.ang = rAng;
+      if (t < rStart) {
+        p = easeOut(t / rStart);
+        out.phase = 'windup'; out.p = p;
+        out.len = lerp(760, rShort, p); out.alpha = 1;
+        return out;
+      }
+      if (t < rStart + rCycle * rCount) {
+        var rCi = Math.min(rCount - 1, Math.floor((t - rStart) / rCycle));
+        var rLt = (t - rStart) - rCi * rCycle;
+        if (rLt <= rOut) {
+          p = easeOut(rLt / rOut);
+          out.phase = 'thrust'; out.p = p; out.slash = p * 0.55;
+          out.len = lerp(rShort, rLong, p);
+          out.x = rGripX + rCos * 70 * p; out.y = rGripY + rSin * 70 * p;
+        } else {
+          p = easeInOut((rLt - rOut) / (rCycle - rOut));
+          out.phase = 'retract'; out.p = 1 - p; out.slash = (1 - p) * 0.35;
+          out.len = lerp(rLong, rShort, p);
+          out.x = rGripX + rCos * 70 * (1 - p); out.y = rGripY + rSin * 70 * (1 - p);
+        }
+        return out;
+      }
+      p = clamp01((t - (rStart + rCycle * rCount)) / (hTot - (rStart + rCycle * rCount)));
+      out.phase = 'fade'; out.show = p < 0.98; out.p = p;
+      out.len = lerp(rShort, 760, easeOut(p)); out.alpha = 1 - p * 0.55;
+      out.x = rGripX; out.y = rGripY;
+      return out;
+    }
+    if (hm === 'spinBeam') {
+      // 2026-12-25 用户确认设计图落地（马超；规则不变：射程 2000 + REACH 500）：
+      // 0-480ms 卡片金框亮起 + 金枪绕卡旋转（0-30ms 停在起手角，30-480ms 扫完约一圈）；
+      // 480-670ms 从卡片左缘沿目标方向射出巨型贯穿金束（卡缘外 1.72 格，加卡心到卡缘 1.0 格覆盖 2.5 格判定边）；
+      // 670-900ms 光束收势淡出。逐帧画法在 stroke-draw.drawMcSpinBeam（与设计图同式）。
+      out.x = cell.x; out.y = cell.y; out.ang = ang;
+      out.clock = t; out.spinReach = 1720; out.len = maxLen;
+      if (t < hh) { out.phase = 'spin'; out.p = clamp01(t / hh); return out; }
+      if (t < hh + 190) { out.phase = 'beam'; out.p = clamp01((t - hh) / 190); return out; }
+      p = clamp01((t - hh - 190) / (hTot - hh - 190));
+      out.phase = 'return'; out.p = p; out.alpha = 1 - p;
+      return out;
+    }
+    if (hm === 'coilThrust' || hm === 'spearPierce' || hm === 'hookThrust' || hm === 'spearThrust') {
+      // 直刺族（张飞/马超/赵云/张辽/李典/张苞/关兴）：后撤蓄力 → 枪尖刺到目标 → 顶住 → 收回
+      backH = hm === 'coilThrust' ? 70 : (hm === 'spearThrust' ? 50 : 44);
+      holdEndH = hh + (hm === 'coilThrust' ? 140 : (hm === 'spearThrust' ? 80 : 110));
+      if (holdEndH > hTot - 80) holdEndH = hTot - 80;
+      windEndH = hm === 'coilThrust' ? Math.round(hh * 0.7) : Math.round(hh * 0.5);
+      if (t < windEndH) {
+        p = easeOut(t / windEndH);
+        out.phase = 'coil'; out.p = p; out.len = maxLen;
+        out.ang = hm === 'hookThrust' ? ang - 0.12 * p : ang;
+        out.x = x1 - cos * backH * p; out.y = y1 - sin * backH * p;
+        return clampShot(anim, out);
+      }
+      if (t < hh) {
+        p = easeOut((t - windEndH) / (hh - windEndH));
+        out.phase = 'thrust'; out.p = p;
+        out.ang = hm === 'hookThrust' ? lerp(ang - 0.12, ang, p) : ang;
+        tipHx = lerp(x1 - cos * backH + cos * 180, x2, p);
+        tipHy = lerp(y1 - sin * backH + sin * 180, y2, p);
+        out.x = tipHx - Math.cos(out.ang) * maxLen * TIP;
+        out.y = tipHy - Math.sin(out.ang) * maxLen * TIP;
+        out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < holdEndH) {
+        p = clamp01((t - hh) / (holdEndH - hh));
+        out.phase = 'hold'; out.p = p; out.ang = ang; out.len = maxLen; out.alpha = 1;
+        out.x = x2 - cos * maxLen * TIP; out.y = y2 - sin * maxLen * TIP;
+        return clampShot(anim, out);
+      }
+      p = clamp01((t - holdEndH) / (hTot - holdEndH));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p;
+      out.ang = ang; out.len = maxLen; out.alpha = 1 - p;
+      out.x = lerp(x2 - cos * maxLen * TIP, x1, easeOut(p));
+      out.y = lerp(y2 - sin * maxLen * TIP, y1, easeOut(p));
+      return clampShot(anim, out);
+    }
+    if (hm === 'extendSweep') {
+      // 方天画戟（吕布）：竖直长出 → 伸长并旋转横扫 → 收势淡出
+      exEndH = Math.round(hTot * 0.74);
+      if (t < 140) {
+        p = easeOut(t / 140);
+        out.phase = 'extend'; out.p = p;
+        out.x = x1; out.y = y1; out.ang = -Math.PI / 2;
+        out.len = lerp(360, maxLen, p); out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < exEndH) {
+        p = clamp01((t - 140) / (exEndH - 140));
+        out.phase = 'sweep'; out.p = p; out.sweep = p;
+        out.x = x1; out.y = y1;
+        out.ang = ang - Math.PI + Math.PI * 1.8 * easeInOut(p);
+        out.len = maxLen * (0.78 + 0.22 * easeOut(Math.min(1, p * 2)));
+        out.alpha = 1;
+        return out;
+      }
+      p = clamp01((t - exEndH) / (hTot - exEndH));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p;
+      out.x = x1; out.y = y1; out.ang = ang + Math.PI * 0.8;
+      out.len = maxLen * (1 - 0.3 * p); out.alpha = 1 - p;
+      return out;
+    }
+    if (hm === 'bladeSlash') {
+      // 刀（吕蒙/黄盖）：举刀蓄力 → 朝目标挥斩 → 收势淡出
+      blHoldH = Math.round(hh * 0.55);
+      if (t < blHoldH) {
+        p = easeOut(t / blHoldH);
+        out.phase = 'windup'; out.p = p;
+        out.x = x1 - cos * 40 * p; out.y = y1 - sin * 40 * p;
+        out.ang = ang - 1.2 * hSgn;
+        out.len = maxLen * (0.72 + 0.28 * p); out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      if (t < hh) {
+        p = easeOut((t - blHoldH) / (hh - blHoldH));
+        out.phase = 'slash'; out.p = p; out.slash = p;
+        out.ang = ang - 1.2 * hSgn + 1.55 * hSgn * p;
+        out.x = x1 + cos * 60 * p; out.y = y1 + sin * 60 * p;
+        out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      p = clamp01((t - hh) / (hTot - hh));
+      out.phase = 'return'; out.show = p < 0.98; out.p = p; out.slash = 1;
+      out.ang = ang + 0.35 * hSgn;
+      out.x = x1 + cos * 60; out.y = y1 + sin * 60;
+      out.len = maxLen * (1 - 0.25 * p); out.alpha = 1 - p;
+      return clampShot(anim, out);
+    }
+    if (hm === 'spearThrow') {
+      // 张郃·巧变枪：后拉蓄力 → 抛出命中 → 插地淡出
+      if (t < 260) {
+        p = easeOut(t / 260);
+        out.phase = 'windup'; out.p = p; out.ang = ang - 0.16 * hSgn;
+        out.len = maxLen; out.x = x1 - cos * 84 * p; out.y = y1 - sin * 84 * p;
+        return clampShot(anim, out);
+      }
+      if (t < hh) {
+        p = easeOut((t - 260) / (hh - 260));
+        out.phase = 'throw'; out.p = p;
+        from = { x: x1 - cos * 84, y: y1 - sin * 84 };
+        to = { x: x2 - cos * maxLen * TIP, y: y2 - sin * maxLen * TIP };
+        out.ang = lerp(ang - 0.16 * hSgn, ang, p);
+        out.x = lerp(from.x, to.x, p); out.y = lerp(from.y, to.y, p);
+        out.len = maxLen; out.alpha = 1;
+        return clampShot(anim, out);
+      }
+      p = clamp01((t - hh) / (hTot - hh));
+      out.phase = 'hit'; out.show = p < 0.98; out.p = p;
+      out.ang = ang; out.len = maxLen; out.alpha = 1 - p;
+      out.x = x2 - cos * maxLen * TIP; out.y = y2 - sin * maxLen * TIP;
+      return clampShot(anim, out);
+    }
+    // 兜底：未知动作族按直刺收势，保证不会出现空动画
+    out.phase = t < hh ? 'thrust' : 'return';
+    out.alpha = t < hh ? 1 : 1 - clamp01((t - hh) / (hTot - hh));
+    if (t >= hh) { out.x = x2 - cos * maxLen * TIP; out.y = y2 - sin * maxLen * TIP; }
+    return clampShot(anim, out);
+  }
+
+  if (kind === 'morphSlash') {
+    // 刀：0–330ms 只做字形弯折/甩撇/弹回，无飞行物；330ms 弹回同帧起在字格外缘扫出
+    // 两条细金月牙 + 一条朝目标的细黑斩线（纯特效，无飞行道具），到 total 淡尽。
+    cell = sourceCell(anim);
+    if (t < tl.snapEnd) { out.phase = 'warp'; return out; }
+    if (t < tl.total) {
+      p = clamp01((t - tl.snapEnd) / (tl.total - tl.snapEnd));
+      out.phase = 'slash'; out.show = true; out.p = p; out.slash = p; out.ang = ang;
+      out.x = cell.x; out.y = cell.y;
+      out.r = 400;                        // 月牙绕字半径 0.40 格（贴字格边，不越源格）
+      out.len = 900;                      // 细黑斩线最远约 0.9 格，朝目标
+      out.alpha = 1 - 0.85 * p;
+      return clampShot(anim, out);
+    }
+    out.phase = 'done';
+    return out;
+  }
+
+  if (kind === 'bowWarp') {
+    // 弓（定稿）：待机→拉弯成弓（弦/搭箭由 draw.strokeShots 画）→撒放→叶形头黑毛笔箭飞向目标→命中→回正
+    len = maxLenOf('bowWarp', anim);
+    cell = sourceCell(anim);
+    if (t < tl.releaseEnd) { out.phase = t < tl.pullEnd ? 'pull' : 'release'; out.show = false; return out; }
+    if (t < tl.flyEnd) {
+      p = easeOut((t - tl.releaseEnd) / (tl.flyEnd - tl.releaseEnd));
+      out.phase = 'fly'; out.show = true; out.p = p;
+      from = { x: cell.x + cos * 150, y: cell.y + sin * 150 };
+      to = { x: x2 - cos * len * TIP, y: y2 - sin * len * TIP };
+      out.x = lerp(from.x, to.x, p); out.y = lerp(from.y, to.y, p);
+      out.ang = ang; out.len = len; out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    if (t < tl.hitEnd) {
+      p = clamp01((t - tl.flyEnd) / (tl.hitEnd - tl.flyEnd));
+      out.phase = 'hit'; out.show = true; out.p = p;
+      out.x = x2 - cos * len * TIP; out.y = y2 - sin * len * TIP;
+      out.ang = ang; out.len = len; out.alpha = 1 - 0.55 * p;
+      return clampShot(anim, out);
+    }
+    out.phase = 'settle';
+    return out;
+  }
+
+  if (kind === 'muArrow') {
+    // 枪（定稿）：完整枪待机/后坐蓄势（无飞行物）→ 仓前冲，木旁化作连体直矛戳向目标 → 顶住 → 拔回 → 木旁长回
+    maxLen = maxLenOf('muArrow', anim);
+    cell = sourceCell(anim);
+    if (t < tl.thrustStart) { out.phase = t < tl.idleEnd ? 'idle' : 'coil'; return out; }
+    if (t < tl.thrustEnd) {
+      p = clamp01((t - tl.thrustStart) / (tl.thrustEnd - tl.thrustStart));
+      pe = easeOut(p);
+      out.phase = 'thrust'; out.show = true; out.p = p;
+      var qTipX = lerp(cell.x + cos * 180, x2, pe), qTipY = lerp(cell.y + sin * 180, y2, pe);
+      out.ang = ang; out.len = maxLen;
+      out.x = qTipX - cos * maxLen * TIP; out.y = qTipY - sin * maxLen * TIP;
+      out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    if (t < tl.holdEnd) {
+      out.phase = 'hold'; out.show = true; out.p = 1;
+      out.ang = ang; out.len = maxLen; out.alpha = 1;
+      out.x = x2 - cos * maxLen * TIP; out.y = y2 - sin * maxLen * TIP;
+      return out;
+    }
+    if (t < tl.retractEnd) {
+      p = clamp01((t - tl.holdEnd) / (tl.retractEnd - tl.holdEnd));
+      pe = easeOut(p);
+      out.phase = 'retract'; out.show = true; out.p = p;
+      var rTipX = lerp(x2, cell.x + cos * 180, pe), rTipY = lerp(y2, cell.y + sin * 180, pe);
+      out.ang = ang; out.len = maxLen; out.alpha = 1;
+      out.x = rTipX - cos * maxLen * TIP; out.y = rTipY - sin * maxLen * TIP;
+      return out;
+    }
+    out.phase = t < tl.regrowEnd ? 'regrow' : 'settle';
+    return out;
+  }
+
+  if (kind === 'attachedLine') {
+    // 骑（定稿）：字身层做“骑字骑马动画”；路径上的“马+骑兵+长矛”冲锋由 draw.strokeShots 按地图路径单独绘制。
+    out.x = x1; out.y = y1; out.ang = ang; out.len = 0; out.show = false;
+    if (t < tl.idleEnd) out.phase = 'idle';
+    else if (t < tl.liftEnd) out.phase = 'lift';
+    else if (t < tl.landEnd) out.phase = 'land';
+    else if (t < tl.chargeEnd) { out.phase = 'charge'; out.p = clamp01((t - tl.chargeStart) / (tl.chargeEnd - tl.chargeStart)); }
+    else if (t < tl.settleEnd) out.phase = 'settle';
+    else out.phase = 'fade';
+    return out;
+  }
+
+  if (kind === 'hammer') {
+    // 锤：长度硬上限 0.60 格、锤头高 ≤0.32 格；摇锤全程留在源格内且锤顶离格顶 ≥60 毫格。
+    len = B.hammerMax;
+    cell = sourceCell(anim);
+    var tailX = cell.x - 20, tailY = cell.y + 160;
+    if (t < tl.windupEnd) {
+      p = clamp01(t / tl.windupEnd);
+      out.phase = 'windup'; out.show = true; out.p = p;
+      // 左右摇两次，幅度 ≤0.5 rad（否则锤头摆出源格）
+      out.ang = -Math.PI / 2 + Math.sin(p * Math.PI * 4) * (0.18 + 0.32 * easeOut(p));
+      out.x = tailX; out.y = tailY;
+      out.len = len * (0.62 + 0.38 * easeOut(p));
+      out.scale = 0.7 + 0.3 * easeOut(p);
+      out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    if (t < tl.throwEnd) {
+      p = clamp01((t - tl.windupEnd) / (tl.throwEnd - tl.windupEnd));
+      pe = easeIn(p);
+      out.phase = 'throw'; out.show = true; out.p = p;
+      from = { x: tailX, y: tailY };
+      to = { x: x2 - cos * len * TIP, y: y2 - sin * len * TIP };
+      out.x = lerp(from.x, to.x, pe);
+      out.y = lerp(from.y, to.y, pe) - Math.sin(p * Math.PI) * 120;
+      out.ang = lerp(-Math.PI / 2, ang, Math.min(1, p * 1.6));
+      out.len = len; out.scale = 1; out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    p = clamp01((t - tl.throwEnd) / (tl.total - tl.throwEnd));
+    out.phase = 'impact'; out.show = true; out.p = p;
+    out.x = x2 - cos * len * TIP; out.y = y2 - sin * len * TIP;
+    out.ang = ang; out.len = len; out.scale = 1; out.alpha = 1 - p * 0.85; out.impact = p;
+    return clampShot(anim, out);
+  }
+
+  if (kind === 'thrust') {
+    // 矛（定稿）：整字蓄力后仰/猛前倾（字身层）→ 长矛脱手沿直线抛出穿透多个目标（飞矛层）。
+    // 抛出 110ms 到达第一目标（hitAt）→ 命中 120ms 继续直线贯穿到最远目标 → 收势期留在目标上淡出。
+    len = maxLenOf('thrust', anim);
+    cell = sourceCell(anim);
+    if (t < tl.throwStart) {
+      out.phase = t < tl.idleEnd ? 'idle' : (t < tl.coilEnd ? 'coil' : 'hold');
+      return out;
+    }
+    var ftx = x2, fty = y2, lastT;
+    if (anim.targets && anim.targets.length) {
+      lastT = anim.targets[anim.targets.length - 1];
+      if (lastT && lastT.length >= 2) { ftx = lastT[0]; fty = lastT[1]; }
+    }
+    var fax = ftx - cell.x, fay = fty - cell.y, fal = Math.sqrt(fax * fax + fay * fay) || 1;
+    var fux = fax / fal, fuy = fay / fal;
+    if (t < tl.throwEnd) {
+      p = clamp01((t - tl.throwStart) / (tl.throwEnd - tl.throwStart));
+      pe = easeOut(p);
+      out.phase = 'throw'; out.show = true; out.p = p;
+      var tip1x = lerp(cell.x + fux * 220, x2, pe), tip1y = lerp(cell.y + fuy * 220, y2, pe);
+      out.ang = Math.atan2(y2 - cell.y, x2 - cell.x);
+      out.len = len; out.scale = 1; out.alpha = 1;
+      out.x = tip1x - Math.cos(out.ang) * len * TIP;
+      out.y = tip1y - Math.sin(out.ang) * len * TIP;
+      return out;
+    }
+    if (t < tl.hitEnd) {
+      p = clamp01((t - tl.throwEnd) / (tl.hitEnd - tl.throwEnd));
+      pe = easeInOut(p);
+      // 从第一目标继续沿同一方向直线贯穿到最远目标（若有），再略微透出
+      var endX = ftx + fux * 70, endY = fty + fuy * 70;
+      out.phase = 'hit'; out.show = true; out.p = p;
+      out.ang = Math.atan2(endY - y2, endX - x2);
+      var tip2x = lerp(x2, endX, pe), tip2y = lerp(y2, endY, pe);
+      out.len = len; out.scale = 1; out.alpha = 1;
+      out.x = tip2x - Math.cos(out.ang) * len * TIP;
+      out.y = tip2y - Math.sin(out.ang) * len * TIP;
+      return out;
+    }
+    if (t < tl.recoverEnd) {
+      p = clamp01((t - tl.hitEnd) / (tl.recoverEnd - tl.hitEnd));
+      var endX2 = ftx + fux * 70, endY2 = fty + fuy * 70;
+      out.phase = 'stack'; out.show = true; out.p = p;
+      out.ang = Math.atan2(endY2 - y2, endX2 - x2);
+      out.len = len; out.scale = 1; out.alpha = 1 - p;
+      out.x = endX2 - Math.cos(out.ang) * len * TIP;
+      out.y = endY2 - Math.sin(out.ang) * len * TIP;
+      return out;
+    }
+    out.phase = t < tl.regrowEnd ? 'regrow' : 'settle';
+    return out;
+  }
+
+  if (kind === 'seed') {
+    // 武将神兵：卡片右缘锚点贴边竖直向上长出 → 停顿 → 向左上倾 20~35° → 离卡飞向目标 → 命中淡出（技能则插地）。
+    maxLen = maxLenOf('seed', anim);
+    len = Math.min(maxLen, animCfg.seed.length * (big ? B.bigScale : 1));
+    var tiltRad = animCfg.seed.tiltDeg * Math.PI / 180;
+    if (t < tl.growEnd) {
+      p = clamp01(t / tl.growEnd);
+      out.phase = 'grow'; out.show = true; out.p = p;
+      out.x = x1; out.y = y1; out.ang = -Math.PI / 2;
+      out.len = animCfg.seed.growFrom + (len - animCfg.seed.growFrom) * easeOut(p);
+      out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    if (t < tl.holdEnd) {
+      out.phase = 'hold'; out.show = true; out.p = 1;
+      out.x = x1; out.y = y1; out.ang = -Math.PI / 2; out.len = len; out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    if (t < tl.tiltEnd) {
+      p = clamp01((t - tl.holdEnd) / (tl.tiltEnd - tl.holdEnd));
+      out.phase = 'tilt'; out.show = true; out.p = p;
+      out.x = x1; out.y = y1;
+      out.ang = lerp(-Math.PI / 2, -Math.PI / 2 - tiltRad, easeOut(p));
+      out.len = len; out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    if (t < tl.flyEnd) {
+      p = clamp01((t - tl.tiltEnd) / (tl.flyEnd - tl.tiltEnd));
+      pe = easeOut(p);
+      out.phase = 'fly'; out.show = true; out.p = p;
+      from = { x: x1, y: y1 }; to = { x: x2 - cos * len * TIP, y: y2 - sin * len * TIP };
+      out.x = lerp(from.x, to.x, pe); out.y = lerp(from.y, to.y, pe);
+      out.ang = lerp(-Math.PI / 2 - tiltRad, ang, Math.min(1, p / 0.45));
+      out.len = len; out.alpha = 1;
+      return clampShot(anim, out);
+    }
+    p = clamp01((t - tl.flyEnd) / (tl.total - tl.flyEnd));
+    out.phase = 'hit'; out.show = true; out.p = p;
+    if (anim.skill) {
+      // 技能：枪尖转向朝下插进目标格中心，尾端随之转到目标上方
+      var k = easeOut(clamp01(p * 2.2));
+      var dAng = lerp(ang, Math.PI / 2, k);
+      out.ang = dAng;
+      out.x = x2 - Math.cos(dAng) * len * TIP;
+      out.y = y2 - Math.sin(dAng) * len * TIP;
+      out.impact = k;
+    } else {
+      out.ang = ang;
+      out.x = x2 - cos * len * TIP;
+      out.y = y2 - sin * len * TIP;
+    }
+    out.len = len; out.alpha = 1 - p;
+    return clampShot(anim, out);
+  }
+  // 2026-12-22 原版 12 将独立分镜 + 2026-12-23 v0.6.21 新设计 7 个技能分镜
+  // （画法见 stroke-draw.drawHeroSkill；尺寸受 cell 约束，不放大体量）
+  if (kind === 'qiji' || kind === 'roar' || kind === 'leapslash' || kind === 'rocket' || kind === 'holy' || kind === 'swordrain' ||
+      kind === 'slowAll' || kind === 'warlordKill' || kind === 'whirlLine' || kind === 'skySpears' ||
+      kind === 'skyScatter' || kind === 'executeCombo' || kind === 'cavalry' || kind === 'hammerRain' ||
+      kind === 'feiRoar' || kind === 'thunderSnake' || kind === 'qiangchurulong' || kind === 'guanjian' || V3_KINDS[kind]) {
+    out.show = true;
+    out.p = clamp01(t / tl.hitAt);
+    out.alpha = 1 - 0.75 * clamp01((t - tl.hitAt) / (tl.total - tl.hitAt));
+    out.x = x1; out.y = y1; out.ang = ang; out.len = 0;
+    // 2026-12-24：把原始时钟与首尾锚点提供给表现层（新技能分镜按真实时钟分阶段绘制）
+    out.clock = t; out.total = tl.total; out.hitAt = tl.hitAt;
+    out.x1 = x1; out.y1 = y1; out.x2 = x2; out.y2 = y2;
+    if (V3_KINDS[kind]) {
+      // 2026-12-26 v3 新技能：分阶段画法在 render/v3-skills.js（按 s.clock 毫秒），这里只给通用外壳
+      out.p = tl.hitAt > 0 ? clamp01(t / tl.hitAt) : 1;
+      out.phase = t < tl.hitAt ? 'cast' : 'impact';
+      out.seg = anim.seg === undefined ? 0 : anim.seg;
+      out.mode = anim.mode || '';
+      return out;
+    }
+    if (kind === 'qiji') {
+      // 赵云幻象：源格→目标沿直线突进，单次由 delay 串成 7 段往返
+      var qp = easeInOut(out.p);
+      out.phase = 'dash';
+      out.x = lerp(x1, x2, qp); out.y = lerp(y1, y2, qp);
+    } else if (kind === 'roar') {
+      // 张飞/关平大喝：字身原位扩散三道同心震圈
+      out.phase = 'roar';
+      out.r = 800 * easeOut(clamp01(t / tl.total));
+    } else if (kind === 'leapslash') {
+      // 关羽/张翼跳斩：跃起→落地扇形刀气（刀气落在目标格，不在源卡上）
+      out.phase = t < tl.hitAt ? 'leap' : 'slash';
+      if (out.phase === 'slash') { out.x = x2; out.y = y2; }
+      out.r = 760 * easeOut(clamp01((t - tl.hitAt) / (tl.total - tl.hitAt)));
+    } else if (kind === 'rocket' || kind === 'holy' || kind === 'swordrain') {
+      // 火箭烈 / 圣剑 / 箭雨：自目标上方竖直落下，落点锁定目标
+      out.phase = t < tl.hitAt ? 'fall' : 'impact';
+      var drop = kind === 'holy' ? 1400 : kind === 'rocket' ? 1200 : 1000;
+      out.x = x2; out.y = lerp(y2 - drop, y2, easeIn(out.p));
+    } else if (kind === 'slowAll') {
+      // 刘备·仁德：蓝色仁德波从源格扩散（半径 ≤0.9 格），命中后余波淡出
+      out.phase = t < tl.hitAt ? 'wave' : 'fade';
+      out.r = 900 * easeOut(clamp01(t / tl.total));
+    } else if (kind === 'warlordKill') {
+      // 2026-12-24 关羽：0-260 僵直波+关字出鞘 → 260-620 关字穿兵直取武将 → 620-1260 回马偃月斩+斩印
+      if (t < 260) {
+        out.phase = 'windup'; out.x = x1; out.y = y1;
+      } else if (t < tl.hitAt) {
+        var wkQ = easeInOut(clamp01((t - 260) / (tl.hitAt - 260)));
+        out.phase = 'dash';
+        out.x = lerp(x1, x2, wkQ); out.y = lerp(y1, y2, wkQ);
+      } else {
+        out.phase = 'slash'; out.x = x2; out.y = y2; out.slash = 1;
+      }
+    } else if (kind === 'feiRoar') {
+      // 2026-12-24 张飞·怒吼：所有声波/「吼」字都从张飞卡面原点发出，不悬在屏幕正中
+      out.phase = t < tl.hitAt ? 'charge' : 'roar';
+      out.x = x1; out.y = y1;
+    } else if (kind === 'thunderSnake') {
+      // 2026-12-24 张飞 Lv5 雷蛇：从蛇矛劈到路径入口 → 雷蛇沿路径扫过（具体几何由 draw.js 按 path 画）
+      out.phase = t < 520 ? 'summon' : (t < 1480 ? 'sweep' : 'flash');
+      out.x = x1; out.y = y1;
+    } else if (kind === 'qiangchurulong') {
+      // 2026-12-24 赵云专武·枪出如龙：形态变化→赵字/火龙/枪身变大→600ms 路径龙焰命中（几何由 draw.js 画）
+      out.phase = t < tl.hitAt ? 'cast' : 'burst';
+      out.x = x1; out.y = y1;
+    } else if (kind === 'whirlLine') {
+      // 张飞·旋风穿刺：旋风枪刃沿直线滚向最远目标，命中后停在目标处余波
+      if (t < tl.hitAt) {
+        p = easeOut(clamp01(t / tl.hitAt));
+        out.phase = 'spin';
+        out.x = lerp(x1, x2, p); out.y = lerp(y1, y2, p);
+        out.sweep = p;
+      } else {
+        out.phase = 'impact'; out.x = x2; out.y = y2; out.sweep = 1;
+      }
+      out.r = 420;
+    } else if (kind === 'skySpears') {
+      // 2026-12-25 用户确认设计图落地（规则不变）：成群金枪沿统一斜向（SKY_SPEAR_ANG）平行斜插，
+      // 主矛锁目标格心，伴飞枪按垂直投影错开 0.29 格；420ms 命中后 420-535ms 沿弹道“钉入地下”缩短消失，
+      // 之后只留地面金波余晖 + 满天星。逐帧画法在 stroke-draw.drawHeroSkill（与设计图同式）。
+      var spA = anim.spAng === undefined ? SKY_SPEAR_ANG : anim.spAng;
+      var spDelay = anim.spDelay || 0;
+      var spBack = anim.spBack === undefined ? 1500 : anim.spBack;
+      var spLenMc = anim.spLen === undefined ? (anim.big ? 1080 : 920) : anim.spLen;
+      out.alpha = 1; out.ang = spA; out.clock = t;
+      out.spMain = anim.spMain === undefined ? true : !!anim.spMain;
+      out.spTier = anim.spTier === undefined ? (anim.big ? 2 : 1) : anim.spTier;
+      out.spDelay = spDelay; out.spBack = spBack; out.spAng = spA;
+      out.spIdx = anim.seg === undefined ? 0 : anim.seg;
+      out.len = spLenMc;
+      if (t < tl.hitAt) {
+        out.phase = 'fall';
+        if (t < spDelay) { out.x = x2; out.y = y2; out.len = 0; return out; } // 还没起手：绘制层跳过
+        var spQ = clamp01((t - spDelay) / (tl.hitAt - spDelay));
+        var spRem = spBack * (1 - easeIn(spQ));
+        out.x = x2 + Math.cos(spA) * spRem; out.y = y2 + Math.sin(spA) * spRem;
+      } else if (t < 535) {
+        out.phase = 'impact';
+        var spSink = (t - tl.hitAt) / 115;
+        var spSinkDist = spLenMc * 0.86 * easeIn(spSink);
+        out.x = x2 + Math.cos(spA) * spSinkDist; out.y = y2 + Math.sin(spA) * spSinkDist;
+        out.len = spLenMc * (1 - spSink);
+      } else {
+        out.phase = 'fade'; out.x = x2; out.y = y2; out.len = 0;
+      }
+    } else if (kind === 'guanjian') {
+      // 2026-12-25 黄忠专武「贯日箭」：0-450ms 拉满蓄力（原位）→ 450-620ms 巨箭沿主方向贯穿至射程末端
+      // → 620-900ms 金线淡出；x2,y2 已是射程 3000 的硬末端，箭尖绝不越过（守 E18）。
+      if (t < 450) {
+        out.phase = 'charge'; out.p = easeInOut(t / 450);
+        out.x = x1; out.y = y1; out.alpha = 1;
+      } else if (t < tl.hitAt) {
+        out.phase = 'fly'; out.p = easeOut((t - 450) / (tl.hitAt - 450));
+        out.x = lerp(x1, x2, out.p); out.y = lerp(y1, y2, out.p); out.alpha = 1;
+      } else {
+        out.phase = 'impact'; out.p = clamp01((t - tl.hitAt) / (tl.total - tl.hitAt));
+        out.x = x2; out.y = y2; out.alpha = clamp01(1 - out.p * 1.5);
+      }
+    } else if (kind === 'skyScatter' || kind === 'hammerRain') {
+      // 对天散射 / 典韦大铁锤：自目标上方竖直/抛物线落下，落点锁定目标
+      out.phase = t < tl.hitAt ? 'fall' : 'impact';
+      drop = kind === 'hammerRain' ? 1600 : 1200;
+      p = easeIn(out.p);
+      out.x = x2; out.y = lerp(y2 - drop, y2, p);
+      if (kind === 'skyScatter') {
+        // 对天抛射的横向弧线：从源格一侧偏向目标，命中帧仍回到目标格心
+        var qs = x2 < x1 ? -1 : 1;
+        out.x = x2 - qs * 280 * (1 - p);
+      }
+    } else if (kind === 'executeCombo') {
+      // 吕布·连招：冲到目标后多段戟击，命中后留红裂余波
+      if (t < tl.hitAt * 0.45) {
+        p = easeOut(clamp01(t / (tl.hitAt * 0.45)));
+        out.phase = 'dash';
+        out.x = lerp(x1, x2, p); out.y = lerp(y1, y2, p);
+      } else if (t < tl.hitAt) {
+        p = clamp01((t - tl.hitAt * 0.45) / (tl.hitAt * 0.55));
+        out.phase = 'slash'; out.p = p;
+        out.x = x2; out.y = y2; out.slash = p;
+      } else {
+        out.phase = 'crack'; out.x = x2; out.y = y2; out.slash = 1;
+      }
+    } else if (kind === 'cavalry') {
+      // 张辽·骑兵虚影冲锋：沿直线冲到最远目标，命中后尘烟余波
+      if (t < tl.hitAt) {
+        p = easeIn(clamp01(t / tl.hitAt));
+        out.phase = 'charge';
+        out.x = lerp(x1, x2, p); out.y = lerp(y1, y2, p);
+      } else {
+        out.phase = 'impact'; out.x = x2; out.y = y2;
+      }
+    }
+    return out;
+  }
+  return out;
+}
+
+module.exports = {
+  clamp01: clamp01, lerp: lerp, easeOut: easeOut, easeIn: easeIn, easeInOut: easeInOut,
+  warpen: warpen, warpStrokes: warpStrokes, benden: benden, bendStrokes: bendStrokes,
+  coilen: coilen, coilStrokes: coilStrokes, sourceCell: sourceCell, heroHandOf: heroHandOf, rayToCell: rayToCell,
+  heroAtkOf: heroAtkOf, maxLenOf: maxLenOf,
+  timelineOf: timelineOf, hitAt: hitAt, durationOf: durationOf,
+  glyphState: glyphState, bodyState: bodyState, nuState: nuState, evalShot: evalShot,
+  SKY_SPEAR_ANG: SKY_SPEAR_ANG, skySpearLayout: skySpearLayout
+};
+
+};
+__m["src/render/stroke-rigs.js"] = function (module, exports, require) {
+'use strict';
+// 六兵种字的「可拆笔画骨架」（纯数据，0–100 归一化坐标，x 向右、y 向下）。
+// 2026-12-22 v0.6.16 按一手 24fps 抽帧重做：静态字与攻击期字身都只用系统行楷（v0.6.15/v0.6.17）；
+// 骨架只用于计算发射锚点、飞出的兵器/月牙/附着线几何与命中特效，不再画字身外观。
+// 注意：只描述字形与动画数据，不碰 canvas、时间、随机数；规则层（core/）不引用本文件。
+//
+// stroke 字段：
+//   id     笔画编号
+//   role   'weapon' 兵器笔（可多笔成组） | 'body' 字身笔
+//   pts    中心线点列 [[x,y],...]（0–100）
+//   w      各点处的半宽（占字框边长的百分比；最小 0.4）
+// tip: 静态字里兵器笔末端的箭头（枪的木旁顶箭头；hideWeapon 时一并隐藏）
+
+var RIGS = {
+  // 刀（一手 83.88–84.25s）：整字弯折成「フ/竖弯刀」→ 源格朝目标一侧淡金~亮黄月牙扫出 → 回正。
+  // 兵器笔保留为「撇」的数据供字形变形参照，但 morphSlash 不再把它作为飞行物甩出去。
+  dao: {
+    char: '刀',
+    kind: 'morphSlash',
+    anchor: [48, 50],
+    tip: null,
+    strokes: [
+      { id: 'hengzhegou', role: 'body', pts: [[18, 20], [80, 17], [81, 50], [79, 84], [68, 89], [58, 80]], w: [4.6, 4.6, 4.4, 4.4, 4.0, 2.2] },
+      { id: 'pie', role: 'weapon', pts: [[49, 19], [47, 42], [39, 66], [17, 90]], w: [5.0, 4.8, 3.8, 1.0] }
+    ]
+  },
+
+  // 弓（一手 74.25–74.92s）：整字拉弯成 W/双弧弓 + 下拉细线 → 回弹射小号细线墨箭 → 回正。
+  gong: {
+    char: '弓',
+    kind: 'bowWarp',
+    anchor: [50, 52],
+    tip: null,
+    strokes: [
+      { id: 'top', role: 'body', pts: [[20, 22], [78, 20], [79, 28], [77, 38], [68, 42]], w: [4.4, 4.4, 4.2, 4.0, 2.2] },
+      { id: 'mid', role: 'weapon', pts: [[16, 50], [72, 47]], w: [4.4, 4.6] },
+      { id: 'hook', role: 'body', pts: [[27, 50], [24, 78], [25, 86], [76, 84], [76, 62], [68, 57], [60, 65]], w: [4.2, 4.2, 4.0, 4.2, 4.2, 3.6, 2.0] }
+    ]
+  },
+
+  // 枪（一手 80.5–81.2s）：木字旁整组（横+撇+点+竖+顶箭头）一起化作黑毛笔箭离格，原格只剩「仓」，
+  // 穿行命中后木旁从左侧长回。v0.6.16 取消蓝杆金枪模板，金枪只属于马超神兵。
+  qiang: {
+    char: '枪',
+    kind: 'muArrow',
+    anchor: [25, 56],
+    tip: { x: 25, y: 12, w: 9.5, h: 12 },
+    strokes: [
+      { id: 'wood_heng', role: 'weapon', pts: [[5, 42], [42, 40]], w: [3.8, 4.0] },
+      { id: 'wood_pie', role: 'weapon', pts: [[24, 44], [18, 62], [7, 78]], w: [3.8, 3.4, 1.2] },
+      { id: 'wood_dian', role: 'weapon', pts: [[26, 44], [33, 54], [39, 64]], w: [2.8, 3.2, 1.2] },
+      { id: 'shu', role: 'weapon', pts: [[25, 88], [25, 24]], w: [4.4, 4.0] },
+      { id: 'ren_pie', role: 'body', pts: [[66, 22], [56, 48], [42, 62]], w: [4.2, 3.8, 2.0] },
+      { id: 'ren_dian', role: 'body', pts: [[66, 24], [78, 38], [86, 52]], w: [2.0, 3.4, 1.2] },
+      { id: 'cang_heng', role: 'body', pts: [[46, 62], [84, 60]], w: [4.0, 4.2] },
+      { id: 'cang_shu', role: 'body', pts: [[52, 62], [51, 80], [56, 90], [78, 88], [86, 82]], w: [4.0, 3.8, 4.0, 4.0, 2.0] }
+    ]
+  },
+
+  // 锤（2026-12-21 用户设计，非原版抽帧）：钅旁竖钩长出铁锤，举起摇锤蓄力后抛出砸地。
+  // v0.6.16 只收敛尺寸（总长 ≤0.60 格、锤头高 ≤0.32 格、摇锤不越源格上缘），动作语义不变。
+  chui: {
+    char: '锤',
+    kind: 'hammer',
+    anchor: [16, 50],
+    tip: null,
+    strokes: [
+      { id: 'jin_pie', role: 'body', pts: [[11, 14], [8, 26], [4, 36]], w: [3.8, 3.0, 1.4] },
+      { id: 'jin_h1', role: 'body', pts: [[6, 36], [28, 34]], w: [3.8, 3.8] },
+      { id: 'jin_h2', role: 'body', pts: [[4, 50], [26, 48]], w: [3.8, 3.8] },
+      { id: 'jin_h3', role: 'body', pts: [[2, 64], [28, 62]], w: [4.0, 4.0] },
+      { id: 'jin_shu', role: 'weapon', pts: [[16, 30], [16, 78], [26, 72]], w: [4.2, 4.2, 2.0] },
+      { id: 'chui_pie', role: 'body', pts: [[54, 10], [50, 16], [48, 20]], w: [3.2, 2.6, 1.4] },
+      { id: 'chui_h1', role: 'body', pts: [[36, 24], [84, 22]], w: [4.4, 4.4] },
+      { id: 'shu', role: 'body', pts: [[60, 22], [60, 86]], w: [4.2, 4.0] },
+      { id: 'chui_h2', role: 'body', pts: [[32, 40], [86, 38]], w: [4.0, 4.2] },
+      { id: 'chui_h3', role: 'body', pts: [[38, 54], [80, 52]], w: [4.0, 4.0] },
+      { id: 'chui_base', role: 'body', pts: [[34, 84], [86, 82]], w: [4.0, 4.0] }
+    ]
+  },
+
+  // 矛（2026-12-21 用户设计，非原版抽帧）：只能攻击直线；字身整体后弯蓄力，撇笔直线刺出。
+  // v0.6.16 只收敛刺出长度 0.55→0.90 格、笔宽 ≤0.05 格；后弯/直线/距离伤害语义不变。
+  mao: {
+    char: '矛',
+    kind: 'thrust',
+    anchor: [30, 70],
+    tip: null,
+    strokes: [
+      { id: 'top', role: 'body', pts: [[18, 16], [76, 13], [62, 30]], w: [4.2, 4.2, 2.4] },
+      { id: 'dian', role: 'body', pts: [[40, 28], [46, 40]], w: [1.8, 3.4] },
+      { id: 'mid', role: 'body', pts: [[14, 44], [78, 41], [64, 56]], w: [4.2, 4.2, 2.2] },
+      { id: 'shu', role: 'body', pts: [[48, 44], [48, 90], [36, 84]], w: [4.0, 4.2, 2.0] },
+      { id: 'pie', role: 'weapon', pts: [[44, 56], [30, 72], [12, 86]], w: [4.6, 3.4, 1.0] }
+    ]
+  },
+
+  // 骑（一手 75.55–76.07s）：整字不动；从右上「一」横画末端附着伸出极细墨线（小箭头+短羽），
+  // 尾端始终连在字上，命中后收回消失；不是独立飞出的箭。
+  qi: {
+    char: '骑',
+    kind: 'attachedLine',
+    anchor: [92, 21],
+    tip: null,
+    strokes: [
+      { id: 'ma_zhe', role: 'body', pts: [[8, 20], [34, 18], [34, 30]], w: [3.8, 3.8, 2.8] },
+      { id: 'ma_shu', role: 'body', pts: [[12, 34], [10, 50], [34, 48], [34, 74], [30, 86], [20, 82]], w: [3.6, 3.6, 3.6, 3.6, 3.2, 1.8] },
+      { id: 'ma_heng', role: 'body', pts: [[2, 62], [32, 60]], w: [3.6, 3.6] },
+      { id: 'qi_h1', role: 'weapon', pts: [[44, 22], [94, 20]], w: [4.0, 4.0] },
+      { id: 'qi_pie', role: 'body', pts: [[68, 23], [58, 38], [42, 48]], w: [4.0, 3.4, 1.2] },
+      { id: 'qi_dian', role: 'body', pts: [[68, 23], [80, 36], [90, 46]], w: [2.0, 3.6, 1.2] },
+      { id: 'ke_heng', role: 'body', pts: [[40, 56], [94, 54]], w: [4.0, 4.2] },
+      { id: 'kou_zhe', role: 'body', pts: [[52, 66], [76, 64], [74, 80], [52, 82], [52, 66]], w: [3.4, 3.4, 3.4, 3.4, 3.2] },
+      { id: 'ke_shu', role: 'body', pts: [[88, 56], [88, 86], [78, 82]], w: [3.8, 3.8, 1.8] }
+    ]
+  },
+
+  // 2026-12-27 用户裁决新兵种「弩」（80 号设计 HTML）：上半「奴」留守字格，下半「弓」离字化作轻弩/弩车。
+  // 静态/攻击期字身仍画系统行楷「弩」整字图（缺笔用同一张图按 nuGong 裁上下两片），
+  // 这里只登记字义骨架与发射锚点（锚点在字心 = 源格中心，轻弩/弩车与箭/木桩都从格心沿同行/同列方向出）。
+  nu: {
+    char: '弩',
+    kind: 'nuLight',
+    anchor: [50, 50],
+    tip: null,
+    strokes: [
+      { id: 'nu_nv', role: 'body', pts: [[26, 14], [24, 30], [12, 46]], w: [4.2, 4.0, 2.0] },
+      { id: 'nu_you', role: 'body', pts: [[64, 12], [54, 34], [42, 46]], w: [4.0, 3.6, 2.0] },
+      { id: 'nu_gong_heng', role: 'weapon', pts: [[18, 60], [78, 58], [76, 74]], w: [4.2, 4.2, 2.6] },
+      { id: 'nu_gong_shu', role: 'weapon', pts: [[34, 74], [32, 88], [66, 86], [74, 80]], w: [4.0, 4.0, 4.0, 2.2] }
+    ]
+  }
+};
+
+var RIG_TYPES = ['dao', 'gong', 'qiang', 'chui', 'mao', 'qi', 'nu'];
+var CHAR_TO_RIG = {};
+(function () {
+  var i;
+  for (i = 0; i < RIG_TYPES.length; i++) CHAR_TO_RIG[RIGS[RIG_TYPES[i]].char] = RIG_TYPES[i];
+})();
+
+function rigOf(type) { return RIGS[type] || null; }
+function hasRig(type) { return !!RIGS[type]; }
+// 兵器笔可以成组（枪=木字旁四笔）；weaponStroke 保留返回第一笔，兼容旧调用。
+function weaponStrokes(rig) {
+  var out = [], i;
+  if (!rig) return out;
+  for (i = 0; i < rig.strokes.length; i++) if (rig.strokes[i].role === 'weapon') out.push(rig.strokes[i]);
+  return out;
+}
+function weaponStroke(rig) {
+  var list = weaponStrokes(rig);
+  return list.length ? list[0] : null;
+}
+// 发射锚点：归一化 0–100，画的时候按字框换算到棋盘坐标
+function anchorOf(type) {
+  var r = RIGS[type];
+  return r ? r.anchor : [50, 50];
+}
+
+module.exports = {
+  RIGS: RIGS, RIG_TYPES: RIG_TYPES, CHAR_TO_RIG: CHAR_TO_RIG,
+  rigOf: rigOf, hasRig: hasRig, weaponStrokes: weaponStrokes, weaponStroke: weaponStroke, anchorOf: anchorOf
+};
+
+};
+__m["src/render/v3-skills.js"] = function (module, exports, require) {
+'use strict';
+// 2026-12-26 v3 新技能分镜（13 将主动技能 + 武器技能）：纯绘制函数，不碰规则、不读时钟、不用随机数。
+// 由 stroke-draw.drawHeroSkill 在开头调用：draw(ctx, sd, kind, x, y, tx, ty, s, cell, sx, sy, an, cx, cy)；
+// 返回 true 表示这个 kind 归本模块画。时间全部来自 s.clock（毫秒，从这次技能出手算起），
+// s.total / s.hitAt 来自 config/anim.js timeline；坐标：cx,cy = 武将牌心（像素），tx,ty = 这一笔锁定的敌人字心（像素），
+// cell = 一格像素，s.seg = 第几笔（0 = 主目标 / 只画一次的部分），sd = StrokeDraw 实例（可复用 drawWeapon/drawSlash/drawBowString）。
+// 依据：docs/02-需求/77-未设计13将v3设计与旧稿评测.md 第 4.2 节逐将分镜（帧 × 50ms 换算成毫秒）。
+var cfg = require('../config/index.js');
+var animCfg = require('../config/anim.js');
+// 下面五个小函数与 stroke-geom 的同名函数完全一致；这里自带一份，避免和 stroke-geom 互相 require 成环
+function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+function lerp(a, b, p) { return a + (b - a) * p; }
+function easeOut(p) { p = clamp01(p); return 1 - Math.pow(1 - p, 3); }
+function easeIn(p) { p = clamp01(p); return p * p; }
+function easeInOut(p) { p = clamp01(p); return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; }
+var TAU = Math.PI * 2;
+var C = animCfg.colors || {};
+
+// 本模块负责的 kind（stroke-geom 的通用技能轨迹块、game.js 的出手分支、draw.js 的分镜派发表共用同一份名单）
+var KINDS = {
+  wushuang: 1, baiyi: 1, changqu: 1, kurou: 1, yanren: 1, qiaobian: 1, pojun: 1, huxiao: 1, gongxin: 1, jianyu: 1, lianzhu: 1,
+  tiaoshuai: 1, langhao: 1, swordart: 1, lihua: 1, dugu: 1, firevolley: 1, feiqiang: 1, eagle: 1, firedragon: 1,
+  ricochet: 1, meteor: 1, hutou: 1, gouliao: 1, goldHit: 1, heavy: 1, pierceBack: 1, bladeWave: 1
+};
+
+// 2026-12-27 弓系武将持弓手位（像素）：与 stroke-geom.heroHandOf / draw.js 待机武器同一公式，
+// 横放牌从卡左缘往里 0.22 格、牌心往下 0.08 格；竖放牌 y 随 ext 拉伸。不再用牌心（两字缝）出弓/出箭。
+function heroHand(cx, cy, cell, an) {
+  var ext = (an && an.ext) || 1, dir = (an && an.dir) || 0;
+  if (dir === 1) return { x: cx - cell * 0.28, y: cy + cell * 0.08 * ext };
+  return { x: cx - cell * (ext / 2 - 0.22), y: cy + cell * 0.08 };
+}
+
+// 品阶色（金 / 青 / 紫）；没有品阶的退回武器主色
+function toneOf(an) {
+  var tc = cfg.units.HERO_TIER_COLORS || {};
+  var t = an && an.tier && tc[an.tier];
+  if (t) return t.glow;
+  var w = an && an.weapon && cfg.units.WEAPONS[an.weapon];
+  return (w && w.tone) || (C.gold || '#f2c23e');
+}
+// 进度：t 在 [a, b] 里的 0..1（区间外夹取）
+function seg(t, a, b) { return clamp01((t - a) / Math.max(1, b - a)); }
+// 圆环（低透明度细环，不写文字）
+function ring(ctx, px, py, r, color, a, w) {
+  if (a <= 0.01 || r <= 0) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, a);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, w || 2);
+  ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+// 圆点
+function dot(ctx, px, py, r, color, a) {
+  if (a <= 0.01 || r <= 0) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, a);
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+// 直线（两端圆头）
+function line(ctx, x0, y0, x1, y1, color, a, w) {
+  if (a <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, a);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, w || 2);
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.restore();
+}
+// 一簇小火苗（确定性抖动：只用 t 的正弦，不用随机数）
+function flame(ctx, px, py, r, t) {
+  if (r <= 0.5) return;
+  var sway = Math.sin(t / 70) * r * 0.22, h = r * (2.0 + 0.25 * Math.sin(t / 45));
+  ctx.save();
+  ctx.globalAlpha *= 0.86;
+  ctx.fillStyle = 'rgba(232,96,40,0.85)';
+  ctx.beginPath();
+  ctx.moveTo(px + sway * 0.2, py - h);
+  ctx.quadraticCurveTo(px + r * 0.95, py - h * 0.35, px + r * 0.55, py + r * 0.35);
+  ctx.quadraticCurveTo(px, py + r * 0.75, px - r * 0.55, py + r * 0.35);
+  ctx.quadraticCurveTo(px - r * 0.95, py - h * 0.25, px + sway * 0.2, py - h);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,206,110,0.9)';
+  ctx.beginPath();
+  ctx.ellipse(px, py + r * 0.08, r * 0.34, r * 0.5, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+// 一片花瓣（梨花 / 梅花点）：五个小圆围一圈
+function petal(ctx, px, py, r, rot, color, a) {
+  var i, pa;
+  if (a <= 0.01 || r <= 0.3) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, a);
+  ctx.fillStyle = color;
+  for (i = 0; i < 5; i++) {
+    pa = rot + i * TAU / 5;
+    ctx.beginPath(); ctx.arc(px + Math.cos(pa) * r * 0.52, py + Math.sin(pa) * r * 0.52, r * 0.42, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = '#ffe9a8';
+  ctx.beginPath(); ctx.arc(px, py, r * 0.3, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function draw(ctx, sd, kind, x, y, tx, ty, s, cell, sx, sy, an, cx, cy) {
+  if (!KINDS[kind]) return false;
+  var t = s.clock === undefined ? 0 : s.clock, H = s.hitAt || 0, T = s.total || 1;
+  var tone = toneOf(an), sg = s.seg || 0, i, p, q, e, f, ax, ay, ang, len, mx, my, nx, ny, ml, dx, dy;
+  var hasC = typeof cx === 'number' && isFinite(cx) && typeof cy === 'number' && isFinite(cy);
+  if (!hasC) { cx = (x + tx) / 2; cy = (y + ty) / 2; }
+  ang = Math.atan2(ty - cy, tx - cx);
+  dx = tx - cx; dy = ty - cy; ml = Math.sqrt(dx * dx + dy * dy) || 1;
+
+  if (kind === 'wushuang') {
+    // 吕布·无双连招：160–800ms 卡顶挥舞画戟（只画一次）；三道戟月 320/520/720ms 从牌心扫到目标；760ms 红色斩杀裂闪
+    if (sg === 0 && t >= 150 && t < 810) {
+      var wsw = easeOut(seg(t, 150, 220)) * (1 - easeIn(seg(t, 740, 810)));
+      var wha = -Math.PI / 2 + Math.sin((t - 150) / 85) * 1.15;
+      sd.drawWeapon(ctx, 'halberd', cx - Math.cos(wha) * cell * 0.42, cy - cell * 0.05 - Math.sin(wha) * cell * 0.42, wha, cell * 0.74, { gold: true, cell: cell, tone: tone, alpha: 0.25 + 0.65 * wsw });
+    }
+    var wsAt = [320, 520, 720], wi;
+    for (wi = 0; wi < 3; wi++) {
+      var w0 = wsAt[wi] - 150, w1 = wsAt[wi];
+      if (t >= w0 && t < w1) {
+        p = easeOut(seg(t, w0, w1));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+        sd.drawSlash(ctx, ax, ay, ang, cell * (wi === 1 ? 0.5 : 0.46), p, 0.92);
+        line(ctx, ax - Math.cos(ang) * cell * 0.4, ay - Math.sin(ang) * cell * 0.4, ax, ay, tone, 0.7, cell * 0.05);
+      } else if (t >= w1 && t < w1 + 190) {
+        p = seg(t, w1, w1 + 190);
+        ring(ctx, tx, ty, cell * (0.2 + 0.3 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.035);
+      }
+    }
+    if (t >= 760 && t < 1000) {
+      p = seg(t, 760, 1000);
+      ring(ctx, tx, ty, cell * (0.22 + 0.24 * easeOut(p)), '#c9302c', (1 - p) * 0.85, cell * 0.045);
+      line(ctx, tx - cell * 0.2, ty - cell * 0.16, tx + cell * 0.18, ty + cell * 0.2, '#c9302c', (1 - p) * 0.8, cell * 0.04);
+      line(ctx, tx + cell * 0.2, ty - cell * 0.18, tx - cell * 0.16, ty + cell * 0.2, '#c9302c', (1 - p) * 0.8, cell * 0.04);
+    }
+  } else if (kind === 'baiyi') {
+    // 吕蒙·白衣渡江：180–420ms 白衣「蒙」字虚影沿弧线飞到目标；命中白月牙；430–700ms 一道白线回卡（只由主目标那笔画）
+    var bS = 180, bE = 420;
+    if (t >= bS - 70 && t < bE + 190) {
+      nx = -dy / ml; ny = dx / ml;
+      mx = (cx + tx) / 2 + nx * cell * 0.45; my = (cy + ty) / 2 + ny * cell * 0.45;
+      if (t < bE) {
+        e = easeInOut(seg(t, bS, bE));
+        ax = (1 - e) * (1 - e) * cx + 2 * (1 - e) * e * mx + e * e * tx;
+        ay = (1 - e) * (1 - e) * cy + 2 * (1 - e) * e * my + e * e * ty;
+        p = clamp01((t - (bS - 70)) / 90) * 0.95;
+        if (t >= bS) {
+          ctx.save();
+          ctx.globalAlpha *= p;
+          ctx.fillStyle = 'rgba(226,240,255,0.42)';
+          ctx.beginPath(); ctx.arc(ax, ay, cell * 0.36, 0, TAU); ctx.fill();
+          ctx.fillStyle = 'rgba(250,253,255,0.96)';
+          ctx.font = 'bold ' + Math.round(cell * 0.5) + 'px "STXingkai","Kaiti SC","KaiTi",serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('蒙', ax, ay);
+          ctx.restore();
+          // 身后的白弧尾
+          e = easeInOut(seg(Math.max(bS, t - 70), bS, bE));
+          var tlx = (1 - e) * (1 - e) * cx + 2 * (1 - e) * e * mx + e * e * tx;
+          var tly = (1 - e) * (1 - e) * cy + 2 * (1 - e) * e * my + e * e * ty;
+          line(ctx, tlx, tly, ax, ay, 'rgba(236,246,255,0.75)', p * 0.85, cell * 0.06);
+        }
+        line(ctx, cx, cy, ax, ay, 'rgba(226,240,255,0.45)', p * 0.5, cell * 0.035);
+      } else {
+        e = seg(t, bE, bE + 190);
+        sd.drawSlash(ctx, tx, ty, ang, cell * 0.42, 1, (1 - e) * 0.9);
+      }
+    }
+    if (sg === 0 && t >= 430 && t < 700) {
+      p = easeInOut(seg(t, 430, 700));
+      q = Math.min(1, p + 0.12);
+      line(ctx, lerp(tx, cx, p), lerp(ty, cy, p), lerp(tx, cx, q), lerp(ty, cy, q), 'rgba(240,248,255,0.85)', 0.8, cell * 0.05);
+    }
+  } else if (kind === 'changqu') {
+    // 李典·长驱直入：0–320ms 卡边枪尖聚三朵小梨花 → 320–460ms 突刺到目标（460 命中）→ 命中环
+    if (t < 320) {
+      q = seg(t, 0, 320);
+      ax = cx + Math.cos(ang) * cell * (0.68 + 0.14 * q); ay = cy + Math.sin(ang) * cell * (0.68 + 0.14 * q);
+      sd.drawWeapon(ctx, 'pearSpear', cx + Math.cos(ang) * cell * 0.1, cy + Math.sin(ang) * cell * 0.1, ang, cell * 0.62, { gold: true, cell: cell, tone: tone, alpha: 0.9 });
+      for (i = 0; i < 3; i++) {
+        dot(ctx, ax + Math.cos(i * 2.1 + t / 130) * cell * 0.12, ay + Math.sin(i * 2.1 + t / 130) * cell * 0.12, cell * 0.05, i === 1 ? '#ffffff' : '#ffe9a8', (0.35 + 0.4 * q) * (sg === 0 ? 1 : 0.7));
+      }
+    } else if (t < H) {
+      p = easeOut(seg(t, 320, H));
+      ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+      if (sg === 0) {
+        line(ctx, cx, cy, ax, ay, tone, 0.85, cell * 0.06);
+        sd.drawWeapon(ctx, 'pearSpear', ax - Math.cos(ang) * cell * 0.62, ay - Math.sin(ang) * cell * 0.62, ang, cell * 0.62, { gold: true, cell: cell, tone: tone });
+      } else {
+        // 两道分叉枪影：比主刺细、淡
+        line(ctx, lerp(cx, tx, 0.25), lerp(cy, ty, 0.25), ax, ay, '#ffe9a8', 0.7, cell * 0.042);
+      }
+    } else if (t < H + 220) {
+      p = seg(t, H, H + 220);
+      ring(ctx, tx, ty, cell * (0.18 + 0.28 * easeOut(p)), sg === 0 ? tone : '#ffe9a8', (1 - p) * 0.8, cell * 0.035);
+    }
+  } else if (kind === 'kurou') {
+    // 黄盖·苦肉火计：0–220ms 冷色剑指向目标 → 220–620ms 三团火沿路径走到目标 → 620ms 火环 + 持续火苗
+    if (t < 760) {
+      p = easeOut(seg(t, 0, 220));
+      len = cell * (0.5 + 0.3 * p);
+      sd.drawWeapon(ctx, 'jian', cx + Math.cos(ang) * cell * 0.25, cy + Math.sin(ang) * cell * 0.25, ang, len, { gold: true, cell: cell, tone: '#a9d6e6', alpha: 0.55 + 0.35 * p });
+    }
+    if (t >= 220 && t < H) {
+      p = seg(t, 220, H);
+      for (i = 0; i < 3; i++) {
+        q = clamp01(p * 1.45 - i * 0.16);
+        ax = lerp(cx, tx, q) + Math.sin((t + i * 90) / 70) * cell * 0.07;
+        ay = lerp(cy, ty, q) - cell * 0.04 + Math.cos((t + i * 70) / 60) * cell * 0.05;
+        if (q > 0.02) flame(ctx, ax, ay, cell * (0.14 + 0.035 * i), t + i * 60);
+      }
+    }
+    if (t >= H && t < H + 460) {
+      p = seg(t, H, H + 460);
+      ring(ctx, tx, ty, cell * (0.24 + 0.34 * easeOut(p)), '#e8503a', (1 - p) * 0.9, cell * 0.05);
+      flame(ctx, tx + Math.sin(t / 60) * cell * 0.05, ty - cell * 0.04, cell * (0.2 + 0.05 * Math.sin(t / 50)), t);
+    }
+  } else if (kind === 'yanren') {
+    // 张苞·燕人三连刺：260 / 420 / 580ms 各一刺，枪尖每刺都伸到敌人字前，段间收回一半
+    var yAt = [260, 420, 580], yi;
+    for (yi = 0; yi < 3; yi++) {
+      var yh = yAt[yi];
+      if (t < yh - 130 || t >= yh + 110) continue;
+      f = t < yh ? lerp(0.15, 1, easeOut(seg(t, yh - 130, yh))) : lerp(1, 0.5, easeOut(seg(t, yh, yh + 100)));
+      ax = lerp(cx, tx, f); ay = lerp(cy, ty, f);
+      line(ctx, lerp(cx, tx, 0.1), lerp(cy, ty, 0.1), ax, ay, tone, 0.9, cell * 0.055);
+      sd.drawWeapon(ctx, 'ironSpear', ax - Math.cos(ang) * cell * 0.42, ay - Math.sin(ang) * cell * 0.42, ang, cell * 0.42, { gold: true, cell: cell, tone: tone });
+      if (t >= yh && t < yh + 120) {
+        p = seg(t, yh, yh + 120);
+        ring(ctx, tx, ty, cell * (0.16 + 0.24 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.03);
+      }
+    }
+  } else if (kind === 'qiaobian') {
+    // 张郃·巧变回马枪：主目标 200–360 去程（360 命中）→ 360–420 一磕 → 420–620 旋转飞回（620 再中主目标）；身后敌人 540 被回程扫到
+    if (sg === 0) {
+      if (t >= 200 && t < 360) {
+        p = easeOut(seg(t, 200, 360));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+        sd.drawWeapon(ctx, 'pearSpear', ax - Math.cos(ang) * cell * 0.82, ay - Math.sin(ang) * cell * 0.82, ang, cell * 0.82, { gold: true, cell: cell, tone: tone });
+      } else if (t >= 360 && t < 420) {
+        p = seg(t, 360, 420);
+        ring(ctx, tx, ty, cell * (0.18 + 0.2 * easeOut(p)), tone, (1 - p) * 0.75, cell * 0.03);
+      } else if (t >= 420 && t < 640) {
+        p = easeIn(seg(t, 420, 620));
+        ax = lerp(tx, cx, p); ay = lerp(ty, cy, p);
+        var qa = ang + Math.PI + p * TAU;
+        sd.drawWeapon(ctx, 'pearSpear', ax - Math.cos(qa) * cell * 0.45, ay - Math.sin(qa) * cell * 0.45, qa, cell * 0.82, { gold: true, cell: cell, tone: tone, alpha: 0.9 });
+        line(ctx, lerp(tx, cx, p), lerp(ty, cy, p), lerp(tx, cx, Math.min(1, p + 0.1)), lerp(ty, cy, Math.min(1, p + 0.1)), tone, 0.4, cell * 0.03);
+        if (t >= 620) {
+          p = seg(t, 620, 660);
+          ring(ctx, tx, ty, cell * (0.16 + 0.24 * easeOut(p)), tone, (1 - p) * 0.85, cell * 0.03);
+        }
+      }
+    } else if (t >= 400 && t < 640) {
+      p = easeOut(seg(t, 400, 540));
+      ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+      line(ctx, lerp(cx, tx, 0.35), lerp(cy, ty, 0.35), ax, ay, tone, 0.7 * (1 - seg(t, 540, 640) * 0.6), cell * 0.045);
+      if (t >= 540 && t < 640) {
+        p = seg(t, 540, 640);
+        ring(ctx, tx, ty, cell * (0.15 + 0.22 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.03);
+      }
+    }
+  } else if (kind === 'pojun') {
+    // 关平·破军震地：0–220 举枪 → 220–420 杵下（420 命中主目标）→ 地裂细纹 + 震地环；周围敌人 440 起地面余震
+    if (sg === 0 && t < 220) {
+      p = easeOut(seg(t, 0, 220));
+      sd.drawWeapon(ctx, 'hookSpear', cx, cy - cell * 0.1 - cell * 0.62 * p, -Math.PI / 2, cell * 0.72, { gold: true, cell: cell, tone: tone, alpha: 0.9 });
+    } else if (sg === 0 && t < H) {
+      p = easeIn(seg(t, 220, H));
+      var pTipY = lerp(ty - cell * 0.95, ty - cell * 0.05, p);
+      sd.drawWeapon(ctx, 'hookSpear', tx, pTipY - cell * 0.82, Math.PI / 2, cell * 0.82, { gold: true, cell: cell, tone: tone });
+    }
+    if (t >= H && t < H + 440) {
+      p = seg(t, H, H + 440);
+      ring(ctx, tx, ty + cell * 0.08, cell * (0.22 + (sg === 0 ? 0.62 : 0.38) * easeOut(p)), tone, (1 - p) * 0.85, cell * 0.05);
+      if (sg === 0) {
+        for (i = 0; i < 6; i++) {
+          var ca = i * Math.PI / 3 + 0.3, cr0 = cell * (0.14 + 0.28 * p), cr1 = cr0 + cell * 0.18 * (1 - p);
+          line(ctx, tx + Math.cos(ca) * cr0, ty + Math.sin(ca) * cr0 * 0.7 + cell * 0.08, tx + Math.cos(ca) * cr1, ty + Math.sin(ca) * cr1 * 0.7 + cell * 0.08, '#5a3a1a', (1 - p) * 0.8, cell * 0.03);
+        }
+      }
+    }
+  } else if (kind === 'huxiao') {
+    // 关兴·虎啸锁喉：0–220 收枪蓄力 → 220–380 极快直刺（三道速度线，380 命中）→ 命中环 + 敌人字上方扣一个细环
+    if (t < 220) {
+      p = easeOut(seg(t, 0, 220));
+      sd.drawWeapon(ctx, 'ironSpear', cx - Math.cos(ang) * cell * 0.28, cy - Math.sin(ang) * cell * 0.28 - cell * 0.04, ang, cell * (0.36 + 0.1 * p), { gold: true, cell: cell, tone: tone, alpha: 0.85 });
+    } else if (t < H) {
+      p = easeOut(seg(t, 220, H));
+      ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+      for (i = -1; i <= 1; i++) {
+        line(ctx, cx - Math.sin(ang) * i * cell * 0.09, cy + Math.cos(ang) * i * cell * 0.09,
+          ax - Math.sin(ang) * i * cell * 0.09 - Math.cos(ang) * cell * 0.3, ay + Math.cos(ang) * i * cell * 0.09 - Math.sin(ang) * cell * 0.3, '#fff2c8', 0.55, cell * 0.03);
+      }
+      sd.drawWeapon(ctx, 'ironSpear', ax - Math.cos(ang) * cell * 0.72, ay - Math.sin(ang) * cell * 0.72, ang, cell * 0.72, { gold: true, cell: cell, tone: tone });
+    } else if (t < H + 380) {
+      p = seg(t, H, H + 380);
+      ring(ctx, tx, ty, cell * (0.2 + 0.3 * easeOut(p)), tone, (1 - p) * 0.85, cell * 0.04);
+      ring(ctx, tx, ty - cell * 0.42, cell * 0.17, '#f2c23e', (1 - p) * 0.9, cell * 0.032);
+    }
+  } else if (kind === 'gongxin') {
+    // 马谡·攻心（不造成伤害）：0–200 收剑 → 200–360 直刺送出一缕青色剑气 → 360 起目标处三圈青色回旋波纹
+    if (t < 200) {
+      p = easeOut(seg(t, 0, 200));
+      sd.drawWeapon(ctx, 'kuojian', cx - Math.cos(ang) * cell * 0.18, cy - Math.sin(ang) * cell * 0.18, ang, cell * (0.38 + 0.1 * p), { gold: true, cell: cell, tone: tone, alpha: 0.85 });
+    } else if (t < H) {
+      p = easeOut(seg(t, 200, H));
+      ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+      line(ctx, cx, cy, ax, ay, 'rgba(85,207,197,0.7)', 0.8, cell * 0.045);
+      for (i = 0; i < 4; i++) {
+        q = (i + 1) / 5;
+        if (q > p) continue;
+        dot(ctx, lerp(cx, tx, q), lerp(cy, ty, q) + Math.sin(q * 9 + t / 60) * cell * 0.06, cell * 0.045, '#8fe8dc', 0.85);
+      }
+    } else if (t < H + 520) {
+      p = seg(t, H, H + 520);
+      for (i = 0; i < 3; i++) ring(ctx, tx, ty, cell * (0.18 + 0.11 * i + 0.18 * p), '#55cfc5', (1 - p) * (0.8 - i * 0.2), cell * 0.03);
+    }
+  } else if (kind === 'jianyu') {
+    // 黄祖·箭雨：60–240 卡左上抬弓拉满（只画一次）→ 240–380 三支箭抛物线落到目标（380 命中）
+    // 2026-12-27：弓/箭起点改持弓手位（卡左缘），不再固定偏半格（两字牌时偏到名字中间）
+    var jh = heroHand(cx, cy, cell, an);
+    if (sg === 0 && t >= 60 && t < 360) {
+      p = easeInOut(seg(t, 60, 240));
+      sd.drawBowString(ctx, jh.x, jh.y - cell * 0.05, ang - 0.85 * p, cell * 0.58, p, t < 240, 0.9);
+    }
+    if (t >= 180 && t < H) {
+      p = seg(t, 180, H);
+      e = easeOut(p);
+      ax = lerp(jh.x, tx, e);
+      ay = lerp(jh.y - cell * 0.4, ty, e) - Math.sin(p * Math.PI) * cell * 0.9;
+      for (i = -1; i <= 1; i++) {
+        ctx.save();
+        ctx.translate(ax + i * cell * 0.1, ay - Math.abs(i) * cell * 0.05);
+        ctx.rotate(Math.PI / 2 + (0.5 - e) * 1.2);
+        sd.drawWeapon(ctx, 'gong', 0, 0, 0, cell * 0.5, { gold: true, cell: cell, tone: tone });
+        ctx.restore();
+      }
+    } else if (t >= H && t < H + 220) {
+      p = seg(t, H, H + 220);
+      ring(ctx, tx, ty, cell * (0.16 + 0.26 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.03);
+    }
+  } else if (kind === 'lianzhu') {
+    // 马忠·连珠箭：300 / 400 / 500 / 600ms 四箭依次射向主目标；最后一箭后淡蓝减速环
+    // 2026-12-27：箭与弓从持弓手位（卡左缘）出发，和待机武器同位；不再从两字牌正中出箭
+    var lAt = [300, 400, 500, 600], li;
+    var lh0 = heroHand(cx, cy, cell, an), lAng = Math.atan2(ty - lh0.y, tx - lh0.x);
+    for (li = 0; li < 4; li++) {
+      var lh = lAt[li];
+      if (t >= lh - 150 && t < lh) {
+        p = easeOut(seg(t, lh - 150, lh));
+        ax = lerp(lh0.x, tx, p); ay = lerp(lh0.y, ty, p);
+        line(ctx, ax - Math.cos(lAng) * cell * 0.36, ay - Math.sin(lAng) * cell * 0.36, ax, ay, '#f2c23e', 0.8, cell * 0.045);
+        sd.drawWeapon(ctx, 'gong', ax - Math.cos(lAng) * cell * 0.52, ay - Math.sin(lAng) * cell * 0.52, lAng, cell * 0.52, { gold: true, cell: cell, tone: tone });
+      } else if (t >= lh && t < lh + 150) {
+        p = seg(t, lh, lh + 150);
+        ring(ctx, tx, ty, cell * (0.12 + 0.16 * easeOut(p)), tone, (1 - p) * 0.7, cell * 0.025);
+      }
+    }
+    if (t >= 600 && t < 920) {
+      p = seg(t, 600, 920);
+      ring(ctx, tx, ty, cell * (0.3 + 0.18 * easeOut(p)), '#4a7fb5', (1 - p) * 0.75, cell * 0.035);
+    }
+  } else if (kind === 'tiaoshuai') {
+    // 方天画戟·挑摔：160–300 戟尖伸到目标（300 命中）→ 300–410 把敌人挑到半空 → 410–470 抡下 → 470 落地砸倒一片
+    if (t >= 120 && t < 420) {
+      p = seg(t, 160, 300);
+      e = t < 300 ? easeOut(p) : 1;
+      ax = lerp(cx, tx, e); ay = lerp(cy, ty, e);
+      if (t >= 300) { q = Math.sin(seg(t, 300, 420) * Math.PI); ay -= cell * 0.55 * (seg(t, 300, 410) < 1 ? easeOut(seg(t, 300, 410)) : 1 - easeIn(seg(t, 410, 420))); }
+      sd.drawWeapon(ctx, 'halberd', ax - Math.cos(ang) * cell * 0.85, ay - Math.sin(ang) * cell * 0.85, ang, cell * 0.85, { gold: true, cell: cell, tone: tone });
+      if (t >= 300 && t < 380) { p = seg(t, 300, 380); ring(ctx, tx, ty, cell * (0.2 + 0.2 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.035); }
+    }
+    if (t >= 470 && t < 760) {
+      p = seg(t, 470, 760);
+      ring(ctx, tx, ty + cell * 0.06, cell * (0.24 + 0.5 * easeOut(p)), tone, (1 - p) * 0.9, cell * 0.05);
+      ring(ctx, tx, ty + cell * 0.06, cell * (0.16 + 0.28 * easeOut(p)), '#8a5a2a', (1 - p) * 0.6, cell * 0.04);
+    }
+  } else if (kind === 'langhao') {
+    // 狼牙棒·狼嚎 / 虎啸战刀·虎啸：0–380 卡面两圈声波扩到 1.5 格；200 起友军格子金边（在 heroSkillFx 里加 fx）
+    if (t >= 120 && t < 500) {
+      for (i = 0; i < 2; i++) {
+        q = seg(t, 120 + i * 90, 420 + i * 90);
+        if (q <= 0 || q >= 1) continue;
+        ring(ctx, cx, cy, cell * (0.75 + 0.8 * easeOut(q)), i === 0 ? tone : '#fff1c0', (1 - q) * 0.7, cell * 0.05);
+      }
+    }
+    if (t >= 560 && t < 800) {
+      // 典韦自己再抡一锤
+      p = easeIn(seg(t, 560, 760));
+      ax = cx - cell * (0.5 + 0.3 * p); ay = cy - cell * (0.7 - 0.55 * p);
+      sd.drawWeapon(ctx, 'chui', ax, ay, Math.PI * 0.92, cell * 0.5, { gold: true, cell: cell, tone: tone, big: true });
+    }
+  } else if (kind === 'swordart') {
+    // 剑类通用（工作默认数值）：君子剑 = 目标及周围 1 格青白剑气横扫；小人剑 = 目标处自下而上一记阴刀 + 减速环
+    var saMode = s.mode || '';
+    if (saMode !== 'xiaoren') {
+      if (t >= H - 160 && t < H + 240) {
+        p = seg(t, H - 160, H);
+        if (t < H) {
+          ax = lerp(cx, tx, easeOut(p)); ay = lerp(cy, ty, easeOut(p));
+          sd.drawSlash(ctx, ax, ay, ang, cell * 0.44, p, 0.9);
+        }
+        if (t >= H) {
+          q = seg(t, H, H + 240);
+          ring(ctx, tx, ty, cell * (0.55 + 0.45 * easeOut(q)), '#bfe8ff', (1 - q) * 0.65, cell * 0.04);
+        }
+      }
+    }
+    if (saMode !== 'junzi') {
+      var xAt = H + (saMode === 'both' ? 220 : 0);
+      if (t >= xAt - 140 && t < xAt + 240) {
+        if (t < xAt) {
+          p = easeOut(seg(t, xAt - 140, xAt));
+          ax = lerp(cx, tx, p); ay = lerp(cy, ty, p) + cell * 0.25 * (1 - p);
+          line(ctx, ax - cell * 0.05, ay + cell * 0.22, ax + cell * 0.15, ay - cell * 0.22, '#3a2a5a', 0.85, cell * 0.07);
+        } else {
+          q = seg(t, xAt, xAt + 240);
+          ring(ctx, tx, ty, cell * (0.2 + 0.22 * easeOut(q)), '#7a5ab5', (1 - q) * 0.8, cell * 0.035);
+          if (saMode !== 'both') ring(ctx, tx, ty, cell * (0.34 + 0.16 * easeOut(q)), '#4a7fb5', (1 - q) * 0.5, cell * 0.03);
+        }
+      }
+    }
+  } else if (kind === 'lihua') {
+    // 梨花枪：660ms 起每朵梨花飞到目标（延迟由 heroSkillFx 按 55ms 错开）
+    if (t >= H - 300 && t < H + 200) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 300, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p) - Math.sin(p * Math.PI) * cell * 0.35;
+        petal(ctx, ax, ay, cell * 0.13, t / 40, '#ffffff', 0.95);
+      } else {
+        p = seg(t, H, H + 200);
+        petal(ctx, tx + Math.cos(t / 60) * cell * 0.12, ty + Math.sin(t / 50) * cell * 0.12, cell * 0.12 * (1 - 0.4 * p), t / 30, '#ffffff', 1 - p);
+        ring(ctx, tx, ty, cell * (0.14 + 0.2 * easeOut(p)), '#ffffff', (1 - p) * 0.6, cell * 0.025);
+      }
+    }
+  } else if (kind === 'dugu') {
+    // 独孤九剑：一柄细长飞剑从卡边沿弧线穿到目标
+    if (t >= H - 200 && t < H + 220) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 200, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p) - Math.sin(p * Math.PI) * cell * 0.25;
+        line(ctx, ax - Math.cos(ang) * cell * 0.5, ay - Math.sin(ang) * cell * 0.5, ax, ay, '#dfe6f2', 0.9, cell * 0.05);
+        line(ctx, ax - Math.cos(ang) * cell * 0.3, ay - Math.sin(ang) * cell * 0.3, ax, ay, '#8fb4e8', 0.8, cell * 0.025);
+      } else {
+        p = seg(t, H, H + 220);
+        ring(ctx, tx, ty, cell * (0.16 + 0.22 * easeOut(p)), '#dfe6f2', (1 - p) * 0.75, cell * 0.03);
+      }
+    }
+  } else if (kind === 'firevolley') {
+    // 诸葛连弩：三支火箭依次射向目标（2026-12-27：从持弓手位出发，不再从两字牌正中出箭）
+    var fh = heroHand(cx, cy, cell, an), fAng = Math.atan2(ty - fh.y, tx - fh.x);
+    for (i = 0; i < 3; i++) {
+      var fAt = H + i * 45;
+      if (t >= fAt - 150 && t < fAt) {
+        p = easeOut(seg(t, fAt - 150, fAt));
+        ax = lerp(fh.x, tx, p); ay = lerp(fh.y, ty, p) - (i - 1) * cell * 0.08 * Math.sin(p * Math.PI);
+        line(ctx, ax - Math.cos(fAng) * cell * 0.4, ay - Math.sin(fAng) * cell * 0.4, ax, ay, '#f2c23e', 0.85, cell * 0.05);
+        flame(ctx, ax - Math.cos(fAng) * cell * 0.18, ay - Math.sin(fAng) * cell * 0.18, cell * 0.07, t + i * 40);
+      } else if (t >= fAt && t < fAt + 160) {
+        p = seg(t, fAt, fAt + 160);
+        ring(ctx, tx, ty, cell * (0.12 + 0.14 * easeOut(p)), '#e8503a', (1 - p) * 0.7, cell * 0.025);
+      }
+    }
+  } else if (kind === 'feiqiang') {
+    // 龙胆亮银枪（飞枪）：银白长枪从牌边飞向目标
+    if (t >= H - 220 && t < H + 200) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 220, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+        sd.drawWeapon(ctx, 'silverSpear', ax - Math.cos(ang) * cell * 0.8, ay - Math.sin(ang) * cell * 0.8, ang, cell * 0.8, { gold: true, cell: cell, tone: '#dfe6f2' });
+        line(ctx, ax - Math.cos(ang) * cell * 1.2, ay - Math.sin(ang) * cell * 1.2, ax - Math.cos(ang) * cell * 0.6, ay - Math.sin(ang) * cell * 0.6, '#dfe6f2', 0.5, cell * 0.035);
+      } else {
+        p = seg(t, H, H + 200);
+        ring(ctx, tx, ty, cell * (0.16 + 0.24 * easeOut(p)), '#dfe6f2', (1 - p) * 0.8, cell * 0.03);
+      }
+    }
+  } else if (kind === 'eagle') {
+    // 射雕弓·老鹰：一只鹰影沿敌军来路俯冲到目标（延迟 230ms 一个，由 heroSkillFx 错开）
+    var eh = heroHand(cx, cy, cell, an);
+    if (t >= H - 300 && t < H + 240) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 300, H));
+        nx = -dy / ml; ny = dx / ml;
+        ax = lerp(eh.x, tx, p); ay = lerp(eh.y - cell * 0.5, ty, p) - Math.sin(p * Math.PI) * cell * 0.3;
+        ctx.save();
+        ctx.translate(ax, ay); ctx.rotate(ang + Math.PI / 2);
+        ctx.globalAlpha *= 0.9;
+        ctx.fillStyle = '#4a3520';
+        ctx.beginPath();
+        var ew = cell * 0.3 * (0.75 + 0.25 * Math.sin(t / 50));
+        ctx.moveTo(0, -cell * 0.1);
+        ctx.lineTo(-ew, -cell * 0.02); ctx.lineTo(-ew * 0.4, cell * 0.08); ctx.lineTo(0, cell * 0.04);
+        ctx.lineTo(ew * 0.4, cell * 0.08); ctx.lineTo(ew, -cell * 0.02);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#d9a63c';
+        ctx.beginPath(); ctx.moveTo(0, -cell * 0.19); ctx.lineTo(-cell * 0.035, -cell * 0.08); ctx.lineTo(cell * 0.035, -cell * 0.08); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      } else {
+        p = seg(t, H, H + 240);
+        ring(ctx, tx, ty, cell * (0.16 + 0.24 * easeOut(p)), '#8a5a2a', (1 - p) * 0.75, cell * 0.03);
+      }
+    }
+  } else if (kind === 'firedragon') {
+    // 铁胎弓·火龙：卡边一道火龙弧线（路径上的火由 firezone 状态画）
+    var dh = heroHand(cx, cy, cell, an);
+    if (t >= 0 && t < 900) {
+      p = easeOut(seg(t, 0, H));
+      ax = dh.x + Math.cos(ang) * cell * (0.6 + 0.6 * p); ay = dh.y + Math.sin(ang) * cell * (0.6 + 0.6 * p);
+      flame(ctx, ax, ay, cell * 0.18 * p, t);
+      ring(ctx, dh.x, dh.y, cell * (0.5 + 0.4 * p), '#e8503a', (1 - p) * 0.6, cell * 0.04);
+    }
+  } else if (kind === 'ricochet') {
+    // 霸王弓·弹射：箭从主目标附近折向被弹到的敌人（延迟 180ms）
+    var rh = heroHand(cx, cy, cell, an), rAng = Math.atan2(ty - rh.y, tx - rh.x);
+    if (t >= H - 220 && t < H + 200) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 220, H));
+        ax = lerp(rh.x, tx, p); ay = lerp(rh.y, ty, p);
+        sd.drawWeapon(ctx, 'gong', ax - Math.cos(rAng) * cell * 0.6, ay - Math.sin(rAng) * cell * 0.6, rAng, cell * 0.6, { gold: true, cell: cell, tone: tone });
+        line(ctx, ax - Math.cos(rAng) * cell * 1.0, ay - Math.sin(rAng) * cell * 1.0, ax - Math.cos(rAng) * cell * 0.55, ay - Math.sin(rAng) * cell * 0.55, '#f2c23e', 0.5, cell * 0.035);
+      } else {
+        p = seg(t, H, H + 200);
+        ring(ctx, tx, ty, cell * (0.15 + 0.22 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.03);
+      }
+    }
+  } else if (kind === 'meteor') {
+    // 七星刀·流星雨：蓝白流星从目标上方斜落
+    if (t >= H - 260 && t < H + 240) {
+      if (t < H) {
+        p = easeIn(seg(t, H - 260, H));
+        for (i = -1; i <= 1; i++) {
+          ax = tx + i * cell * 0.22 - cell * 0.5 * (1 - p); ay = ty - cell * 1.2 * (1 - p) + i * cell * 0.1;
+          line(ctx, ax, ay, ax + cell * 0.34, ay + cell * 0.2, i === 0 ? '#eaf4ff' : '#a9d6e6', 0.85, cell * (i === 0 ? 0.06 : 0.04));
+          dot(ctx, ax + cell * 0.34, ay + cell * 0.2, cell * (i === 0 ? 0.08 : 0.055), '#ffffff', 0.95);
+        }
+      } else {
+        p = seg(t, H, H + 240);
+        ring(ctx, tx, ty, cell * (0.22 + 0.32 * easeOut(p)), '#a9d6e6', (1 - p) * 0.85, cell * 0.04);
+      }
+    }
+  } else if (kind === 'hutou') {
+    // 虎头湛金枪（非马超）：三道金枪从上方并排钉到目标
+    if (t >= H - 260 && t < H + 240) {
+      if (t < H) {
+        p = easeIn(seg(t, H - 260, H));
+        for (i = -1; i <= 1; i++) {
+          ax = tx + i * cell * 0.2; ay = lerp(ty - cell * 1.1, ty - cell * 0.08, p);
+          sd.drawWeapon(ctx, 'goldSpear', ax - Math.cos(Math.PI / 2) * cell * 0.6, ay - cell * 0.6, Math.PI / 2, cell * 0.62, { gold: true, cell: cell, tone: '#f2c23e' });
+        }
+      } else {
+        p = seg(t, H, H + 240);
+        ring(ctx, tx, ty, cell * (0.2 + 0.3 * easeOut(p)), '#f2c23e', (1 - p) * 0.85, cell * 0.04);
+      }
+    }
+  } else if (kind === 'gouliao') {
+    // 钩镰枪：钩线从卡边甩到目标（540 命中）→ 钩倒（目标处淡金环；回拖 40ms 后由 heroSkillFx 加拖拽环）
+    if (t >= H - 280 && t < H + 320) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 280, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p) - Math.sin(p * Math.PI) * cell * 0.2;
+        line(ctx, cx, cy, ax, ay, tone, 0.85, cell * 0.045);
+        sd.drawWeapon(ctx, 'hookSpear', ax - Math.cos(ang) * cell * 0.55, ay - Math.sin(ang) * cell * 0.55, ang, cell * 0.55, { gold: true, cell: cell, tone: tone });
+      } else if (t < H + 160) {
+        p = seg(t, H, H + 160);
+        ring(ctx, tx, ty, cell * (0.18 + 0.24 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.035);
+      } else {
+        p = seg(t, H + 160, H + 320);
+        line(ctx, tx - Math.cos(ang) * cell * 0.3 * p, ty - Math.sin(ang) * cell * 0.3 * p, tx - Math.cos(ang) * cell * (0.3 * p + 0.2), ty - Math.sin(ang) * cell * (0.3 * p + 0.2), tone, (1 - p) * 0.8, cell * 0.04);
+      }
+    }
+  } else if (kind === 'goldHit') {
+    // 古锭刀·首击：目标处一颗金色小亮星（得 1 馒头）
+    if (t < 500) {
+      p = seg(t, 0, 500);
+      ring(ctx, tx, ty, cell * (0.2 + 0.2 * easeOut(p)), '#f2c23e', (1 - p) * 0.85, cell * 0.035);
+      dot(ctx, tx, ty - cell * 0.3 - cell * 0.25 * easeOut(p), cell * 0.07 * (1 - p * 0.5), '#ffe9a8', 1 - p);
+    }
+  } else if (kind === 'heavy') {
+    // 绿装重击：一道粗金线砸到目标（540 命中）
+    if (t >= H - 200 && t < H + 220) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 200, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+        line(ctx, cx, cy, ax, ay, tone, 0.85, cell * 0.1);
+        line(ctx, cx, cy, ax, ay, '#fff6d8', 0.8, cell * 0.035);
+      } else {
+        p = seg(t, H, H + 220);
+        ring(ctx, tx, ty, cell * (0.22 + 0.3 * easeOut(p)), tone, (1 - p) * 0.85, cell * 0.045);
+      }
+    }
+  } else if (kind === 'pierceBack') {
+    // 长枪：枪影越过主目标继续钉到身后敌人（620 命中）
+    if (t >= H - 280 && t < H + 200) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 280, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+        line(ctx, cx + Math.cos(ang) * cell * 0.6, cy + Math.sin(ang) * cell * 0.6, ax, ay, tone, 0.75, cell * 0.05);
+        line(ctx, cx + Math.cos(ang) * cell * 0.6, cy + Math.sin(ang) * cell * 0.6, ax, ay, '#fff6d8', 0.7, cell * 0.022);
+      } else {
+        p = seg(t, H, H + 200);
+        ring(ctx, tx, ty, cell * (0.16 + 0.22 * easeOut(p)), tone, (1 - p) * 0.8, cell * 0.03);
+      }
+    }
+  } else if (kind === 'bladeWave') {
+    // 三尖刀·刀气：月牙刀气沿直线扫到每个目标（540 命中）
+    if (t >= H - 200 && t < H + 240) {
+      if (t < H) {
+        p = easeOut(seg(t, H - 200, H));
+        ax = lerp(cx, tx, p); ay = lerp(cy, ty, p);
+        sd.drawSlash(ctx, ax, ay, ang, cell * 0.42, 1, 0.9);
+      } else {
+        p = seg(t, H, H + 240);
+        sd.drawSlash(ctx, tx, ty, ang, cell * 0.42, 1, (1 - p) * 0.8);
+        ring(ctx, tx, ty, cell * (0.18 + 0.26 * easeOut(p)), tone, (1 - p) * 0.7, cell * 0.035);
+      }
+    }
+  }
+  return true;
+}
+
+module.exports = { draw: draw, KINDS: KINDS };
+
+};
 __m["src/save.js"] = function (module, exports, require) {
 'use strict';
 // 本地存档读取。字段迁移由 meta.normalize 统一负责；这里只做 JSON 解析和版本保护。
 var KEY = 'zyad_save';
-var VERSION = 3;
+var VERSION = 4;
 
 function defaults() {
-  return { v: VERSION, coins: 600, stars: 0, plays: 0, wins: 0, bestWave: 0 };
+  return { v: VERSION, coins: 0, stars: 0, plays: 0, wins: 0, bestWave: 0 };
 }
 
 function load(platform) {

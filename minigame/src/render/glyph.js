@@ -12,7 +12,10 @@ var FONTS = {
   kai: '"KaiTi","STKaiti","Kaiti SC","SimSun",serif',
   brush: '"STXingkai","FZShuTi","KaiTi","STKaiti","Kaiti SC","SimSun",serif',
   wei: '"STXinwei","FZShuTi","STKaiti","KaiTi","Kaiti SC","SimSun",serif',
-  ui: '"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif'
+  ui: '"Microsoft YaHei","PingFang SC","Heiti SC","SimHei",sans-serif',
+  // v0.6.15：棋子字专用。行楷优先（华文行楷 STXingkai），退回楷体；下面 get() 对 troop 不做 bold 合成加粗。
+  // 原因：书法字靠笔画粗细出味，bold 会把笔锋糊成墨团（用户 2026-12-21 反馈"这是什么字体，太丑了"）。
+  troop: '"STXingkai","Kaiti SC","STKaiti","KaiTi","SimSun",serif'
 };
 
 function Glyphs(platform) {
@@ -35,7 +38,8 @@ Glyphs.prototype.get = function (text, size, color, stroke, font, sw) {
   var key = text + '|' + size + '|' + color + '|' + (stroke || '') + '|' + (font || 'kai') + '|' + (sw || '');
   var g = this.cache[key];
   if (g) return g;
-  var m = this.mctx, fstr = 'bold ' + Math.round(size * k) + 'px ' + fam;
+  // v0.6.15：troop 行楷不加粗，保留笔锋；其余字体维持原 bold 写法不变。
+  var m = this.mctx, fstr = (font === 'troop' ? '' : 'bold ') + Math.round(size * k) + 'px ' + fam;
   m.font = fstr;
   var w = Math.ceil(m.measureText(text).width) + Math.ceil(10 * k);
   var h = Math.ceil(size * 1.4 * k);

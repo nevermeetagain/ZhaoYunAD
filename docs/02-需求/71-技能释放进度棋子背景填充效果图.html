@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>技能释放进度 · 棋子背景填充效果图</title>
+<style>
+  :root {
+    --paper: #efe5d1;
+    --white: #faf6ea;
+    --ink: #2f2a25;
+    --ink2: #6b5f52;
+    --gold: #d9a63c;
+    --gold-hi: #f2c23e;
+    --teal: #2f9a94;
+    --teal-hi: #55cfc5;
+    --purple: #8a5ac2;
+    --purple-hi: #ad84e0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #241c15;
+    color: var(--ink);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    padding: 28px 16px 48px;
+  }
+  .sheet {
+    max-width: 1060px;
+    margin: 0 auto;
+    background:
+      radial-gradient(120% 80% at 50% 0%, rgba(255,255,255,0.35), transparent 60%),
+      var(--paper);
+    border: 2px solid #b89a6a;
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.4);
+    padding: 28px 32px 34px;
+  }
+  h1 {
+    margin: 0 0 6px;
+    font-family: "STXingkai", "KaiTi", "华文行楷", "楷体", serif;
+    font-size: 34px;
+    color: #8a2a20;
+    letter-spacing: 2px;
+  }
+  .sub { color: var(--ink2); font-size: 14px; margin-bottom: 22px; line-height: 1.7; }
+  .tag {
+    display: inline-block;
+    background: rgba(168,56,44,0.12);
+    color: #8a2a20;
+    border: 1px solid rgba(168,56,44,0.35);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    margin-right: 6px;
+  }
+  .live {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 26px;
+    align-items: center;
+    background: rgba(255,252,243,0.65);
+    border: 1px solid rgba(139,106,72,0.35);
+    border-radius: 14px;
+    padding: 22px 24px;
+    margin-bottom: 26px;
+  }
+  .live-left { display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  .live-info { flex: 1; min-width: 280px; }
+  .live-info h2 {
+    margin: 0 0 8px;
+    font-family: "STXingkai", "KaiTi", "楷体", serif;
+    font-size: 26px;
+    color: #1f7f7a;
+  }
+  .status {
+    font-size: 17px;
+    margin: 10px 0 14px;
+    color: #3b3128;
+    min-height: 26px;
+  }
+  .status b { color: #1f7f7a; }
+  .status.ready b { color: #b8561f; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+  button {
+    font: inherit;
+    font-size: 15px;
+    padding: 9px 16px;
+    border-radius: 10px;
+    border: 1px solid #7a4a1a;
+    background: linear-gradient(#d9a63c, #b8862a);
+    color: #2a1a05;
+    cursor: pointer;
+    box-shadow: 0 2px 0 rgba(90,58,18,0.45);
+  }
+  button.ghost { background: #f7f0de; color: #5b4630; border-color: #a88d68; box-shadow: none; }
+  button:active { transform: translateY(1px); }
+
+  /* ---------- 棋子本体 ---------- */
+  .hero-tile {
+    position: relative;
+    display: flex;
+    border-radius: 12px;
+    isolation: isolate;
+    filter: drop-shadow(0 5px 7px rgba(70,48,26,0.18));
+  }
+  .hero-tile .cell {
+    position: relative;
+    width: var(--cell, 132px);
+    height: var(--cell, 132px);
+    background: var(--white);
+    border: 2px solid rgba(120,96,64,0.5);
+    box-shadow: inset 0 0 0 3px rgba(255,255,255,0.7);
+    overflow: hidden;
+  }
+  .hero-tile .cell + .cell { margin-left: -2px; }
+  .hero-tile .cell:first-child { border-radius: 10px 0 0 10px; }
+  .hero-tile .cell:last-child { border-radius: 0 10px 10px 0; }
+  .hero-tile .fill {
+    position: absolute;
+    left: 3px;
+    right: 3px;
+    bottom: 3px;
+    height: calc((100% - 6px) * var(--fill, 0));
+    transition: height 420ms cubic-bezier(.2,.8,.2,1);
+    z-index: 2;
+    border-radius: 4px 4px 7px 7px;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .hero-tile .fill::before {
+    content: "";
+    position: absolute;
+    left: -5%;
+    right: -5%;
+    top: -11px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--fill-hi, var(--teal-hi));
+    opacity: 0.92;
+    animation: wave 1.8s ease-in-out infinite alternate;
+  }
+  .hero-tile .fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, var(--fill-base, rgba(47,154,148,0.5)), var(--fill-soft, rgba(85,207,197,0.28)));
+    border-radius: inherit;
+  }
+  @keyframes wave {
+    from { transform: translateX(-4px) rotate(-1.6deg) scaleX(0.98); }
+    to   { transform: translateX(4px) rotate(1.6deg) scaleX(1.02); }
+  }
+  .hero-tile.tier-teal {
+    --fill-base: rgba(47,154,148,0.58);
+    --fill-soft: rgba(85,207,197,0.30);
+    --fill-hi: #55cfc5;
+    --tier: #2f9a94;
+    --tier-dark: #0e4f4b;
+    --tier-glow: #55cfc5;
+  }
+  .hero-tile.tier-gold {
+    --fill-base: rgba(217,166,60,0.58);
+    --fill-soft: rgba(242,194,62,0.30);
+    --fill-hi: #f2c23e;
+    --tier: #d9a63c;
+    --tier-dark: #6e3a0c;
+    --tier-glow: #f2c23e;
+  }
+  .hero-tile.tier-purple {
+    --fill-base: rgba(138,90,194,0.55);
+    --fill-soft: rgba(173,132,224,0.28);
+    --fill-hi: #ad84e0;
+    --tier: #8a5ac2;
+    --tier-dark: #3d2468;
+    --tier-glow: #ad84e0;
+  }
+  .hero-tile .ch {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 4px;
+    font-family: "STXingkai", "KaiTi", "华文行楷", "楷体", serif;
+    font-size: calc(var(--cell, 132px) * 0.58);
+    color: var(--tier-dark, #6e3a0c);
+    text-shadow: 0 1px 0 rgba(255,255,255,0.55);
+    pointer-events: none;
+  }
+  .hero-tile .box-frame {
+    position: absolute;
+    inset: 2px;
+    z-index: 4;
+    border: 3px solid var(--tier, #d9a63c);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1.5px rgba(0,0,0,0.18);
+    pointer-events: none;
+    transition: box-shadow 200ms, border-color 200ms;
+  }
+  .hero-tile .lvl {
+    position: absolute;
+    z-index: 5;
+    top: calc(var(--cell, 132px) * 0.07);
+    right: calc(var(--cell, 132px) * 0.07);
+    width: calc(var(--cell, 132px) * 0.31);
+    height: calc(var(--cell, 132px) * 0.31);
+    border-radius: 50%;
+    background: #fff7da;
+    border: 2px solid var(--tier, #d9a63c);
+    color: var(--tier-dark, #6e3a0c);
+    font-weight: 700;
+    font-size: calc(var(--cell, 132px) * 0.22);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hero-tile .weapon {
+    position: absolute;
+    z-index: 5;
+    left: calc(var(--cell, 132px) * -0.28);
+    top: 8%;
+    width: calc(var(--cell, 132px) * 0.52);
+    height: 84%;
+    pointer-events: none;
+    filter: drop-shadow(0 2px 2px rgba(60,40,10,0.35));
+  }
+  .hero-tile.ready .box-frame {
+    border-color: #ffdf7a;
+    box-shadow: 0 0 0 3px rgba(255,214,74,0.45), 0 0 22px rgba(255,214,74,0.75), inset 0 0 14px rgba(255,244,190,0.7);
+    animation: readyPulse 0.9s ease-in-out infinite alternate;
+  }
+  @keyframes readyPulse {
+    from { box-shadow: 0 0 0 2px rgba(255,214,74,0.35), 0 0 14px rgba(255,214,74,0.55), inset 0 0 10px rgba(255,244,190,0.5); }
+    to   { box-shadow: 0 0 0 5px rgba(255,214,74,0.55), 0 0 28px rgba(255,214,74,0.9), inset 0 0 18px rgba(255,244,190,0.85); }
+  }
+  .hero-tile.flash .cell {
+    animation: flashCell 520ms ease-out;
+  }
+  @keyframes flashCell {
+    0% { background: #fffbe8; box-shadow: 0 0 0 4px #ffe9a6, 0 0 42px #ffd24a; }
+    100% { background: var(--white); box-shadow: inset 0 0 0 3px rgba(255,255,255,0.7); }
+  }
+  .hero-tile .cast {
+    position: absolute;
+    z-index: 6;
+    left: 50%;
+    top: 46%;
+    transform: translate(-50%, -50%) scale(0.8);
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(40,32,22,0.88);
+    border: 1px solid #ffd24a;
+    color: #ffd97a;
+    font-family: "STXingkai", "KaiTi", "楷体", serif;
+    font-size: 22px;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .hero-tile.flash .cast { animation: castPop 900ms ease-out; }
+  @keyframes castPop {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(0.7); }
+    18% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+    72% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -62%) scale(1); }
+  }
+
+  /* ---------- 静态对照 ---------- */
+  .section-title {
+    font-family: "STXingkai", "KaiTi", "楷体", serif;
+    font-size: 24px;
+    color: #6e3a0c;
+    margin: 0 0 14px;
+  }
+  .steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 22px;
+    align-items: flex-end;
+    margin-bottom: 26px;
+  }
+  .step { text-align: center; color: var(--ink2); font-size: 13px; }
+  .step .hero-tile { --cell: 96px; margin-bottom: 8px; }
+  .step .caption { line-height: 1.5; }
+  .step .caption b { color: #3b3128; }
+  .compare {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px;
+    align-items: flex-end;
+    padding-top: 6px;
+  }
+  .compare .item { text-align: center; font-size: 13px; color: var(--ink2); }
+  .compare .hero-tile { --cell: 104px; margin-bottom: 8px; }
+  .compare .item b { display: block; color: #3b3128; font-size: 14px; margin-bottom: 3px; }
+  .notes {
+    margin-top: 26px;
+    padding-top: 16px;
+    border-top: 1px dashed rgba(120,96,64,0.45);
+    font-size: 13px;
+    color: #5b4c3b;
+    line-height: 1.9;
+  }
+  .notes b { color: #6e3a0c; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: #5b4c3b; margin-top: 8px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+  /* 武器简笔 SVG */
+  .weapon path, .weapon line { vector-effect: non-scaling-stroke; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <h1>技能释放进度 · 棋子背景填充</h1>
+  <div class="sub">
+    <span class="tag">方案预览</span>
+    <span class="tag">未接入游戏代码</span>
+    按「每 N 次命中触发技能」的现有规则，把进度画进武将棋子的背景里：从底部向上填充，填满即下一次命中释放技能。
+    点击下面的按钮可以看逐步上涨和触发瞬间。
+  </div>
+
+  <div class="live">
+    <div class="live-left">
+      <div id="liveTile" class="hero-tile tier-teal" style="--cell: 138px; --fill: 0;">
+        <div class="cell">
+          <div class="fill"></div>
+          <div class="ch">张</div>
+        </div>
+        <div class="cell">
+          <div class="fill"></div>
+          <div class="ch">辽</div>
+        </div>
+        <div class="box-frame"></div>
+        <div class="lvl">2</div>
+        <svg class="weapon" viewBox="0 0 80 150" fill="none">
+          <line x1="58" y1="8" x2="20" y2="138" stroke="#c7a35a" stroke-width="7" stroke-linecap="round"/>
+          <path d="M58 8 C70 2 76 12 68 22 L58 20 Z" fill="#f2c23e" stroke="#7a5312" stroke-width="2"/>
+          <path d="M43 70 C62 62 72 74 62 88 C54 79 47 78 40 82 Z" fill="#f2c23e" stroke="#7a5312" stroke-width="2"/>
+        </svg>
+        <div class="cast">技能释放！</div>
+      </div>
+      <div style="font-size:12px;color:#7a6a56;">示例：张辽 · 4★青将 · 钩镰枪 · 每 5 次命中触发</div>
+    </div>
+    <div class="live-info">
+      <h2>张辽 · 骑兵虚影冲锋</h2>
+      <div id="liveStatus" class="status">技能进度 <b>0 / 5</b> · 再 5 次命中释放</div>
+      <div class="btns">
+        <button id="hitBtn">模拟一次命中 +1</button>
+        <button id="autoBtn" class="ghost">自动播放</button>
+        <button id="resetBtn" class="ghost">重置</button>
+      </div>
+      <div class="legend">
+        <span><i style="background:#2f9a94"></i>4★青将：青色</span>
+        <span><i style="background:#d9a63c"></i>5★金将：金色</span>
+        <span><i style="background:#8a5ac2"></i>3★紫将：紫色</span>
+        <span><i style="background:#bdb3a2"></i>无技能武将：不填充</span>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="section-title">同一武将的五个进度状态</h2>
+  <div class="steps">
+    <div class="step">
+      <div class="hero-tile tier-teal" style="--cell:96px; --fill:0;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">辽</div></div>
+        <div class="box-frame"></div><div class="lvl">2</div>
+        <svg class="weapon" viewBox="0 0 80 150" fill="none">
+          <line x1="58" y1="8" x2="20" y2="138" stroke="#c7a35a" stroke-width="7" stroke-linecap="round"/>
+          <path d="M58 8 C70 2 76 12 68 22 L58 20 Z" fill="#f2c23e" stroke="#7a5312" stroke-width="2"/>
+        </svg>
+      </div>
+      <div class="caption"><b>0 / 5</b><br>刚释放完<br>无填充</div>
+    </div>
+    <div class="step">
+      <div class="hero-tile tier-teal" style="--cell:96px; --fill:0.2;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">辽</div></div>
+        <div class="box-frame"></div><div class="lvl">2</div>
+      </div>
+      <div class="caption"><b>1 / 5</b><br>底部浅浅一层<br>再 4 击</div>
+    </div>
+    <div class="step">
+      <div class="hero-tile tier-teal" style="--cell:96px; --fill:0.4;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">辽</div></div>
+        <div class="box-frame"></div><div class="lvl">2</div>
+      </div>
+      <div class="caption"><b>2 / 5</b><br>接近一半<br>再 3 击</div>
+    </div>
+    <div class="step">
+      <div class="hero-tile tier-teal" style="--cell:96px; --fill:0.6;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">辽</div></div>
+        <div class="box-frame"></div><div class="lvl">2</div>
+      </div>
+      <div class="caption"><b>3 / 5</b><br>过半<br>再 2 击</div>
+    </div>
+    <div class="step">
+      <div class="hero-tile tier-teal ready" style="--cell:96px; --fill:0.8;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">辽</div></div>
+        <div class="box-frame"></div><div class="lvl">2</div>
+        <svg class="weapon" viewBox="0 0 80 150" fill="none">
+          <line x1="58" y1="8" x2="20" y2="138" stroke="#c7a35a" stroke-width="7" stroke-linecap="round"/>
+          <path d="M58 8 C70 2 76 12 68 22 L58 20 Z" fill="#f2c23e" stroke="#7a5312" stroke-width="2"/>
+        </svg>
+      </div>
+      <div class="caption"><b>4 / 5</b><br>下一击就释放<br>外框发光提示</div>
+    </div>
+  </div>
+
+  <h2 class="section-title">不同品阶 + 无技能对照</h2>
+  <div class="compare">
+    <div class="item">
+      <b>5★金将 · 刘备（每 6 击）</b>
+      <div class="hero-tile tier-gold" style="--cell:104px; --fill:0.6667;">
+        <div class="cell"><div class="fill"></div><div class="ch">刘</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">备</div></div>
+        <div class="box-frame"></div><div class="lvl">3</div>
+        <svg class="weapon" viewBox="0 0 80 150" fill="none">
+          <line x1="62" y1="12" x2="18" y2="136" stroke="#f2c23e" stroke-width="6" stroke-linecap="round"/>
+          <path d="M49 4 L77 1 L68 28 L56 20 Z" fill="#ffe08a" stroke="#8a621a" stroke-width="2"/>
+        </svg>
+      </div>
+      <span>4 / 6 · 再 2 击</span>
+    </div>
+    <div class="item">
+      <b>3★紫将 · 张苞（无技能）</b>
+      <div class="hero-tile tier-purple" style="--cell:104px; --fill:0;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">苞</div></div>
+        <div class="box-frame"></div><div class="lvl">1</div>
+        <svg class="weapon" viewBox="0 0 80 150" fill="none">
+          <line x1="60" y1="8" x2="20" y2="138" stroke="#8f9bb3" stroke-width="6" stroke-linecap="round"/>
+          <path d="M60 8 L70 22 L56 26 L48 16 Z" fill="#dfe6f2" stroke="#5a6478" stroke-width="2"/>
+        </svg>
+      </div>
+      <span>无技能 · 不显示填充</span>
+    </div>
+    <div class="item">
+      <b>4★青将 · 张辽（触发瞬间）</b>
+      <div class="hero-tile tier-teal ready flash" style="--cell:104px; --fill:1;">
+        <div class="cell"><div class="fill"></div><div class="ch">张</div></div>
+        <div class="cell"><div class="fill"></div><div class="ch">辽</div></div>
+        <div class="box-frame"></div><div class="lvl">2</div>
+        <div class="cast" style="animation: castPop 900ms ease-out infinite;">技能释放！</div>
+      </div>
+      <span>命中第 5 次 · 满格闪白<br>随即清零重新累积</span>
+    </div>
+  </div>
+
+  <div class="notes">
+    <b>填充规则（建议）：</b>
+    ① 进度 = 当前已命中次数 / 触发所需次数（例如张辽 5 次 → 每命中 1 次上涨 20%）；
+    ② 填充只铺在棋子背景层，字、右侧等级徽章、左侧兵器、品阶框都保持在上层不被遮住；
+    ③ 颜色跟随武将品阶：5★金、4★青、3★紫；没有技能的武将不填充；
+    ④ 边框发光 = 下一击就会触发，提示玩家“快了”；
+    ⑤ 触发技能时整格闪亮一下并清零，和技能特效同时发生（如果后续接入，按现有 `u.hits / st.skill.every` 读取即可，不需要新增规则数值）；
+    ⑥ 兵种如果装带技能的武器，也可套用同一套背景填充（按武器技能的 `every` 计算）。
+  </div>
+</div>
+
+<script>
+(function () {
+  var liveTile = document.getElementById('liveTile');
+  var liveStatus = document.getElementById('liveStatus');
+  var every = 5, hits = 0, autoTimer = null, flashing = false;
+
+  function render() {
+    var ratio = hits / every;
+    var fills = liveTile.querySelectorAll('.fill');
+    for (var i = 0; i < fills.length; i++) fills[i].style.height = 'calc((100% - 6px) * ' + ratio.toFixed(4) + ')';
+    liveTile.style.setProperty('--fill', ratio.toFixed(4));
+    var ready = hits >= every - 1;
+    liveTile.classList.toggle('ready', ready && !flashing);
+    if (ready && !flashing) {
+      liveStatus.className = 'status ready';
+      liveStatus.innerHTML = '技能进度 <b>' + hits + ' / ' + every + '</b> · 下一击就释放！';
+    } else if (!flashing) {
+      liveStatus.className = 'status';
+      liveStatus.innerHTML = '技能进度 <b>' + hits + ' / ' + every + '</b> · 再 ' + (every - hits) + ' 次命中释放';
+    }
+  }
+  function hit() {
+    if (flashing) return;
+    hits++;
+    if (hits >= every) {
+      flashing = true;
+      liveTile.style.setProperty('--fill', '1');
+      var fills = liveTile.querySelectorAll('.fill');
+      for (var i = 0; i < fills.length; i++) fills[i].style.height = 'calc((100% - 6px) * 1)';
+      liveTile.classList.remove('ready');
+      liveTile.classList.add('flash');
+      liveStatus.className = 'status ready';
+      liveStatus.innerHTML = '技能进度 <b>' + every + ' / ' + every + '</b> · 技能释放！';
+      setTimeout(function () {
+        liveTile.classList.remove('flash');
+        flashing = false;
+        hits = 0;
+        render();
+      }, 950);
+      return;
+    }
+    render();
+  }
+  function reset() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    flashing = false;
+    liveTile.classList.remove('flash');
+    hits = 0;
+    render();
+  }
+  document.getElementById('hitBtn').onclick = hit;
+  document.getElementById('resetBtn').onclick = reset;
+  document.getElementById('autoBtn').onclick = function () {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; this.textContent = '自动播放'; return; }
+    this.textContent = '暂停播放';
+    autoTimer = setInterval(hit, 720);
+  };
+  render();
+})();
+</script>
+</body>
+</html>

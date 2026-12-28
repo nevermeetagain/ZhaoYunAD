@@ -124,6 +124,21 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
+  // 3 棋盘上的同级小兵先合成（2026-12-28 审查 C6：AI 之前只合征兵栏，不合并棋盘上的两只，
+  //   导致格子被 1 级兵占满、武将和升级都出不来；先合并棋盘上的同级同种兵，腾格子也提等级）
+  if (more && issued < cfg.maxCmds) {
+    var bmerged = false, cA, cB;
+    for (cA = 0; cA < n && more && !bmerged; cA++) {
+      var ua = B.cellUnit[cA];
+      if (!ua || ua.kind !== 'troop' || ua.level >= maxLv || !B.buildable(cA)) continue;
+      for (cB = cA + 1; cB < n && more && !bmerged; cB++) {
+        var ub = B.cellUnit[cB];
+        if (!ub || ub.kind !== 'troop' || ub.type !== ua.type || ub.level !== ua.level || ub.level >= maxLv) continue;
+        if (go({ t: 'move', f: cA, c: cB })) bmerged = true;
+      }
+    }
+  }
+
   // 3 格子满了：先合成同级小兵，再铲荒地
   if (more && empties().length === 0) {
     var merged = false;
@@ -167,13 +182,13 @@ AI.prototype.decide = function (battle, bi) {
         if (free.length <= 1 && buddy2 >= 0) { more = go({ t: 'place', h: h, c: buddy2 }); continue; }
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, it.type, true) });
         free = empties();
-      } else if (it.kind === 'char' && (free.length >= 4 || benchCount() >= B.bench.length)) {
+      } else if (it.kind === 'char' && (free.length >= 2 || benchCount() >= B.bench.length)) {
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, 'dao', false) });
         free = empties();
       }
     }
-    // 空着两个以上的格子、馒头也宽裕时，放一个农民
-    if (more && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
+    // 空着两个以上的格子、馒头也宽裕时，放一个农民（2026-12-21 农民暂不做，farmerOpen=false 关闭）
+    if (more && rules.eco.farmerOpen && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
       go({ t: 'farmer', c: battle.pickCell(bi, free, 'dao', false) });
     }
   }

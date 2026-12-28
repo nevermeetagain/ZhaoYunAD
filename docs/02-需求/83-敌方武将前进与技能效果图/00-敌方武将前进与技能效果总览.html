@@ -1,0 +1,375 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>敌方守关将：前进与技能动态效果图（12 图 × 36 将）</title><style>
+:root{--paper:#efe5d1;--card:#fbf6ea;--ink:#2f2a25;--ink2:#6b5f52;--gold:#d9a63c;--red:#8a2a20;--line:#d9cbb2;--blue:#2f789a;--green:#2f7a4d}
+*{box-sizing:border-box}
+body{margin:0;background:#241c15;color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;padding:22px 12px 44px;line-height:1.7}
+.page{max-width:1280px;margin:0 auto;background:radial-gradient(120% 70% at 50% 0%,rgba(255,255,255,.35),transparent 60%),var(--paper);border:2px solid #b89a6a;border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.4);padding:24px 28px 34px}
+h1{margin:0 0 6px;font-family:"STXingkai","KaiTi","楷体",serif;font-size:31px;color:var(--red);letter-spacing:1px;line-height:1.3}
+h2{margin:30px 0 12px;font-size:21px;color:#7a2a1f;border-left:5px solid var(--red);padding-left:10px}
+.sub{color:var(--ink2);font-size:14px;margin-bottom:12px;line-height:1.75}
+.tag{display:inline-block;background:rgba(168,56,44,.12);color:var(--red);border:1px solid rgba(168,56,44,.35);border-radius:999px;padding:2px 10px;font-size:12px;margin:0 5px 4px 0}
+.tag.blue{background:rgba(47,120,154,.12);color:#1f5f7a;border-color:rgba(47,120,154,.35)}
+.tag.green{background:rgba(47,154,94,.12);color:#1f6f45;border-color:rgba(47,154,94,.35)}
+.warn{background:rgba(168,56,44,.09);border:1px solid rgba(168,56,44,.35);border-radius:10px;padding:12px 16px;margin:12px 0 16px;font-size:14px}
+.warn b{color:var(--red)} ul.tight{margin:6px 0;padding-left:20px;font-size:13.5px} ul.tight li{margin:4px 0}
+.speeds{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0 6px}
+.sp{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+.sp b{display:block;font-size:18px;color:var(--red)} .sp .pill{display:inline-block;border-radius:6px;padding:0 6px;font-size:12px;color:#fff;font-weight:700;margin-right:4px}
+.pill.fast{background:#a13a26}.pill.midp{background:#8a6a1c}.pill.slowp{background:#4f6b7a}.pill.vslowp{background:#3f4652}
+.mapsec{margin-top:26px;background:rgba(255,252,243,.45);border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px}
+.maphead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.maphead h3{margin:0;font-size:20px;color:#7a2a1f} .maphead span{font-size:12.5px;color:var(--ink2)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 12px 10px;box-shadow:0 2px 6px rgba(70,48,26,.08);display:flex;flex-direction:column}
+.bossname{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px}
+.bossname b{font-size:19px;color:#3d1c14;letter-spacing:1px}
+.bossname .sk{font-size:13px;color:#8a2a20;font-weight:700}
+.meta{font-size:12px;color:var(--ink2);margin:2px 0 8px;line-height:1.55}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.shot{background:#f3ecdc;border:1px solid #d9cbb2;border-radius:8px;padding:5px 5px 4px;text-align:center}
+.shot img{display:block;width:100%;height:auto;border-radius:5px;border:1px solid #c9b08f;background:#efe5d1}
+.shot .cap{font-size:11.5px;color:#6b5a44;margin-top:3px;line-height:1.35}
+.desc{font-size:12.5px;color:#4a3d2f;margin-top:8px;line-height:1.6}
+.src{font-size:12px;color:#5a4634;line-height:1.7} .src code{background:rgba(120,96,64,.12);border-radius:4px;padding:1px 5px;font-family:Consolas,monospace;font-size:12px}
+@media(max-width:960px){.cards{grid-template-columns:1fr}.speeds{grid-template-columns:1fr 1fr}.page{padding:16px 12px 24px}h1{font-size:24px}}
+</style></head><body><div class="page">
+<h1>敌方守关将：前进与技能动态效果图<br><span style="font-size:18px;color:#7a5a34;font-family:inherit;font-weight:500">12 张地图 × 36 名守关将 · 动态 GIF</span></h1>
+<div class="sub"><span class="tag">真实网页版引擎逐帧捕获</span><span class="tag blue">12 图 × 3 将</span><span class="tag green">行进 · 施法预警 · 技能特效</span><br>
+本页每一张 GIF 都来自当前游戏（v0.6.55）的真实画面：用无头 Edge 打开网页版，调用游戏自己的战斗核心与 <code>Draw</code> 渲染层逐帧截取，再用仓库内零依赖 GIF 编码器合成。不是手画的示意图。
+</div>
+<div class="warn"><b>看图先知道 4 件事：</b><ul class="tight">
+<li><b>卡片统一用「带姓名」的后期形态</b>：第 15/20/25 波时守关将会再次出场并显示姓名（不带「将」字）。姓名默认上下竖排，<b>只有孙尚香按你的要求改成横排</b>（孙/尚/香 一字排开），不再竖着立；游戏里第 5/10 波初次登场时<b>不显示名字</b>，画成放大的本波兵种字 + 暗红精英环。</li>
+<li><b>左边 GIF 是前进</b>：能看到左右摇摆（<code>e.ox/e.oy</code> 只影响画面、不改判定中心）、随速度档变化的摇摆幅度/周期、脚下金色速度线 + 2 层残影、暗红底晕与血条。</li>
+<li><b>右边 GIF 是技能（WD-175 起「命中才结算」）</b>：先是预警蓄力（站定抖动、放大、红金双圈、目标法阵、头顶技能名），预警结束先飞出一条较慢的攻击轨迹（飞 0.55~0.80 秒，弹头 + 拖尾各不相同）；<b>弹道飞到之前目标小兵仍站在原位，落地那一帧才真正结算并显示被命中效果</b>：弹跳白闪、桃心转化（魅惑）、巨剑砸落（击晕，参考剑魔 Q3）、火舌与下压箭头（火攻 -50% 3 秒）、旧字→新字变形降级（降级变形）、「尸」字魂气（招魂）等。魅惑的桃心参考九尾妖狐 E。持续状态（雨幕/金雾/粮袋/锁格/小兵状态）也是真实渲染。</li>
+<li><b>技能间隔（WD-174）</b>：守关将一次技能循环 = 预警 + 冷却，15 个技能平均约 <b>5.05 秒</b>（Ⅰ 档；每高一档再快 0.1 秒，Ⅳ 档平均约 4.75 秒，整体约 4.9 秒 ≈ 平均 5 秒一次）。轻技能约 4 秒（噬兵/招魂），常规约 5~5.5 秒，重型约 6~6.25 秒（魅惑/封印/铁骑）。每张卡片下方都标了该图的实际循环时间。</li>
+<li><b>原版依据说明（[未核实]）</b>：现有实机视频只到第 6 波、没有守关将出场，原版守关将实际施放间隔拿不到一手计时；82 号旧稿「140–280 帧 = 2.3–4.7 秒」是按 60 帧/秒误算，按本游戏 20 帧/秒应为 7–14 秒。本轮借用原版「预警读条 → 指向/召唤/封印 → 不同技能不同表现」的结构，秒数按用户提出的「平均 5 秒一次」作为工作默认。</li>
+<li><b>为看清效果做的展示编排</b>：每张技能图都是在冻结的对局里摆好敌将、3 个 2 级小兵（招魂还放了本波死亡池）再施放；不是完整对局录像，也不代表数值伤害。「招魂」复活的亡魂在路径入口，所以那张图聚焦入口，你会看到魂火符纸从画面外飞进入口、落地后「尸」才升起；「魅惑」命中时目标字会被桃心裹住染成敌兵暗红，真正的转化敌兵头顶粉心、从路径入口走出（在画面外）。GIF 会循环播放。</li>
+</ul></div>
+<div class="speeds">
+<div class="sp"><b><span class="pill fast">快</span>快档 · 36 毫格/帧</b>约 0.7 格/秒 · 摇摆周期 0.8 秒<br>左右幅度 ±110 毫格 · 倾斜 6° · 起伏 0.05</div>
+<div class="sp"><b><span class="pill midp">中</span>中档 · 24 毫格/帧</b>约 0.5 格/秒 · 摇摆周期 1.6 秒<br>左右幅度 ±150 毫格 · 倾斜 7° · 起伏 0.06</div>
+<div class="sp"><b><span class="pill slowp">慢</span>慢档 · 16 毫格/帧</b>约 0.3 格/秒 · 摇摆周期 2.4 秒<br>左右幅度 ±190 毫格 · 倾斜 9° · 起伏 0.08</div>
+<div class="sp"><b><span class="pill vslowp">极慢</span>极慢档 · 12 毫格/帧</b>约 0.2 格/秒 · 摇摆周期 3.2 秒<br>左右幅度 ±240 毫格 · 倾斜 11° · 起伏 0.1</div>
+</div>
+<div class="sub" style="margin-top:8px">注：以上速度/周期即当前 36 名守关将实际分配：快档 8 名、中档 12 名、慢档 16 名；「极慢」档（12 毫格/帧、周期 3.2 秒）是给后续董卓型守关将预留的，目前 36 将里没有。</div>
+<div class="mapsec"><div class="maphead"><h3>巨鹿</h3><span>Ⅰ 档 · 血量系数 100% · 本波特色兵种字「巾」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>张梁</b><span class="sk">技能「混乱」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.50 秒（预警 1.00 秒 + 冷却 3.50 秒，含弹道飞行 0.60 秒，Ⅰ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="张梁 前进动态" src="gif/walk-julu-0.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="张梁 混乱 技能动态" src="gif/skill-julu-0.gif"><div class="cap">「混乱」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>紫色涡旋罩住目标小兵（受击弹跳 + 白闪），持续期间不能出手。<br><b>飞行轨迹：紫色旋涡球，飞约 0.60 秒；命中后紫色乱线旋开并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>张宝</b><span class="sk">技能「招魂」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.00 秒（预警 1.00 秒 + 冷却 3.00 秒，含弹道飞行 0.65 秒，Ⅰ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="张宝 前进动态" src="gif/walk-julu-1.gif"><div class="cap">前进（180×228 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="张宝 招魂 技能动态" src="gif/skill-julu-1.gif"><div class="cap">「招魂」（200×210 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>褐色土浪拱起 + 符纸与「尸」字虚影升起，召回复活的亡魂变成「尸」字（更大、更厚血、更快移动，带绿色魂气拖尾）。这张图聚焦入口，施法敌将不在画面内。<br><b>飞行轨迹：青绿魂火 + 黄符，从敌将处飞约 0.65 秒到路径入口；命中后土浪、符纸与绿色「尸」影升起。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>张角</b><span class="sk">技能「黄天」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 5.00 秒（预警 1.00 秒 + 冷却 4.00 秒，Ⅰ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="张角 前进动态" src="gif/walk-julu-2.gif"><div class="cap">前进（180×228 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="张角 黄天 技能动态" src="gif/skill-julu-2.gif"><div class="cap">「黄天」（200×130 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>金色双环扩散 + 四张旋转黄符：一段时间内敌兵加速、敌将每秒自回血。<br><b>原地展开：金色双环 + 四张旋转黄符（自身增益，不飞行）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>云梦泽</h3><span>Ⅰ 档 · 血量系数 100% · 本波特色兵种字「娥」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>孙尚香</b><span class="sk">技能「锁格」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 20 波（横排姓名）<br>技能循环 ≈ 5.00 秒（预警 1.00 秒 + 冷却 4.00 秒，含弹道飞行 0.70 秒，Ⅰ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="孙尚香 前进动态" src="gif/walk-yunmeng-0.gif"><div class="cap">前进（180×130 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="孙尚香 锁格 技能动态" src="gif/skill-yunmeng-0.gif"><div class="cap">「锁格」（200×226 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>蓝灰方形法阵 + 交叉铁链小锁，封住空格到时间结束或击杀施法敌将。<br><b>飞行轨迹：旋转铁环 + 链扣，飞约 0.70 秒；命中后蓝灰法阵锁住空格。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>甄宓</b><span class="sk">技能「降雨」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 5.25 秒（预警 1.00 秒 + 冷却 4.25 秒，Ⅰ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="甄宓 前进动态" src="gif/walk-yunmeng-1.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="甄宓 降雨 技能动态" src="gif/skill-yunmeng-1.gif"><div class="cap">「降雨」（200×163 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>灰蓝雨云 + 斜落雨滴：降雨期间我方小兵攻速下降，小兵字牌上有淡蓝水光与雨滴。<br><b>原地展开：灰蓝雨云 + 斜落雨滴（全场降雨，不飞行）；期间每个小兵字牌都有淡蓝水光与雨滴。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>貂蝉</b><span class="sk">技能「魅惑」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 6.00 秒（预警 2.00 秒 + 冷却 4.00 秒，含弹道飞行 0.80 秒，Ⅰ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="貂蝉 前进动态" src="gif/walk-yunmeng-2.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="貂蝉 魅惑 技能动态" src="gif/skill-yunmeng-2.gif"><div class="cap">「魅惑」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>参考九尾妖狐 E：桃心飞行命中后，目标字被桃心裹住染成敌兵暗红，原地化作一名带粉心的敌兵（从路径入口出现）。<br><b>飞行轨迹：九尾 E 式粉红桃心 + 身后小桃心/花瓣尾，几乎直线飞约 0.80 秒；命中才把目标变成敌兵。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>官渡</h3><span>Ⅱ 档 · 血量系数 108% · 本波特色兵种字「粮」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>颜良</b><span class="sk">技能「击晕」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.65 秒（预警 1.00 秒 + 冷却 3.65 秒，含弹道飞行 0.65 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="颜良 前进动态" src="gif/walk-guandu-0.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="颜良 击晕 技能动态" src="gif/skill-guandu-0.gif"><div class="cap">「击晕」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>参考剑魔第三段 Q：暗红巨剑高高跃起后砸下，金红冲击环 + 地裂；目标被震起弹跳并眩晕（头顶金星 + 脚下震纹）。<br><b>飞行轨迹：暗红魔翼巨剑沿高弧线跃起、越飞越大，落点提前出现暗红落影；约 0.65 秒后砸下。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>文丑</b><span class="sk">技能「降级变形」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.65 秒（预警 1.00 秒 + 冷却 3.65 秒，含弹道飞行 0.65 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="文丑 前进动态" src="gif/walk-guandu-1.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="文丑 降级变形 技能动态" src="gif/skill-guandu-1.gif"><div class="cap">「降级变形」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>降级变形：红紫法阵中旧兵种字淡出、新兵种字弹出，同时降 1 级（如 2 级刀 → 1 级弓），兵种按固定对照变换。<br><b>飞行轨迹：朱红方章 + 下压箭头，飞约 0.65 秒；命中后旧字淡出、新字弹出并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>袁绍</b><span class="sk">技能「断粮」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 5.15 秒（预警 1.00 秒 + 冷却 4.15 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="袁绍 前进动态" src="gif/walk-guandu-2.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="袁绍 断粮 技能动态" src="gif/skill-guandu-2.gif"><div class="cap">「断粮」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>粮袋 + 红叉 + 四散谷粒：断粮期间击杀不掉馒头。<br><b>原地展开：粮袋 + 红叉 + 四散谷粒（全场断粮，不飞行）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>襄阳</h3><span>Ⅱ 档 · 血量系数 108% · 本波特色兵种字「水」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>蔡瑁</b><span class="sk">技能「锁格」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.90 秒（预警 1.00 秒 + 冷却 3.90 秒，含弹道飞行 0.70 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="蔡瑁 前进动态" src="gif/walk-xiangyang-0.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="蔡瑁 锁格 技能动态" src="gif/skill-xiangyang-0.gif"><div class="cap">「锁格」（200×212 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>蓝灰方形法阵 + 交叉铁链小锁，封住空格到时间结束或击杀施法敌将。<br><b>飞行轨迹：旋转铁环 + 链扣，飞约 0.70 秒；命中后蓝灰法阵锁住空格。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>张允</b><span class="sk">技能「混乱」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.40 秒（预警 1.00 秒 + 冷却 3.40 秒，含弹道飞行 0.60 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="张允 前进动态" src="gif/walk-xiangyang-1.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="张允 混乱 技能动态" src="gif/skill-xiangyang-1.gif"><div class="cap">「混乱」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>紫色涡旋罩住目标小兵（受击弹跳 + 白闪），持续期间不能出手。<br><b>飞行轨迹：紫色旋涡球，飞约 0.60 秒；命中后紫色乱线旋开并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>文聘</b><span class="sk">技能「据守」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 5.15 秒（预警 1.00 秒 + 冷却 4.15 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="文聘 前进动态" src="gif/walk-xiangyang-2.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="文聘 据守 技能动态" src="gif/skill-xiangyang-2.gif"><div class="cap">「据守」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>金色护盾环 + 六边龟甲纹：敌将获得按最大生命算的护盾。<br><b>原地展开：金色护盾环 + 六边龟甲纹（自身护盾，不飞行）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>合肥</h3><span>Ⅱ 档 · 血量系数 108% · 本波特色兵种字「盾」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>朱光</b><span class="sk">技能「招魂」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 3.90 秒（预警 1.00 秒 + 冷却 2.90 秒，含弹道飞行 0.65 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="朱光 前进动态" src="gif/walk-hefei-0.gif"><div class="cap">前进（180×182 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="朱光 招魂 技能动态" src="gif/skill-hefei-0.gif"><div class="cap">「招魂」（200×210 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>褐色土浪拱起 + 符纸与「尸」字虚影升起，召回复活的亡魂变成「尸」字（更大、更厚血、更快移动，带绿色魂气拖尾）。这张图聚焦入口，施法敌将不在画面内。<br><b>飞行轨迹：青绿魂火 + 黄符，从敌将处飞约 0.65 秒到路径入口；命中后土浪、符纸与绿色「尸」影升起。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>满宠</b><span class="sk">技能「封印」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 6.15 秒（预警 1.00 秒 + 冷却 5.15 秒，含弹道飞行 0.75 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="满宠 前进动态" src="gif/walk-hefei-1.gif"><div class="cap">前进（180×182 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="满宠 封印 技能动态" src="gif/skill-hefei-1.gif"><div class="cap">「封印」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>灰白符纸方印 + 红色「封」字，永久封住一名小兵（拖回兵营才解除）。<br><b>飞行轨迹：翻飞的米白符纸（朱砂纹），飞约 0.75 秒；命中后展开方印与「封」字。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>薛悌</b><span class="sk">技能「据守」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 5.15 秒（预警 1.00 秒 + 冷却 4.15 秒，Ⅱ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="薛悌 前进动态" src="gif/walk-hefei-2.gif"><div class="cap">前进（180×182 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="薛悌 据守 技能动态" src="gif/skill-hefei-2.gif"><div class="cap">「据守」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>金色护盾环 + 六边龟甲纹：敌将获得按最大生命算的护盾。<br><b>原地展开：金色护盾环 + 六边龟甲纹（自身护盾，不飞行）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>定军山</h3><span>Ⅲ 档 · 血量系数 116% · 本波特色兵种字「蛮」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>赵颙</b><span class="sk">技能「击晕」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.55 秒（预警 1.00 秒 + 冷却 3.55 秒，含弹道飞行 0.65 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="赵颙 前进动态" src="gif/walk-dingjunshan-0.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="赵颙 击晕 技能动态" src="gif/skill-dingjunshan-0.gif"><div class="cap">「击晕」（200×158 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>参考剑魔第三段 Q：暗红巨剑高高跃起后砸下，金红冲击环 + 地裂；目标被震起弹跳并眩晕（头顶金星 + 脚下震纹）。<br><b>飞行轨迹：暗红魔翼巨剑沿高弧线跃起、越飞越大，落点提前出现暗红落影；约 0.65 秒后砸下。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>杜袭</b><span class="sk">技能「锁格」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.80 秒（预警 1.00 秒 + 冷却 3.80 秒，含弹道飞行 0.70 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="杜袭 前进动态" src="gif/walk-dingjunshan-1.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="杜袭 锁格 技能动态" src="gif/skill-dingjunshan-1.gif"><div class="cap">「锁格」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>蓝灰方形法阵 + 交叉铁链小锁，封住空格到时间结束或击杀施法敌将。<br><b>飞行轨迹：旋转铁环 + 链扣，飞约 0.70 秒；命中后蓝灰法阵锁住空格。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>夏侯渊</b><span class="sk">技能「铁骑号令」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 6.05 秒（预警 1.50 秒 + 冷却 4.55 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="夏侯渊 前进动态" src="gif/walk-dingjunshan-2.gif"><div class="cap">前进（180×187 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="夏侯渊 铁骑号令 技能动态" src="gif/skill-dingjunshan-2.gif"><div class="cap">「铁骑号令」（200×206 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>金红号令环 + 双旗 + 马蹄尘团：按波次召唤 1–5 只西凉骑兵，从敌将身后冲出来。<br><b>原地展开：金红号令环 + 马蹄尘团；每个骑兵落点各播一次双旗与号令环（不飞行）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>汉水</h3><span>Ⅲ 档 · 血量系数 116% · 本波特色兵种字「舟」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>曹仁</b><span class="sk">技能「据守」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 5.05 秒（预警 1.00 秒 + 冷却 4.05 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="曹仁 前进动态" src="gif/walk-hanshui-0.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="曹仁 据守 技能动态" src="gif/skill-hanshui-0.gif"><div class="cap">「据守」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>金色护盾环 + 六边龟甲纹：敌将获得按最大生命算的护盾。<br><b>原地展开：金色护盾环 + 六边龟甲纹（自身护盾，不飞行）。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>于禁</b><span class="sk">技能「断粮」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 5.05 秒（预警 1.00 秒 + 冷却 4.05 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="于禁 前进动态" src="gif/walk-hanshui-1.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="于禁 断粮 技能动态" src="gif/skill-hanshui-1.gif"><div class="cap">「断粮」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>粮袋 + 红叉 + 四散谷粒：断粮期间击杀不掉馒头。<br><b>原地展开：粮袋 + 红叉 + 四散谷粒（全场断粮，不飞行）。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>曹操</b><span class="sk">技能「噬兵回血」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 3.80 秒（预警 1.00 秒 + 冷却 2.80 秒，含弹道飞行 0.65 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="曹操 前进动态" src="gif/walk-hanshui-2.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="曹操 噬兵回血 技能动态" src="gif/skill-hanshui-2.gif"><div class="cap">「噬兵回血」（200×164 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>暗红漩涡把一名小兵的字拖向敌将吞掉并回血，同时飘出绿色回复数字。<br><b>飞行轨迹：暗红血球（旋转血丝），飞约 0.65 秒；命中后把目标字拖向敌将并回血。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>夷陵</h3><span>Ⅲ 档 · 血量系数 116% · 本波特色兵种字「火」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>朱然</b><span class="sk">技能「击晕」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.55 秒（预警 1.00 秒 + 冷却 3.55 秒，含弹道飞行 0.65 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="朱然 前进动态" src="gif/walk-yiling-0.gif"><div class="cap">前进（180×232 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="朱然 击晕 技能动态" src="gif/skill-yiling-0.gif"><div class="cap">「击晕」（200×214 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>参考剑魔第三段 Q：暗红巨剑高高跃起后砸下，金红冲击环 + 地裂；目标被震起弹跳并眩晕（头顶金星 + 脚下震纹）。<br><b>飞行轨迹：暗红魔翼巨剑沿高弧线跃起、越飞越大，落点提前出现暗红落影；约 0.65 秒后砸下。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>韩当</b><span class="sk">技能「降级变形」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.55 秒（预警 1.00 秒 + 冷却 3.55 秒，含弹道飞行 0.65 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="韩当 前进动态" src="gif/walk-yiling-1.gif"><div class="cap">前进（180×205 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="韩当 降级变形 技能动态" src="gif/skill-yiling-1.gif"><div class="cap">「降级变形」（200×214 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>降级变形：红紫法阵中旧兵种字淡出、新兵种字弹出，同时降 1 级（如 2 级刀 → 1 级弓），兵种按固定对照变换。<br><b>飞行轨迹：朱红方章 + 下压箭头，飞约 0.65 秒；命中后旧字淡出、新字弹出并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>陆逊</b><span class="sk">技能「火攻」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 4.30 秒（预警 1.00 秒 + 冷却 3.30 秒，含弹道飞行 0.55 秒，Ⅲ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="陆逊 前进动态" src="gif/walk-yiling-2.gif"><div class="cap">前进（180×232 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="陆逊 火攻 技能动态" src="gif/skill-yiling-2.gif"><div class="cap">「火攻」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>橙红火舌环 + 火星 + 两侧下压箭头：命中后目标小兵攻速 -50%，持续 3 秒。<br><b>飞行轨迹：橙红火球（外焰 + 亮核），飞约 0.55 秒；命中后火舌环、火星与下压箭头（攻速 -50% 3 秒）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>街亭</h3><span>Ⅳ 档 · 血量系数 124% · 本波特色兵种字「探」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>孙礼</b><span class="sk">技能「混乱」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.20 秒（预警 1.00 秒 + 冷却 3.20 秒，含弹道飞行 0.60 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="孙礼 前进动态" src="gif/walk-jieting-0.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="孙礼 混乱 技能动态" src="gif/skill-jieting-0.gif"><div class="cap">「混乱」（200×158 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>紫色涡旋罩住目标小兵（受击弹跳 + 白闪），持续期间不能出手。<br><b>飞行轨迹：紫色旋涡球，飞约 0.60 秒；命中后紫色乱线旋开并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>曹真</b><span class="sk">技能「据守」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.95 秒（预警 1.00 秒 + 冷却 3.95 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="曹真 前进动态" src="gif/walk-jieting-1.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="曹真 据守 技能动态" src="gif/skill-jieting-1.gif"><div class="cap">「据守」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>金色护盾环 + 六边龟甲纹：敌将获得按最大生命算的护盾。<br><b>原地展开：金色护盾环 + 六边龟甲纹（自身护盾，不飞行）。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>郭淮</b><span class="sk">技能「断粮」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 4.95 秒（预警 1.00 秒 + 冷却 3.95 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="郭淮 前进动态" src="gif/walk-jieting-2.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="郭淮 断粮 技能动态" src="gif/skill-jieting-2.gif"><div class="cap">「断粮」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>粮袋 + 红叉 + 四散谷粒：断粮期间击杀不掉馒头。<br><b>原地展开：粮袋 + 红叉 + 四散谷粒（全场断粮，不飞行）。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>五丈原</h3><span>Ⅳ 档 · 血量系数 124% · 本波特色兵种字「阵」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>辛毗</b><span class="sk">技能「降雨」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.95 秒（预警 1.00 秒 + 冷却 3.95 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="辛毗 前进动态" src="gif/walk-wuzhangyuan-0.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="辛毗 降雨 技能动态" src="gif/skill-wuzhangyuan-0.gif"><div class="cap">「降雨」（200×163 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>灰蓝雨云 + 斜落雨滴：降雨期间我方小兵攻速下降，小兵字牌上有淡蓝水光与雨滴。<br><b>原地展开：灰蓝雨云 + 斜落雨滴（全场降雨，不飞行）；期间每个小兵字牌都有淡蓝水光与雨滴。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>夏侯霸</b><span class="sk">技能「奇袭」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.70 秒（预警 1.00 秒 + 冷却 3.70 秒，含弹道飞行 0.65 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="夏侯霸 前进动态" src="gif/walk-wuzhangyuan-1.gif"><div class="cap">前进（180×173 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="夏侯霸 奇袭 技能动态" src="gif/skill-wuzhangyuan-1.gif"><div class="cap">「奇袭」（200×231 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>烟尘团 + 两面小旗竖起：在路径 50% 处刷出 2 个「卒」。<br><b>飞行轨迹：红黑令旗，两面错开 0.07 秒各飞约 0.65 秒到路径中点；命中后烟尘 + 双旗竖起。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>司马懿</b><span class="sk">技能「封印」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 5.95 秒（预警 1.00 秒 + 冷却 4.95 秒，含弹道飞行 0.75 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="司马懿 前进动态" src="gif/walk-wuzhangyuan-2.gif"><div class="cap">前进（180×192 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="司马懿 封印 技能动态" src="gif/skill-wuzhangyuan-2.gif"><div class="cap">「封印」（200×181 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>灰白符纸方印 + 红色「封」字，永久封住一名小兵（拖回兵营才解除）。<br><b>飞行轨迹：翻飞的米白符纸（朱砂纹），飞约 0.75 秒；命中后展开方印与「封」字。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>逍遥津</h3><span>Ⅳ 档 · 血量系数 124% · 本波特色兵种字「锐」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>张虎</b><span class="sk">技能「混乱」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.20 秒（预警 1.00 秒 + 冷却 3.20 秒，含弹道飞行 0.60 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="张虎 前进动态" src="gif/walk-xiaoyaojin-0.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="张虎 混乱 技能动态" src="gif/skill-xiaoyaojin-0.gif"><div class="cap">「混乱」（200×132 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>紫色涡旋罩住目标小兵（受击弹跳 + 白闪），持续期间不能出手。<br><b>飞行轨迹：紫色旋涡球，飞约 0.60 秒；命中后紫色乱线旋开并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>陈兰</b><span class="sk">技能「锁格」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.70 秒（预警 1.00 秒 + 冷却 3.70 秒，含弹道飞行 0.70 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="陈兰 前进动态" src="gif/walk-xiaoyaojin-1.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="陈兰 锁格 技能动态" src="gif/skill-xiaoyaojin-1.gif"><div class="cap">「锁格」（200×158 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>蓝灰方形法阵 + 交叉铁链小锁，封住空格到时间结束或击杀施法敌将。<br><b>飞行轨迹：旋转铁环 + 链扣，飞约 0.70 秒；命中后蓝灰法阵锁住空格。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>乐进</b><span class="sk">技能「击晕」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 4.45 秒（预警 1.00 秒 + 冷却 3.45 秒，含弹道飞行 0.65 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="乐进 前进动态" src="gif/walk-xiaoyaojin-2.gif"><div class="cap">前进（180×240 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="乐进 击晕 技能动态" src="gif/skill-xiaoyaojin-2.gif"><div class="cap">「击晕」（200×132 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>参考剑魔第三段 Q：暗红巨剑高高跃起后砸下，金红冲击环 + 地裂；目标被震起弹跳并眩晕（头顶金星 + 脚下震纹）。<br><b>飞行轨迹：暗红魔翼巨剑沿高弧线跃起、越飞越大，落点提前出现暗红落影；约 0.65 秒后砸下。</b></div>
+</div>
+</div></div>
+<div class="mapsec"><div class="maphead"><h3>剑阁</h3><span>Ⅳ 档 · 血量系数 124% · 本波特色兵种字「守」 · 守关将依次在第 5 / 10 / 15 波出场（20/25/30 波循环并显示姓名）</span></div><div class="cards">
+<div class="card"><div class="bossname"><b>诸葛绪</b><span class="sk">技能「降级变形」</span></div>
+<div class="meta"><span class="pill midp">中</span> 中档 · 24 毫格/帧（约 0.5 格/秒）· 步态周期 32 帧 = 1.6 秒 · 展示姿态：第 20 波（竖排姓名）<br>技能循环 ≈ 4.45 秒（预警 1.00 秒 + 冷却 3.45 秒，含弹道飞行 0.65 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="诸葛绪 前进动态" src="gif/walk-jiange-0.gif"><div class="cap">前进（180×192 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="诸葛绪 降级变形 技能动态" src="gif/skill-jiange-0.gif"><div class="cap">「降级变形」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>降级变形：红紫法阵中旧兵种字淡出、新兵种字弹出，同时降 1 级（如 2 级刀 → 1 级弓），兵种按固定对照变换。<br><b>飞行轨迹：朱红方章 + 下压箭头，飞约 0.65 秒；命中后旧字淡出、新字弹出并受击弹跳。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>邓艾</b><span class="sk">技能「奇袭」</span></div>
+<div class="meta"><span class="pill fast">快</span> 快档 · 36 毫格/帧（约 0.7 格/秒）· 步态周期 16 帧 = 0.8 秒 · 展示姿态：第 25 波（竖排姓名）<br>技能循环 ≈ 4.70 秒（预警 1.00 秒 + 冷却 3.70 秒，含弹道飞行 0.65 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="邓艾 前进动态" src="gif/walk-jiange-1.gif"><div class="cap">前进（180×145 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="邓艾 奇袭 技能动态" src="gif/skill-jiange-1.gif"><div class="cap">「奇袭」（200×194 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>烟尘团 + 两面小旗竖起：在路径 50% 处刷出 2 个「卒」。<br><b>飞行轨迹：红黑令旗，两面错开 0.07 秒各飞约 0.65 秒到路径中点；命中后烟尘 + 双旗竖起。</b></div>
+</div>
+<div class="card"><div class="bossname"><b>钟会</b><span class="sk">技能「封印」</span></div>
+<div class="meta"><span class="pill slowp">慢</span> 慢档 · 16 毫格/帧（约 0.3 格/秒）· 步态周期 48 帧 = 2.4 秒 · 展示姿态：第 15 波（竖排姓名）<br>技能循环 ≈ 5.95 秒（预警 1.00 秒 + 冷却 4.95 秒，含弹道飞行 0.75 秒，Ⅳ 档地图）</div>
+<div class="duo">
+<div class="shot"><img loading="lazy" alt="钟会 前进动态" src="gif/walk-jiange-2.gif"><div class="cap">前进（180×161 循环）</div></div>
+<div class="shot"><img loading="lazy" alt="钟会 封印 技能动态" src="gif/skill-jiange-2.gif"><div class="cap">「封印」（200×240 循环）</div></div>
+</div>
+<div class="desc"><b>技能效果：</b>灰白符纸方印 + 红色「封」字，永久封住一名小兵（拖回兵营才解除）。<br><b>飞行轨迹：翻飞的米白符纸（朱砂纹），飞约 0.75 秒；命中后展开方印与「封」字。</b></div>
+</div>
+</div></div>
+<h2>怎么验证的 / 边界</h2><div class="sub" style="font-size:13px">
+<ul class="tight">
+<li><b>[实测]</b> 本页图片由 <code>.workbuddy/shots/gen-enemy-showcase.js</code> 生成：<code>npm run build:web</code> 后，无头 Edge 打开网页版（<code>web/bundle.js</code>），调用真实 <code>Battle</code> + <code>Draw</code> 逐帧截图 → 纯 Node GIF 编码 → 写出本页。36 张前进 GIF + 36 张技能 GIF 全部来自当前 v0.6.55 渲染代码。</li>
+<li><b>看点来源：</b>守关将 36 名与技能对应关系来自 <code>minigame/src/config/maps.js</code>（<code>MAP_ENEMY_META</code>）；速度档/步态来自 <code>config/enemies.js</code>（<code>BOSS_SPEED_TIERS / BOSS_GAIT / BOSS_GAIT_TABLE</code>）；技能特效来自 <code>render/draw.js</code> 的 <code>enemies / unitStatus / bossCastMark / enemyProjectile / enemyFx</code> 与 <code>game.js</code> 的 <code>playEnemyLaunchFx / playEnemySkillFx</code>。</li>
+<li><b>[未验证]</b> 微信开发者工具与真手机未跑：GIF 是在电脑无头 Edge 里截的真实网页版画面，不能据此宣称“微信上没问题”。另外 GIF 帧率 10~12.5 帧/秒是为减小体积的抽帧，实际游戏按 20 帧/秒逻辑运行；观感细节请以浏览器/微信试玩为准。</li>
+<li>相关设计文档：<a href="../82-敌方武将移动速度与召唤设计/00-敌方武将移动速度与召唤设计总览.html">82 号 · 敌方武将移动速度与召唤设计</a> · <a href="../81-波次难度与守关武将出场设计/00-波次难度与敌将出场设计总览.html">81 号 · 波次难度与敌将出场设计</a>。</li>
+</ul></div>
+</div></body></html>

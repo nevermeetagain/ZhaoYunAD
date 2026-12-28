@@ -89,9 +89,54 @@ WebPlatform.prototype.storageSet = function (key, value) {
   try { window.localStorage.setItem(key, value); return true; } catch (e) { return false; }
 };
 
+// 后台地图轮换配置（启停 + 顺序）：原型没有服务端，约定读取本地存储键 zyad_map_rotation 的 JSON；
+// 以后接真实后台时，只需要在这个函数里请求服务端并把返回的 JSON 交给上层（其余代码不用改）。
+WebPlatform.prototype.getMapRotationConfig = function () {
+  try { return window.localStorage.getItem('zyad_map_rotation'); } catch (e) { return null; }
+};
+
 WebPlatform.prototype.vibrate = function () { /* 网页没有震动 */ };
 WebPlatform.prototype.setupShare = function () { /* 网页没有分享 */ };
-WebPlatform.prototype.share = function () { return false; };
+// 网页版把"分享"做成复制带约战参数的链接，方便本地自测好友约战流程。
+WebPlatform.prototype.share = function (title, query) {
+  var url = window.location.href.split('#')[0].split('?')[0], key = '';
+  this.shareQuery = query || '';
+  if (query) {
+    url += '?' + query + '#' + query;
+  }
+  try {
+    if (navigator.clipboard) navigator.clipboard.writeText(url);
+  } catch (e) { /* 忽略 */ }
+  return true;
+};
+WebPlatform.prototype.getLaunchQuery = function () {
+  var out = {}, q = {}, parts, i, kv, search;
+  try { search = window.location.search.replace(/^\?/, ''); } catch (e) { search = ''; }
+  if (search) {
+    parts = search.split('&');
+    for (i = 0; i < parts.length; i++) {
+      kv = parts[i].split('=');
+      if (kv[0]) q[kv[0]] = decodeURIComponent(kv[1] || '');
+    }
+  }
+  if (!q.duel && !q.duelres && window.location.hash.indexOf('duel=') >= 0) {
+    parts = window.location.hash.replace(/^#/, '').split('&');
+    for (i = 0; i < parts.length; i++) {
+      kv = parts[i].split('=');
+      if (kv[0] === 'duel' || kv[0] === 'duelres') q[kv[0]] = decodeURIComponent(kv[1] || '');
+    }
+  }
+  for (i in q) if (Object.prototype.hasOwnProperty.call(q, i)) out[i] = q[i];
+  return out;
+};
+WebPlatform.prototype.findRealMatch = function (opts, cb) {
+  var ms = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0;
+  setTimeout(function () { cb(null); }, ms);
+};
+// 激励视频占位：当前原型未接广告位，直接回调成功；adReady=false 时界面不显示任何广告入口。
+// 2026-12-28 审查 E3：以后真正接广告 SDK 后，再把这个开关置 true 并替换 showAd 实现。
+WebPlatform.prototype.adReady = false;
+WebPlatform.prototype.showAd = function (cb) { if (cb) cb(true); };
 WebPlatform.prototype.copyText = function (text) {
   try {
     if (navigator.clipboard) { navigator.clipboard.writeText(text); return true; }

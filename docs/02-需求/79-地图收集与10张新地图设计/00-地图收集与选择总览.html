@@ -1,0 +1,234 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>原版地图溯源收集 + 10 张新地图设计 · 编号选择</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3ead9;color:#2b2017;font:15px/1.65 "Microsoft YaHei","PingFang SC",sans-serif}
+header{background:linear-gradient(135deg,#3a2a1c,#6b4530);color:#f7ecd8;padding:26px 26px 20px}header h1{margin:0 0 6px;font-size:27px;letter-spacing:1px}header p{margin:4px 0;color:#e8d6bb;font-size:14px}
+.wrap{max-width:1320px;margin:0 auto;padding:0 18px 120px}
+.note{background:#fff8e8;border-left:5px solid #b98a3e;padding:12px 16px;margin:16px 0;border-radius:6px;font-size:14px}
+.note.warn{border-left-color:#b04a3a;background:#fff1ea}.note.ok{border-left-color:#4f7f4f;background:#f2faef}.note ul{margin:6px 0 0;padding-left:20px}.note li{margin:3px 0}
+.stats{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.stat{background:#fffaf0;border:1px solid #d9c7a9;border-radius:10px;padding:10px 16px;min-width:126px}.stat b{display:block;font-size:23px;color:#8a3a28}
+.sources{margin:8px 0 0;padding-left:20px;font-size:13px;color:#5a4634}.sources li{margin:3px 0}.sources a{color:#7a3e1d;word-break:break-all}
+.bar{position:sticky;top:0;z-index:20;background:#fff8eb;border-bottom:1px solid #d8c4a4;padding:10px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;box-shadow:0 2px 8px rgba(60,40,20,.08)}
+.bar button{cursor:pointer;border:1px solid #b99b78;background:#fff;color:#3b2b1d;border-radius:8px;padding:7px 13px;font:14px "Microsoft YaHei",sans-serif}.bar button.on{background:#6b4530;color:#fff;border-color:#6b4530}.bar .grow{flex:1}
+.bar label{font-size:13px;color:#5a4634;display:flex;align-items:center;gap:5px;cursor:pointer}
+h2.sec{margin:28px 0 4px;font-size:21px;color:#5e3523;border-left:5px solid #8a3a28;padding-left:10px}
+.secdesc{margin:0 0 12px;color:#6a5643;font-size:13px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:16px}
+.card{background:#fffaf0;border:1px solid #d8c4a4;border-radius:12px;padding:14px 14px 12px;position:relative;display:flex;flex-direction:column;gap:8px;box-shadow:0 2px 6px rgba(60,40,20,.06)}
+.card.sel{border:2px solid #7c3f24;background:#fff3df;box-shadow:0 0 0 3px rgba(124,63,36,.12)}
+.card h3{margin:0;font-size:18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.code{display:inline-block;background:#5c3a26;color:#fff8e8;border-radius:6px;padding:1px 8px;font-size:13px;letter-spacing:.5px}
+.status{font-size:12px;color:#6a5643;background:#f1e5cf;border-radius:99px;padding:1px 9px}
+.card[data-grp="orig"] .code{background:#2f5d6b}.card[data-grp="new"] .code{background:#6b4a24}
+.svgbox{background:#e9d8be;border-radius:8px;padding:6px;display:flex;justify-content:center}.svgbox svg{width:100%;max-width:360px;height:auto;display:block}
+.desc{font-size:13.5px;margin:0}.meta{font-size:12.5px;color:#5a4634;background:#f7eedc;border-radius:7px;padding:7px 9px;line-height:1.55}
+.tags{display:flex;gap:5px;flex-wrap:wrap}.tag{font-size:12px;background:#efe2ca;border-radius:99px;padding:1px 8px;color:#5a4028}
+.evidence{font-size:12.5px;color:#5a4634;line-height:1.6}.evidence b{color:#5e3523}
+.conf{font-size:12.5px;background:#eef6e9;border:1px solid #c5ddb8;color:#31562a;border-radius:7px;padding:5px 8px}
+.shots{display:flex;gap:10px;flex-wrap:wrap}.shot{flex:1 1 150px;max-width:210px}.shot a{display:block;border:1px solid #c9b08f;border-radius:7px;overflow:hidden;background:#000}.shot img{display:block;width:100%;height:auto}.shot .cap{font-size:11.5px;color:#6a5643;line-height:1.4;margin-top:3px}
+.links{margin:0;padding-left:18px;font-size:12px;color:#5a4634}.links li{margin:2px 0}.links a{color:#7a3e1d;word-break:break-all}
+.pick{margin-top:auto;align-self:flex-start;cursor:pointer;border:1px solid #6b4530;background:#fff;color:#4b2d1a;border-radius:8px;padding:7px 14px;font:14px "Microsoft YaHei",sans-serif}.card.sel .pick{background:#7c3f24;color:#fff}
+details{font-size:12px}details pre{white-space:pre;overflow:auto;background:#2d241b;color:#f2e4c8;padding:8px 10px;border-radius:6px;line-height:1.35;font:12px/1.4 Consolas,monospace}
+.coord{display:none;font:6.5px Consolas,monospace;fill:#2b2017;text-anchor:middle;dominant-baseline:middle;pointer-events:none}.show-coords .coord{display:block}
+.selbar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:rgba(58,42,28,.96);color:#f7ecd8;padding:10px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;box-shadow:0 -2px 10px rgba(0,0,0,.18)}
+.selbar b{color:#ffd77a}.selbar button{cursor:pointer;border:0;border-radius:8px;padding:7px 13px;font:14px "Microsoft YaHei",sans-serif;background:#ffd77a;color:#3a2a1c;font-weight:bold}.selbar button.ghost{background:#5e4a36;color:#f7ecd8;font-weight:normal}
+@media(max-width:520px){.cards{grid-template-columns:1fr}header{padding:18px 16px}.wrap{padding:0 10px 130px}}
+</style></head><body>
+<header><h1>《赵云与阿斗》原版地图溯源收集 + 10 张新地图设计</h1>
+<p>2026-12-27 第二轮 · 编号选择页（离线可开）· 原版可证实 <b>4</b> 张（全部带证据截图/视频帧）· 新设计 <b>10</b> 张 · 共 <b>14</b> 张可勾选</p>
+<p>本页只做收集与设计提案，<b>还没有改游戏里的地图配置</b>；你选定编号后，我再按选择落地进游戏并跑测试。</p></header>
+<div class="wrap">
+<div class="stats">
+<div class="stat"><b>4</b>原版可证实地图</div>
+<div class="stat"><b>7</b>张证据截图/视频帧（已存本目录 evidence/）</div>
+<div class="stat"><b>10</b>新设计地图（脚本校验通过）</div>
+<div class="stat"><b>8×10</b>棋盘规格 · 每方 6 白格 · 180° 对称</div>
+</div>
+<div class="note ok"><b>检索结论（先看这个）：</b>截至 2026-12-27，能溯源证明的《赵云与阿斗》（北京蜜獾工坊）原版对战地图只有 <b>4 张按天轮换</b>：<b>巨鹿、云梦泽、虎牢关、赤壁</b>。三条独立证据互相印证：① TapTap 玩家原话“我第一天巨鹿，第二天云梦泽，第三天虎牢关，今天赤壁。这是每天一换吗”；② 川川云攻略按“巨鹿/云梦泽、虎牢关、赤壁”分组，并写“可套用至全部四张地图”；③ 官方/实机截图与视频：TapTap 官方页 5 张、App Store 5 张、233乐园预览+试玩视频、B 站多部实机视频，能直接对上这 4 张的名字与棋盘。没有找到第 5 张可证实的原版地图（不排除以后版本新增）。</div>
+<div class="note warn"><b>证据边界（哪些是实测、哪些是推断）：</b><ul>
+<li><b>实测（画面直接可见）</b>：四张图的存在与名字；8×10 棋盘；每张图的斗位置、通道/荒地分布、白格位置。其中 A-01 巨鹿有“第1波空盘”截图逐格对上；A-02 云梦泽有“第1波参考截图 + TapTap 第11波截图”双重逐格对上；A-03 虎牢关有 TapTap 第4波完整截图 + 多部 B 站实机；A-04 赤壁有 B 站“赤壁 第1波”完整视频帧。</li>
+<li><b>推断（没有空盘截图，靠规则还原）</b>：A-03 虎牢关、A-04 赤壁的初始棋盘，是把截图里“已被单位占住/已被铲子挖成白格”的格子，按 180° 对称 +“白格=开局白格或荒地挖开”还原出来的；其中 A-04 竖 3×2 的 6 个白格是画面直接可见，只是额外 2 个白格的原状属推断。</li>
+<li><b>未核实</b>：每张图的守关名单（张角/孙尚香/华雄/典韦等）来自社区攻略转述，没有逐条核实，仅供对照。</li>
+<li><b>重要结构提醒</b>：A-03 虎牢关、A-04 赤壁的斗在<b>左右两侧中间</b>（r4c0 / r5c7），且中间有横墙，<b>不是角落斗</b>；本作现有引擎斗固定在角落 r9c7/r0c0，若要落地这两张，需要改核心与渲染。</li>
+</ul></div>
+<div class="note warn"><b>本轮勘误与删除（你点名的争议项）：</b><ul>
+<li><b>A-03 虎牢关旧版“荒/角/右/左/上/下”符号表是错的</b>：那不是真实棋盘，已删除；现在换成 TapTap 官方截图逐格还原的真实 8×10 棋盘。</li>
+<li><b>A-05 长坂坡已从原版收集移除</b>：原版四图轮换证据里没有它，只在下载站自动文案里出现过；你说得对，原作没有。本作 maps.js 里现有的 changban 仍算“本作自定图”，不列入原版。</li>
+<li><b>A-06 汉中对峙已移除</b>：只有下载站聚合文案一句话，无截图、无视频、无玩家实测，疑似 AI 生成，不能算证据。</li>
+<li><b>A-04 赤壁旧版展示的是本作 WD-55 推断布局</b>：现已换成原版第 1 波视频帧还原的真实布局（斗在侧边中间 + 横墙）；本作代码里的 chibi 还没改。</li>
+<li><b>N-02 博望坡、N-03 华容道已删除</b>（按你的裁决：博望坡设计差；华容道是单边长廊）。为保持 10 张新设计，已替换为 <b>N-02 襄阳（三折回廊）</b>、<b>N-03 合肥（回环水寨）</b>。</li>
+</ul></div>
+<div class="note"><b>原始来源链接：</b><ul class="sources">
+<li><a href="https://www.taptap.cn/app/865519" target="_blank" rel="noopener">TapTap 官方页《赵云与阿斗测试》（5 张官方截图：虎牢关/云梦泽/巨鹿等）</a></li>
+<li><a href="https://www.taptap.cn/moment/824346952232601594" target="_blank" rel="noopener">TapTap 论坛帖《有没有介绍关卡的》（玩家原话列出四图轮换顺序）</a></li>
+<li><a href="https://www.233leyuan.com/game-detail/2652673" target="_blank" rel="noopener">233乐园详情页（5 张预览截图 + 260.71 秒试玩视频，全片巨鹿）</a></li>
+<li><a href="https://apps.apple.com/cn/app/id6755426265" target="_blank" rel="noopener">App Store 官方页《赵云与阿斗》v1.0.24（官方截图含巨鹿）</a></li>
+<li><a href="https://www.7xz.com/games/38948.html" target="_blank" rel="noopener">七匣子下载页（含巨鹿第1波空盘截图；页面里“长坂坡/汉中对峙”文案是低可信聚合文案，已剔除）</a></li>
+<li><a href="https://www.xiaochuanyun.com/youxigonglue/1169.html" target="_blank" rel="noopener">川川云攻略《怎么摆放位置》（巨鹿/云梦泽、虎牢关、赤壁三组 + “全部四张地图”）</a></li>
+<li><a href="https://www.bilibili.com/video/BV1b9Eq6iEsA/" target="_blank" rel="noopener">B站《赵云与阿斗新图纸赤壁》（第1波帧来源）</a> · <a href="https://www.bilibili.com/video/BV1vgNB6UEd7/" target="_blank" rel="noopener">《新地图赤壁，新武将夏侯惇》</a> · <a href="https://www.bilibili.com/video/BV1sgTB6vEf6/" target="_blank" rel="noopener">《单刷赤壁》</a></li>
+<li><a href="https://www.bilibili.com/video/BV16bjf6LEQY/" target="_blank" rel="noopener">B站《虎牢关第20波》</a> · <a href="https://www.bilibili.com/video/BV1n5jt6sEgm/" target="_blank" rel="noopener">《赵云与阿斗（虎牢关）》</a> · <a href="https://www.bilibili.com/video/BV18Dpr6fEY2/" target="_blank" rel="noopener">《虎牢关最强站位》</a> · <a href="https://www.bilibili.com/video/BV1ZL8Y6KEQX/" target="_blank" rel="noopener">《单挑所有地图》（云梦泽 VS 虎牢关）</a></li>
+<li>仓库内部证据：<code>docs/01-产品/13-对标品实证拆解-赵云与阿斗.md</code>（§3.2–3.5）、<code>docs/02-需求/37-8x10内嵌路径复刻与数值回归.md</code>、<code>.example/20261220实机/战斗页(随机地图)-参考赵云与阿斗.jpg</code>（云梦泽第1波）。</li>
+</ul></div>
+<div class="bar" id="bar">
+<button data-f="all" class="on">全部 14</button><button data-f="orig">原版收集（4）</button><button data-f="new">新设计（10）</button><button data-f="sel">已选</button>
+<span class="grow"></span><label><input type="checkbox" id="coords"> 显示格号（r行c列）</label>
+</div>
+<h2 class="sec">一、原版地图溯源收集（A 组，4 张全部可证实）</h2>
+<p class="secdesc">图例：<b>深色凸起格</b>=荒地（铲子可挖成白格）· <b>浅色平格</b>=通道/路径（敌人走、不能放）· <b>白色格</b>=白格（开局能放，每方 6 个）· <b>斗</b>=终点 · <b>门/入</b>=城门或入口。每张卡都附了实拍截图/视频帧和可点来源；证据强弱与推断边界见卡片。</p>
+<div class="cards" id="origCards"></div>
+<h2 class="sec">二、新设计 10 张地图（N 组）</h2>
+<p class="secdesc">全部满足本作约束：8 列×10 行、上下 180° 对称、我方入口 r9c0→斗 r9c7、对手入口 r0c7→斗 r0c0、每方 6 个开局白格；全部经脚本校验路径连续/不重叠/对称。N-02 襄阳、N-03 合肥是本轮替换被否决的博望坡/华容道的新设计。</p>
+<div class="cards" id="newCards"></div>
+</div>
+<div class="selbar"><span>已选：<b id="selText">还没有选择</b></span><span id="selCount"></span><button id="copyBtn" class="ghost">复制已选编号</button><button id="clearBtn" class="ghost">清空</button></div>
+<script>
+var MAPS={"original":[{"code":"A-01","name":"巨鹿","grp":"orig","status":"原版确认 · 证据最强 · 本作已有","tone":"#6f9a86","palette":{".":"#98b3a0","-":"#d7c3ab","S":"#fffdf6","D":"#cbb89c"},"grid":["D......-","-..SSS.-","-..SSS.-","-..-----","-..-----","-----..-","-----..-","-.SSS..-","-.SSS..-","-......D"],"route":[[9,0],[8,0],[7,0],[6,0],[6,1],[6,2],[6,3],[6,4],[5,4],[4,4],[4,5],[4,6],[4,7],[5,7],[6,7],[7,7],[8,7]],"whiteList":["r1c3","r1c4","r1c5","r2c3","r2c4","r2c5（对手侧）","r7c2","r7c3","r7c4","r8c2","r8c3","r8c4（我方侧）"],"desc":"原版四张按天轮换地图之一。8×10 棋盘，每方 6 个白格；绿色凸起草墩是荒地（铲子可挖成白格），浅米色平格是敌人走的通道。阶梯形石脊把上下半场隔开，整体布局已用第 1 波空盘截图逐格核对。","evidence":"① 画面：七匣子下载页的官方截图里有“巨鹿 第1波”空盘图（无单位，可逐格数），颜色分类结果与本仓库 13 号文档、本作 maps.js 的 julu 完全一致 [实测]。② TapTap 官方页第 4 张截图标题“巨鹿”（第 10 波），同一批官方截图还出现在 233 乐园预览第 4 张；App Store 官方页 v1.0.24 的多张截图顶部也写“巨鹿”；233 乐园试玩视频 260.71 秒全片都是巨鹿 [实测，已抽帧]。③ 四图轮换：TapTap 玩家原话“第一天巨鹿，第二天云梦泽，第三天虎牢关，今天赤壁”。④ 守关名单（社区转述，未核实）：张角、张宝、张梁。","confidence":"高：有“第1波空盘”官方截图逐格对上，布局可直接使用。","imgs":[{"src":"evidence/A01-julu-wave1.png","cap":"七匣子官方截图：巨鹿 第1波空盘（逐格可对照）"},{"src":"evidence/A01-julu-taptap.jpg","cap":"TapTap 官方截图：标题“巨鹿”，第10波"}],"links":[{"t":"TapTap 官方页（5 张官方截图，第 4 张是巨鹿）","u":"https://www.taptap.cn/app/865519"},{"t":"七匣子下载页（含巨鹿第1波空盘截图）","u":"https://www.7xz.com/games/38948.html"},{"t":"233乐园详情页（预览截图 + 260秒试玩视频）","u":"https://www.233leyuan.com/game-detail/2652673"},{"t":"App Store 官方页（v1.0.24）","u":"https://apps.apple.com/cn/app/id6755426265"}],"note":"本作 maps.js 现有的 julu 与这张实测布局一致，不需要改。","routeLen":17},{"code":"A-02","name":"云梦泽","grp":"orig","status":"原版确认 · 一手截图实证 · 本作已有","tone":"#b98a8f","palette":{".":"#a2797f","-":"#dcbcc0","S":"#fffdf8","D":"#d9b9a0"},"grid":["D......-","-..SSS.-","-..SSS.-","-..-----","----....","....----","-----..-","-.SSS..-","-.SSS..-","-......D"],"route":[[9,0],[8,0],[7,0],[6,0],[6,1],[6,2],[6,3],[6,4],[5,4],[5,5],[5,6],[5,7],[6,7],[7,7],[8,7]],"whiteList":["r1c3","r1c4","r1c5","r2c3","r2c4","r2c5（对手侧）","r7c2","r7c3","r7c4","r8c2","r8c3","r8c4（我方侧）"],"desc":"原版四图之一。8×10 棋盘，每方 6 个白格；深粉褐凸起格是荒地（可挖），浅粉平格是通道。与巨鹿只差中段石脊的位置：第 4-5 行的石脊摆法不同，所以我方路径是 15 格（比巨鹿少两个台阶）。","evidence":"① 画面：仓库内原版“云梦泽 第1波”参考截图（.example/20261220实机/战斗页(随机地图)-参考赵云与阿斗.jpg），逐格取色与本作 maps.js 的 yunmeng 一致（截图里被铲子挖开/站了人的白格能一一对上）[实测]；TapTap 官方页第 3 张截图标题“云梦泽”（第 11 波）逐格对照同样吻合 [实测]；233 乐园预览第 3 张是同一张图。② B 站《孙尚香玩法攻略》写“云梦泽可出碎片”；《单挑所有地图》视频画面直接标“云梦泽 VS 虎牢关”。③ 守关名单（社区转述，未核实）：孙尚香、甄宓、貂蝉。","confidence":"高：有第 1 波参考截图 + TapTap 官方截图双重逐格对照。","imgs":[{"src":"evidence/A02-yunmeng-wave1.jpg","cap":"仓库内原版参考截图：云梦泽 第1波"},{"src":"evidence/A02-yunmeng-taptap.jpg","cap":"TapTap 官方截图：标题“云梦泽”，第11波"}],"links":[{"t":"TapTap 官方页（第 3 张是云梦泽）","u":"https://www.taptap.cn/app/865519"},{"t":"233乐园详情页（预览第 3 张同图）","u":"https://www.233leyuan.com/game-detail/2652673"},{"t":"川川云攻略（巨鹿/云梦泽摆放位置）","u":"https://www.xiaochuanyun.com/youxigonglue/1169.html"},{"t":"B站《单挑所有地图》画面标“云梦泽 VS 虎牢关”","u":"https://www.bilibili.com/video/BV1ZL8Y6KEQX/"}],"note":"本作 maps.js 现有的 yunmeng 与这张实测布局一致，不需要改。","routeLen":15},{"code":"A-03","name":"虎牢关","grp":"orig","status":"原版确认 · 侧边斗+横墙 · 本作未落地","tone":"#7f8a84","palette":{".":"#7c7f7b","-":"#b9c2bd","S":"#fbf9f2","D":"#b8c4bb","G":"#a3543f"},"grid":["..---...","---.----","-..SSS.-","-..SSS.-","D......G","G......D","-.SSS..-","-.SSS..-","----.---","...---.."],"route":null,"wall":true,"special":"斗在左侧中间 r4c0 和右侧中间 r5c7（不是角落）；第 4/5 行之间是一道横墙，两端 r4c7、r5c0 是红木城门（图里标“门”）。","whiteList":["r2c3","r2c4","r2c5","r3c3","r3c4","r3c5（对手侧）","r6c2","r6c3","r6c4","r7c2","r7c3","r7c4（我方侧，对称还原）"],"desc":"原版四图之一，结构最特别：斗不在角落而在左右两侧中间；中间一道横墙加两座红木城门；深灰凸起格是荒地（可挖），浅灰平格是通道；每方 6 个白格排成 3×2。","evidence":"① 画面：TapTap 官方页第 2 张截图标题“虎牢关”（第 4 波，完整 8×10 棋盘）[实测]，233 乐园预览第 2 张是同一张官方图；B 站多部实机视频交叉确认结构：BV16bjf6LEQY《虎牢关第20波》、BV1n5jt6sEgm《赵云与阿斗（虎牢关）》、BV18Dpr6fEY2《虎牢关最强站位》、BV1ZL8Y6KEQX《单挑所有地图》（画面标“云梦泽 VS 虎牢关”）。② 布局还原：对这第 4 波官方截图逐格取色并人工核对；被单位占住或已挖成白格的格子，按 180° 对称 +“白格=开局白格或荒地挖开”的规则还原成初始棋盘（初始白格 3×2 属 [推断]，没有找到第 1 波空盘截图）。③ 四图轮换：TapTap 玩家原话“第三天虎牢关”；川川云攻略单列“虎牢关摆放位置”；B 站多部视频标题直接写虎牢关。④ 守关名单（社区转述，未核实）：华雄、吕布、董卓。","confidence":"存在与特殊结构=已实证；初始荒地/白格=官方截图逐格归类 + 对称还原（高可信推断）。","imgs":[{"src":"evidence/A03-hulao-taptap.jpg","cap":"TapTap 官方截图：标题“虎牢关”，第4波（完整棋盘）"}],"links":[{"t":"TapTap 官方页（第 2 张是虎牢关）","u":"https://www.taptap.cn/app/865519"},{"t":"233乐园详情页（预览第 2 张同图）","u":"https://www.233leyuan.com/game-detail/2652673"},{"t":"B站《赵云与阿斗-虎牢关第20波》","u":"https://www.bilibili.com/video/BV16bjf6LEQY/"},{"t":"B站《赵云与阿斗（虎牢关）》","u":"https://www.bilibili.com/video/BV1n5jt6sEgm/"},{"t":"B站《虎牢关最强站位》","u":"https://www.bilibili.com/video/BV18Dpr6fEY2/"},{"t":"B站《单挑所有地图》画面标“云梦泽 VS 虎牢关”","u":"https://www.bilibili.com/video/BV1ZL8Y6KEQX/"},{"t":"川川云攻略（虎牢关摆放位置）","u":"https://www.xiaochuanyun.com/youxigonglue/1169.html"}],"note":"本作现有引擎把斗固定在角落 r9c7/r0c0；这张图的斗在侧边中间且有横墙，若要选它落地，必须改核心规则与渲染（本页先不改游戏代码）。"},{"code":"A-04","name":"赤壁","grp":"orig","status":"原版确认 · 侧边斗+横墙 · 本作现有布局是推断版","tone":"#8a6a55","palette":{".":"#8a6a55","-":"#d6bfa5","S":"#fffdf6","D":"#dcc5a5"},"grid":["...SS...","---SS---","-.-SS-.-","-.-..-.-","D.----.-","-.----.D","-.-..-.-","-.-SS-.-","---SS---","...SS..."],"route":null,"wall":true,"entry":[[4,7],[5,0]],"special":"斗在左侧中间 r4c0 和右侧中间 r5c7（不是角落）；横墙两端 r4c7、r5c0 是带红箭头的入口漩涡（图里标“入”）；每方 6 个白格是竖着的 3×2。","whiteList":["r0c3","r0c4","r1c3","r1c4","r2c3","r2c4（对手侧）","r7c3","r7c4","r8c3","r8c4","r9c3","r9c4（我方侧）"],"desc":"原版四图之一。和虎牢关同属“侧边斗 + 中间横墙”结构，但换成了黄土木板与火攻风格：深褐格是荒地（可挖），浅褐格是通道；斗在左 r4c0、右 r5c7；横墙两端是入口漩涡。","evidence":"① 画面：B 站 BV1b9Eq6iEsA《赵云与阿斗新图纸赤壁》（2026-06-11）第 15 秒整帧，标题直接写“赤壁 第1波”，完整 8×10 棋盘 [实测，已抽帧保存]；BV1vgNB6UEd7《新地图赤壁，新武将夏侯惇》（2026-07-16）与 BV1sgTB6vEf6《单刷赤壁》证明后续版本仍有这张图；川川云攻略单列“赤壁摆放位置”。② 布局还原：对这帧第 1 波画面逐格取色并人工核对；上半场 r3c1/r3c6 多出的 2 个白格判断为已用铲子挖开的荒地（下半场镜像位 r6c6/r6c1 仍是深色荒地），按 180° 对称还原初始棋盘（竖 3×2 白格是画面直接可见的 [实测]，两条额外白格原状属 [推断]）。③ 四图轮换：TapTap 玩家原话“今天赤壁”；川川云原文“站位逻辑可套用至全部四张地图”，并按“巨鹿/云梦泽、虎牢关、赤壁”分组。④ 守关名单（社区转述）：典韦、夏侯惇、曹操。","confidence":"存在=多视频实证；布局=第 1 波视频帧逐格归类 + 对称还原（高可信，仅两条额外白格原状为推断）。","imgs":[{"src":"evidence/A04-chibi-wave1.jpg","cap":"B站 BV1b9Eq6iEsA 第15秒：标题“赤壁 第1波”完整棋盘"},{"src":"evidence/A04-chibi-battle.jpg","cap":"B站 BV1vgNB6UEd7《新地图赤壁，新武将夏侯惇》实机帧"}],"links":[{"t":"B站《赵云与阿斗新图纸赤壁》（第1波帧来源）","u":"https://www.bilibili.com/video/BV1b9Eq6iEsA/"},{"t":"B站《新地图赤壁，新武将夏侯惇》","u":"https://www.bilibili.com/video/BV1vgNB6UEd7/"},{"t":"B站《黄忠单刷赤壁》","u":"https://www.bilibili.com/video/BV1sgTB6vEf6/"},{"t":"TapTap 玩家原话：“第一天巨鹿…今天赤壁”","u":"https://www.taptap.cn/moment/824346952232601594"},{"t":"川川云攻略（赤壁摆放位置 / 全部四张地图）","u":"https://www.xiaochuanyun.com/youxigonglue/1169.html"}],"note":"本作 maps.js 里的 chibi 目前是按 WD-55 补的“角落斗 15 格”推断版，不是这张原版布局；原版这张同样是侧边斗+横墙，落地需要改核心规则与渲染。"}],"created":[{"code":"N-01","name":"官渡","grp":"new","status":"新设计 · 待选择","tone":"#6b8f4e","grid":["D...SSS-","-...SSS-","---.----","..-.-...","..---...","...---..","...-.-..","----.---","-SSS...-","-SSS...D"],"route":[[9,0],[8,0],[7,0],[7,1],[7,2],[7,3],[6,3],[5,3],[5,4],[5,5],[6,5],[7,5],[7,6],[7,7],[8,7]],"routeLen":15,"turns":6,"nearWhites":4,"whiteList":["r8c1","r8c2","r8c3","r9c1","r9c2","r9c3"],"desc":"路线从入口先向上、再连续横折，白格集中在右下方。折返多，中心白格能同时照顾两段路，适合中短手与直线混编。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["S 形折返","3 次横折","白格右下"],"theme":"粮道蛇行","difficulty":"中等","selectable":true,"note":"可用格（我方）：r8c1、r8c2、r8c3、r9c1、r9c2、r9c3"},{"code":"N-02","name":"襄阳","grp":"new","status":"新设计 · 待选择","tone":"#8a6a3c","grid":["D......-","-SS..SS-","-----..-",".--S----",".--S--..","..--S--.","----S--.","-..-----","-SS..SS-","-......D"],"route":[[9,0],[8,0],[7,0],[6,0],[6,1],[6,2],[5,2],[5,3],[6,3],[7,3],[7,4],[7,5],[6,5],[5,5],[5,6],[6,6],[7,6],[7,7],[8,7]],"routeLen":19,"turns":10,"nearWhites":6,"whiteList":["r8c1","r8c2","r5c4","r6c4","r8c5","r8c6"],"desc":"入口沿左列上行后，通道先向右下绕出一个回环，再折回上侧，最后从右下角进斗。路径 19 格、转折多；白格分成左下 2 格、中央 2 格、右下 2 格，6 格全部贴路，近战卡拐角、远程交叉覆盖都舒服。（替换被否决的博望坡）","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["路径 19 格","三折回环","6 格全贴路"],"theme":"三折回廊","difficulty":"中等（转折多）","selectable":true,"note":"可用格（我方）：r8c1、r8c2、r5c4、r6c4、r8c5、r8c6"},{"code":"N-03","name":"合肥","grp":"new","status":"新设计 · 待选择","tone":"#4f7a7a","grid":["D.---..-","---S-S.-",".--.----",".--S.SS.",".S......","......S.",".SS.S--.","----.--.","-.S-S---","-..---.D"],"route":[[9,0],[8,0],[7,0],[7,1],[7,2],[7,3],[8,3],[9,3],[9,4],[9,5],[8,5],[7,5],[6,5],[6,6],[7,6],[8,6],[8,7]],"routeLen":17,"turns":8,"nearWhites":6,"whiteList":["r6c1","r6c2","r8c2","r8c4","r6c4","r5c6"],"desc":"通道不沿边走，而是在中段绕出一个“回”字形水寨回环：先下探、再折回，最后从右下方进斗。路径 17 格，白格分布在左中上、中央与右上方（6 格全部贴路），适合范围武将与减速组合。（替换被否决的华容道单边长廊）","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["路径 17 格","回环水寨","6 格全贴路"],"theme":"回环水寨","difficulty":"中等","selectable":true,"note":"可用格（我方）：r6c1、r6c2、r8c2、r8c4、r6c4、r5c6"},{"code":"N-04","name":"定军山","grp":"new","status":"新设计 · 待选择","tone":"#5f8268","grid":["D......-","--SSS---",".-SSS-..",".-----..","..--....","....--..","..-----.","..-SSS-.","---SSS--","-......D"],"route":[[9,0],[8,0],[8,1],[8,2],[7,2],[6,2],[6,3],[6,4],[5,4],[5,5],[6,5],[6,6],[7,6],[8,6],[8,7]],"routeLen":15,"turns":10,"nearWhites":5,"whiteList":["r7c3","r7c4","r7c5","r8c3","r8c4","r8c5"],"desc":"左右交替的 90° 台阶折线，从入口一路抬到上方再折回右侧。白格在台阶内凹处，适合直线穿透和扇形范围武将卡位。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["连续台阶","多拐角","白格台阶内"],"theme":"阶梯山道","difficulty":"中等","selectable":true,"note":"可用格（我方）：r7c3、r7c4、r7c5、r8c3、r8c4、r8c5"},{"code":"N-05","name":"汉水","grp":"new","status":"新设计 · 待选择","tone":"#4f7f9a","grid":["D......-","-......-","-SSS...-","--------","....SSS.",".SSS....","--------","-...SSS-","-......-","-......D"],"route":[[9,0],[8,0],[7,0],[6,0],[6,1],[6,2],[6,3],[6,4],[6,5],[6,6],[6,7],[7,7],[8,7]],"routeLen":13,"turns":2,"nearWhites":6,"whiteList":["r5c1","r5c2","r5c3","r7c4","r7c5","r7c6"],"desc":"全图最短的横穿路线（13 格）：左侧上行后在第 6 行一条直线横穿到底。白格分列横廊的上下两侧（上 3 格、下 3 格），6 格全部贴路，适合高攻速与减速组合。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["最短 13 格","上下夹廊","节奏快"],"theme":"一字横渡","difficulty":"偏难（路短）","selectable":true,"note":"可用格（我方）：r5c1、r5c2、r5c3、r7c4、r7c5、r7c6"},{"code":"N-06","name":"夷陵","grp":"new","status":"新设计 · 待选择","tone":"#b05a3c","grid":["D......-","--.---S-","S-.-.-S-","S-.-.-S-","S---.---","---.---S","-S-.-.-S","-S-.-.-S","-S---.--","-......D"],"route":[[9,0],[8,0],[7,0],[6,0],[5,0],[5,1],[5,2],[6,2],[7,2],[8,2],[8,3],[8,4],[7,4],[6,4],[5,4],[5,5],[5,6],[6,6],[7,6],[8,6],[8,7]],"routeLen":21,"turns":8,"nearWhites":6,"whiteList":["r6c1","r7c1","r8c1","r5c7","r6c7","r7c7"],"desc":"全图最长的连营回环（21 格）：连续 U 形折返绕开左右两列白格。覆盖点极多，适合长手与控制阵容；敌人走完全程更久。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["最长 21 格","连续 U 形","双列白格"],"theme":"连营长蛇","difficulty":"偏易（路最长）","selectable":true,"note":"可用格（我方）：r6c1、r7c1、r8c1、r5c7、r6c7、r7c7"},{"code":"N-07","name":"街亭","grp":"new","status":"新设计 · 待选择","tone":"#7e6a9a","grid":["D......-","----S---",".SS-S-..","..S---..","..S--...","...--S..","..---S..","..-S-SS.","---S----","-......D"],"route":[[9,0],[8,0],[8,1],[8,2],[7,2],[6,2],[6,3],[5,3],[5,4],[6,4],[7,4],[8,4],[8,5],[8,6],[8,7]],"routeLen":15,"turns":8,"nearWhites":6,"whiteList":["r5c5","r6c5","r7c5","r7c6","r7c3","r8c3"],"desc":"路线先下右上绕出一个小口袋，再沿右侧折向终点。白格分成左右两处口袋（右上 4 格 + 中央 2 格），6 格全部贴路，适合在拐角处堆控制与范围伤害。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["双口袋白格","拐角伏击","6 格全贴路"],"theme":"左右口袋","difficulty":"中等","selectable":true,"note":"可用格（我方）：r5c5、r6c5、r7c5、r7c6、r7c3、r8c3"},{"code":"N-08","name":"五丈原","grp":"new","status":"新设计 · 待选择","tone":"#8d7a4f","grid":["D......-","-SS....-","---....-","..-SSSS-","..------","------..","-SSSS-..","-....---","-....SS-","-......D"],"route":[[9,0],[8,0],[7,0],[6,0],[5,0],[5,1],[5,2],[5,3],[5,4],[5,5],[6,5],[7,5],[7,6],[7,7],[8,7]],"routeLen":15,"turns":4,"nearWhites":6,"whiteList":["r6c1","r6c2","r6c3","r6c4","r8c5","r8c6"],"desc":"左侧上行后中段横拉，再下折到右下。白格分两排：4 格贴在横廊下方、2 格贴在右折角下方，6 格全部贴路，适合摆弓/法系覆盖两条横段。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["双横折","白格 4+2","后排输出位"],"theme":"双折长坡","difficulty":"中等","selectable":true,"note":"可用格（我方）：r6c1、r6c2、r6c3、r6c4、r8c5、r8c6"},{"code":"N-09","name":"逍遥津","grp":"new","status":"新设计 · 待选择","tone":"#6b7f8f","grid":["D.SSS---","-.----..","-.-SSS..","-.-.....","---.....",".....---",".....-.-","..SSS-.-","..----.-","---SSS.D"],"route":[[9,0],[9,1],[9,2],[8,2],[8,3],[8,4],[8,5],[7,5],[6,5],[5,5],[5,6],[5,7],[6,7],[7,7],[8,7]],"routeLen":15,"turns":5,"nearWhites":6,"whiteList":["r7c2","r7c3","r7c4","r9c3","r9c4","r9c5"],"desc":"入口贴底线横推，再向上折返绕到最右列。白格分成上下两排夹住中央通道（r7c2-4 与 r9c3-5），6 格全部贴路，近战夹击与远程覆盖都舒服。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["夹道两排","6 格全贴路","近战好拦截"],"theme":"夹道伏击","difficulty":"中等","selectable":true,"note":"可用格（我方）：r7c2、r7c3、r7c4、r9c3、r9c4、r9c5"},{"code":"N-10","name":"剑阁","grp":"new","status":"新设计 · 待选择","tone":"#7a6248","grid":["D.....S-","---S..S-","..--S---","...-S-S.","...---..","..---...",".S-S-...","---S--..","-S..S---","-S.....D"],"route":[[9,0],[8,0],[7,0],[7,1],[7,2],[6,2],[5,2],[5,3],[5,4],[6,4],[7,4],[7,5],[8,5],[8,6],[8,7]],"routeLen":15,"turns":8,"nearWhites":6,"whiteList":["r6c1","r6c3","r7c3","r8c4","r8c1","r9c1"],"desc":"像盘山栈道一样连续左右折返的之字路线（多次 90° 转向）。白格分散在栈道各拐角（6 格全部贴路），直线与范围武将都能找到覆盖点，考验临场站位。","evidence":"按本作 8×10 棋盘、180° 对称、每方 6 白格、角落斗与入口 r9c0/r0c7 约束原创设计，并用脚本校验通过（路径连续/不重叠/对称/白格数）。","tags":["之字盘山","散点白格","考验站位"],"theme":"盘山之字","difficulty":"偏难（转折多）","selectable":true,"note":"可用格（我方）：r6c1、r6c3、r7c3、r8c4、r8c1、r9c1"}]};
+
+(function(){
+  var sel = {};
+  try { sel = JSON.parse(localStorage.getItem('zyMapPick') || '{}') || {}; } catch (e) { sel = {}; }
+  function save() { try { localStorage.setItem('zyMapPick', JSON.stringify(sel)); } catch (e) {} }
+  var DEFCOL = { '.': '#bfa184', '-': '#e8d3b8', 'S': '#fffdf2', 'D': '#8a3a28', 'G': '#a3543f' };
+  function boardSvg(m) {
+    var W = 8, H = 10, cs = 42, ox = 34, oy = 40, c, r, x, y, ch, fill, txt, s = [];
+    var pal = m.palette || DEFCOL;
+    s.push('<svg viewBox="0 0 ' + (W * cs + 48) + ' ' + (H * cs + 58) + '" role="img" aria-label="' + m.name + ' 棋盘">');
+    s.push('<rect x="' + (ox - 3) + '" y="' + (oy - 3) + '" width="' + (W * cs + 6) + '" height="' + (H * cs + 6) + '" rx="6" fill="#f0e2ca" stroke="#8b6b4c" stroke-width="2"/>');
+    // 上下半场淡色区分
+    s.push('<rect x="' + ox + '" y="' + oy + '" width="' + (W * cs) + '" height="' + (5 * cs) + '" fill="rgba(255,255,255,.06)"/>');
+    s.push('<rect x="' + ox + '" y="' + (oy + 5 * cs) + '" width="' + (W * cs) + '" height="' + (5 * cs) + '" fill="rgba(60,40,20,.05)"/>');
+    for (r = 0; r < H; r++) for (c = 0; c < W; c++) {
+      ch = m.grid[r][c];
+      fill = pal[ch] || pal['.'] || '#c9b49d';
+      x = ox + c * cs; y = oy + r * cs;
+      s.push('<rect x="' + x + '" y="' + y + '" width="' + cs + '" height="' + cs + '" fill="' + fill + '" stroke="rgba(90,70,50,.55)" stroke-width="1"/>');
+      if (ch === 'S') {
+        s.push('<rect x="' + (x + 5) + '" y="' + (y + 5) + '" width="' + (cs - 10) + '" height="' + (cs - 10) + '" rx="3" fill="none" stroke="#d9a441" stroke-width="2"/>');
+      }
+      if (ch === 'D') {
+        s.push('<text x="' + (x + cs/2) + '" y="' + (y + cs/2 + 6) + '" text-anchor="middle" font-size="18" font-weight="bold" fill="' + (m.palette ? '#3a2517' : '#ffe3a8') + '">斗</text>');
+      }
+      if (ch === 'G') {
+        s.push('<text x="' + (x + cs/2) + '" y="' + (y + cs/2 + 5) + '" text-anchor="middle" font-size="15" font-weight="bold" fill="#ffe9d0">门</text>');
+      }
+      if (m.entry) {
+        for (var ei = 0; ei < m.entry.length; ei++) {
+          if (m.entry[ei][0] === r && m.entry[ei][1] === c) {
+            s.push('<text x="' + (x + cs/2) + '" y="' + (y + cs/2 + 5) + '" text-anchor="middle" font-size="14" font-weight="bold" fill="#a33124">入</text>');
+          }
+        }
+      }
+      s.push('<text class="coord" x="' + (x + cs/2) + '" y="' + (y + cs/2 + 4) + '">' + r + ',' + c + '</text>');
+    }
+    // 路径箭头（只有已知完整路线的原版/新设计才画；虎牢关/赤壁路线顺序未逐格核实，不画）
+    function poly(pts, dash, color, wd) {
+      var arr = pts.map(function (p) { return (ox + p[1] * cs + cs/2) + ',' + (oy + p[0] * cs + cs/2); }).join(' ');
+      return '<polyline points="' + arr + '" fill="none" stroke="' + color + '" stroke-width="' + wd + '" stroke-linejoin="round" stroke-linecap="round"' + (dash ? ' stroke-dasharray="6 5"' : '') + '/>';
+    }
+    if (m.route && m.route.length) {
+      var my = m.route.concat([[9, 7]]);
+      var opp = my.map(function (p) { return [9 - p[0], 7 - p[1]]; });
+      s.push(poly(opp, true, 'rgba(90,70,55,.5)', 2));
+      s.push(poly(my, false, '#a33124', 3));
+      var ex = ox + 0 * cs + cs/2, ey = oy + 9 * cs + cs/2;
+      s.push('<polygon points="' + (ex - 12) + ',' + ey + ' ' + (ex - 2) + ',' + (ey - 7) + ' ' + (ex - 2) + ',' + (ey + 7) + '" fill="#c0392b"/>');
+    }
+    if (m.wall) {
+      // 中间横墙（虎牢关/赤壁）：画在 r4/r5 之间
+      var wy = oy + 5 * cs;
+      s.push('<line x1="' + ox + '" y1="' + wy + '" x2="' + (ox + W * cs) + '" y2="' + wy + '" stroke="#4c3d31" stroke-width="6"/>');
+      s.push('<line x1="' + ox + '" y1="' + wy + '" x2="' + (ox + W * cs) + '" y2="' + wy + '" stroke="#8a7663" stroke-width="2" stroke-dasharray="7 6"/>');
+    } else {
+      s.push('<line x1="' + ox + '" y1="' + (oy + 5 * cs) + '" x2="' + (ox + W * cs) + '" y2="' + (oy + 5 * cs) + '" stroke="rgba(70,50,35,.45)" stroke-width="2" stroke-dasharray="4 4"/>');
+    }
+    if (m.route) {
+      s.push('<text x="' + (ox + 6) + '" y="19" font-size="11" fill="#7a5f46">对手半场（入口 r0c7 → 斗 r0c0）</text>');
+      s.push('<text x="' + (ox + W * cs - 4) + '" y="' + (oy + H * cs + 15) + '" text-anchor="end" font-size="11" fill="#7a5f46">我方半场（入口 r9c0 → 斗 r9c7）</text>');
+    } else {
+      s.push('<text x="' + (ox + 6) + '" y="19" font-size="11" fill="#7a5f46">对手半场（斗在 r4c0，横墙上方）</text>');
+      s.push('<text x="' + (ox + W * cs - 4) + '" y="' + (oy + H * cs + 15) + '" text-anchor="end" font-size="11" fill="#7a5f46">我方半场（斗在 r5c7，横墙下方）</text>');
+    }
+    s.push('</svg>');
+    return s.join('');
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function cardHtml(m) {
+    var h = [];
+    h.push('<div class="card' + (sel[m.code] ? ' sel' : '') + '" data-code="' + m.code + '" data-grp="' + m.grp + '">');
+    h.push('<h3><span class="code">' + m.code + '</span>' + esc(m.name) + (m.theme ? ' · ' + esc(m.theme) : '') + '<span class="status">' + esc(m.status) + '</span></h3>');
+    h.push('<div class="svgbox">' + boardSvg(m) + '</div>');
+    if (m.tags && m.tags.length) h.push('<div class="tags">' + m.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>');
+    h.push('<p class="desc">' + esc(m.desc) + '</p>');
+    var meta = [];
+    meta.push('规格：8 列 × 10 行 · 180° 对称 · 每方 6 白格');
+    if (m.route) meta.push('我方路径：<b>' + m.routeLen + '</b> 格（不含斗）' + (m.turns != null ? ' · 转折 <b>' + m.turns + '</b> 次' : '') + (m.nearWhites != null ? ' · 贴路白格 <b>' + m.nearWhites + '/6</b>' : ''));
+    if (m.difficulty) meta.push('节奏/难度倾向：<b>' + esc(m.difficulty) + '</b>');
+    if (m.special) meta.push('<b>特殊结构：</b>' + esc(m.special));
+    if (m.whiteList) meta.push('白格：' + m.whiteList.join('、'));
+    h.push('<div class="meta">' + meta.join('<br>') + '</div>');
+    if (m.imgs && m.imgs.length) {
+      h.push('<div class="shots">' + m.imgs.map(function (im) {
+        return '<div class="shot"><a href="' + esc(im.src) + '" target="_blank" rel="noopener"><img src="' + esc(im.src) + '" alt="' + esc(im.cap) + '"></a><div class="cap">' + esc(im.cap) + '</div></div>';
+      }).join('') + '</div>');
+    }
+    if (m.confidence) h.push('<div class="conf"><b>证据强度：</b>' + esc(m.confidence) + '</div>');
+    if (m.evidence) h.push('<div class="evidence"><b>依据/来源：</b>' + esc(m.evidence) + '</div>');
+    if (m.links && m.links.length) {
+      h.push('<ul class="links">' + m.links.map(function (lk) { return '<li><a href="' + esc(lk.u) + '" target="_blank" rel="noopener">' + esc(lk.t) + '</a></li>'; }).join('') + '</ul>');
+    }
+    if (m.note) h.push('<div class="evidence"><b>备注：</b>' + esc(m.note) + '</div>');
+    if (m.grid) h.push('<details><summary>查看字符版（可给程序 / 后续落地用）</summary><pre>' + esc(m.grid.join('\n')) + '</pre></details>');
+    if (m.selectable !== false) h.push('<button class="pick" data-pick="' + m.code + '">' + (sel[m.code] ? '已选 · 点击取消' : '选择这张') + '</button>');
+    h.push('</div>');
+    return h.join('');
+  }
+  function render() {
+    document.getElementById('origCards').innerHTML = MAPS.original.map(cardHtml).join('');
+    document.getElementById('newCards').innerHTML = MAPS.created.map(cardHtml).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pick]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var code = btn.getAttribute('data-pick');
+        if (sel[code]) delete sel[code]; else sel[code] = 1;
+        save(); render(); applyFilter();
+      });
+    });
+    var names = [];
+    MAPS.original.concat(MAPS.created).forEach(function (m) { if (sel[m.code]) names.push(m.code + ' ' + m.name); });
+    document.getElementById('selText').textContent = names.length ? names.join('、') : '还没有选择';
+    document.getElementById('selCount').textContent = names.length ? '（已选 ' + names.length + ' 张）' : '';
+  }
+  var filter = 'all';
+  function applyFilter() {
+    var cards = document.querySelectorAll('#origCards .card, #newCards .card');
+    Array.prototype.forEach.call(cards, function (c) {
+      var grp = c.getAttribute('data-grp'), show = true;
+      if (filter === 'orig') show = grp === 'orig';
+      else if (filter === 'new') show = grp === 'new';
+      else if (filter === 'sel') show = !!sel[c.getAttribute('data-code')];
+      c.style.display = show ? '' : 'none';
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#bar [data-f]'), function (b) {
+      b.className = b.getAttribute('data-f') === filter ? 'on' : '';
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('#bar [data-f]'), function (b) {
+    b.addEventListener('click', function () { filter = b.getAttribute('data-f'); applyFilter(); });
+  });
+  document.getElementById('coords').addEventListener('change', function (e) {
+    document.body.className = e.target.checked ? 'show-coords' : '';
+  });
+  document.getElementById('copyBtn').addEventListener('click', function () {
+    var codes = [];
+    MAPS.original.concat(MAPS.created).forEach(function (m) { if (sel[m.code]) codes.push(m.code + ' ' + m.name); });
+    var text = codes.length ? codes.join('，') : '（还没有选择地图）';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { alert('已复制：' + text); }, function () { prompt('复制下面这行发给开发者：', text); });
+    } else { prompt('复制下面这行发给开发者：', text); }
+  });
+  document.getElementById('clearBtn').addEventListener('click', function () { sel = {}; save(); render(); applyFilter(); });
+  render();
+  applyFilter();
+})();
+
+</script>
+</body></html>

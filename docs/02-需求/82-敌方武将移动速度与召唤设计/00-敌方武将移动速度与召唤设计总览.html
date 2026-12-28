@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>敌方武将左摇右拐 × 速度差 × 西凉骑兵召唤：原版资料核查与设计提案（待裁决）</title>
+<style>
+  :root{--paper:#efe5d1;--card:#fbf6ea;--ink:#2f2a25;--ink2:#6b5f52;--gold:#d9a63c;--red:#8a2a20;--line:#d9cbb2;--blue:#2f789a;--green:#2f7a4d}
+  *{box-sizing:border-box}
+  body{margin:0;background:#241c15;color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;padding:22px 12px 44px;line-height:1.7}
+  .page{max-width:1240px;margin:0 auto;background:radial-gradient(120% 70% at 50% 0%,rgba(255,255,255,.35),transparent 60%),var(--paper);border:2px solid #b89a6a;border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.4);padding:24px 28px 34px}
+  h1{margin:0 0 6px;font-family:"STXingkai","KaiTi","楷体",serif;font-size:31px;color:var(--red);letter-spacing:1px;line-height:1.3}
+  h2{margin:28px 0 10px;font-size:21px;color:#7a2a1f;border-left:5px solid var(--red);padding-left:10px}
+  h3{margin:18px 0 6px;font-size:16px;color:#4a3a28}
+  h4{margin:10px 0 4px;font-size:14px;color:#5a4634}
+  .sub{color:var(--ink2);font-size:14px;margin-bottom:12px;line-height:1.75}
+  .tag{display:inline-block;background:rgba(168,56,44,.12);color:var(--red);border:1px solid rgba(168,56,44,.35);border-radius:999px;padding:2px 10px;font-size:12px;margin:0 5px 4px 0}
+  .tag.blue{background:rgba(47,120,154,.12);color:#1f5f7a;border-color:rgba(47,120,154,.35)}
+  .tag.green{background:rgba(47,154,94,.12);color:#1f6f45;border-color:rgba(47,154,94,.35)}
+  .tag.grey{background:rgba(90,80,65,.10);color:#5a5041;border-color:rgba(90,80,65,.3)}
+  .warn{background:rgba(168,56,44,.09);border:1px solid rgba(168,56,44,.35);border-radius:10px;padding:12px 16px;margin:12px 0 16px;font-size:14px}
+  .warn b{color:var(--red)}
+  .note{background:rgba(47,120,154,.08);border-left:4px solid var(--blue);padding:9px 13px;border-radius:0 8px 8px 0;font-size:13.5px;margin:10px 0}
+  .note.green{background:rgba(47,154,94,.08);border-left-color:var(--green)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:0 2px 6px rgba(70,48,26,.08)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 13px}
+  .stat b{display:block;font-size:23px;color:var(--red);line-height:1.25}
+  .stat span{font-size:12.5px;color:var(--ink2)}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 4px}
+  th,td{border:1px solid #decfb6;padding:6px 8px;vertical-align:top;text-align:left}
+  th{background:rgba(217,166,60,.18);color:#5b3a14;font-weight:700}
+  tr:nth-child(even) td{background:rgba(255,252,243,.5)}
+  td.c,th.c{text-align:center;white-space:nowrap}
+  .num{font-variant-numeric:tabular-nums}
+  .boss{color:var(--red);font-weight:700}
+  .small{font-size:12.3px;color:var(--ink2);margin:4px 0}
+  code{background:rgba(120,96,64,.12);border-radius:4px;padding:1px 5px;font-family:Consolas,"Courier New",monospace;font-size:12.3px}
+  pre{background:#2b241d;color:#f2e6cf;border-radius:10px;padding:12px 14px;font-family:Consolas,"Courier New",monospace;font-size:12.2px;line-height:1.65;overflow:auto;margin:9px 0}
+  .ok{color:#1f6f45;font-weight:700}.pend{color:#9a5a12;font-weight:700}.bad{color:#8a2a20;font-weight:700}
+  ul.tight{margin:6px 0;padding-left:20px;font-size:13.5px}
+  ul.tight li{margin:4px 0}
+  .shots{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:10px 0}
+  @media(max-width:820px){.shots{grid-template-columns:1fr}.page{padding:16px 13px 26px}h1{font-size:24px}}
+  .shot{background:#fffaf0;border:1px solid var(--line);border-radius:10px;padding:8px;display:flex;gap:11px;align-items:flex-start}
+  .shot img{display:block;width:170px;height:auto;border-radius:6px;border:1px solid #c9b08f;flex:0 0 auto}
+  .shot.wide img{width:150px}
+  .shot .cap{font-size:12.3px;color:#5a4634;line-height:1.6}
+  .shot .cap b{color:#5b3a14}
+  .src{font-size:12px;color:#5a4634;line-height:1.65}
+  .src a{color:#7a3e1d;word-break:break-all}
+  .kv{font-size:13px;color:#4a3d2f;background:#f7eedc;border-radius:7px;padding:7px 10px;margin:6px 0}
+  .kv b{color:#5b3a14}
+  .fair{font-weight:700;color:#1f6f45}
+  .mid{font-weight:700;color:#7a5a12}
+  .sl{font-weight:700;color:#a34a12}
+  .vsl{font-weight:700;color:#8a2a20}
+  .speedchart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:10px 0}
+  .bar-row{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:12.5px}
+  .bar-name{width:170px;flex:0 0 auto;white-space:nowrap}
+  .bar-track{flex:1;background:rgba(120,96,64,.10);border-radius:5px;height:16px;position:relative;overflow:hidden}
+  .bar-fill{height:100%;border-radius:5px}
+  .bar-val{width:132px;flex:0 0 auto;color:var(--ink2);font-size:12px;white-space:nowrap}
+  .diagram{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px 6px;margin:10px 0}
+  .diagram svg{display:block;width:100%;height:auto}
+  .diagram .cap{font-size:12.3px;color:var(--ink2);margin-top:2px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:900px){.two{grid-template-columns:1fr}}
+  .pill{display:inline-block;border-radius:6px;padding:0 6px;font-size:12px;color:#fff;font-weight:700}
+  .pill.fast{background:#a13a26}.pill.midp{background:#8a6a1c}.pill.slowp{background:#4f6b7a}.pill.vslowp{background:#3f4652}.pill.cav{background:#b07a1c}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>敌方武将左摇右拐 × 速度差 × 西凉骑兵召唤<br>原版资料核查与深入设计提案</h1>
+  <div class="sub">
+    <span class="tag">2026-12-27 初稿 · 2026-12-28 按用户补充修订并已执行（v0.6.49）</span><span class="tag blue">已落地</span><span class="tag grey">按用户补充修正</span><br>
+    依据：用户原话「我观察原版游戏中，敌方武将是左摇右拐的，速度有的比他们小兵快，有的比他们小兵慢，有的武将还能召唤西凉骑兵。希望你从互联网中拿到足够资料。深入探索设计。」；2026-12-28 用户补充「移动速度非常快的是：复活死去的小兵，小兵亡魂变成"尸"字，速度变快血量变厚。召唤的西凉骑兵大概1-5只，骑兵的状态根据第几波决定。其他项由你决定，按你的方案执行」。<br>
+    方法：B 站实机/攻略视频逐帧抽取（新抓 6 个视频，重点抽《每日 boss 指南合集》《虎牢关武将最佳站位》《董卓技能讲解》《虎牢关第 20 波》）+ 社区评论 + 文字攻略交叉核对。<br>
+    <b>本页初稿是设计提案；2026-12-28 已按用户补充落地到 v0.6.49（改动清单见第六节），其中两处关键修正：①“移动速度非常快”指招魂复活的「尸」字亡魂（速度 150%），不是西凉骑兵；②西凉骑兵数量不是固定 3 只，而是按波次 1–5 只、状态随当波成长。全页速度换算按游戏逻辑 20 帧/秒。</b>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>3 条</b><span>你提到的现象全部拿到视频/字幕证据（摇摆姿态、速度差、召唤西凉骑兵）</span></div>
+    <div class="stat"><b>4 档</b><span>守关将速度：快 36 / 中 24 / 慢 16 / 极慢 12（毫格/帧，20 帧/秒）；西凉骑兵 44</span></div>
+    <div class="stat"><b>1–5 只</b><span>「铁骑号令」按波次召唤西凉骑兵（5/10/15/20/25+ 波 = 1/2/3/4/5 只，场上上限 8）</span></div>
+    <div class="stat"><b>36 名</b><span>现有守关将全部给出速度档与步态；不改 81 号的 12 图 36 将结构</span></div>
+  </div>
+
+  <div class="warn">
+    <b>先说清楚四件事：</b>
+    <ul class="tight">
+      <li><b>81 号当时说“没有守关将实拍”，这一轮补到了。</b>新找到的 B 站《每日 boss 指南合集》里直接出现了华雄、张角、吕布、董卓、曹操、夏侯惇、孙尚香、甄宓、貂蝉等守关将的技能卡和技能字幕，本文都存了证据帧；所以这次不是纯转述/脑补。</li>
+      <li><b>“左摇右拐”和“速度有快有慢”我按两类证据分开写：</b>视频里能亲眼看到守关将字形一边走一边左右倾斜（如董卓、张角、华雄），社区评论说董卓“在那蠕动”；但<b>原版没有公开具体速度值</b>，也无法从剪辑过的短视频里精确量出“快多少、慢多少”。下文所有毫格数都是<b>工作默认</b>，待 sim 调。</li>
+      <li><b>西凉骑兵的“名字、召唤者”已实拍确认；</b>但<b>一次召几只、冷却多久、上限多少、在画面里到底写「骑」还是「兵」</b>，华雄那两秒画面里看不清楚，均标 <span class="pend">[未核实]</span>。2026-12-28 用户补充：<b>数量为 1–5 只、随第几波决定，状态随波次成长</b>；下文设计与已落地代码按此修订（不再是固定 3/4 只）。</li>
+      <li><b>“移动速度非常快”指谁——2026-12-28 用户纠正：</b>不是华雄本人，也不是西凉骑兵，而是<b>招魂复活的小兵亡魂「尸」字</b>：速度变快、血量变厚（落地为 150% 血 / 150% 速，字变「尸」）。西凉骑兵虽然也快（44，0.88 格/秒），但“非常快”的招牌属于尸字亡魂（按原兵 150% 速度，最快可达 51，约 1.02 格/秒）。</li>
+      <li><b>原版攻略视频只列了 4 张图 × 3 名守关将</b>（巨鹿 / 云梦泽 / 赤壁 / 虎牢关，共 12 将）。我们 81 号扩成了 12 图 × 36 将并已落地，<b>建议继续沿用 81 号结构</b>，不因这条视频缩减；虎牢关（华雄 / 董卓）作为后续新图排期。吕布目前是我方 19 名现役武将之一，按 81 号“敌将不能和我方重名”的约定，不能直接做敌将名。</li>
+    </ul>
+  </div>
+
+  <h2>一、资料来源与证据帧</h2>
+  <h3>1.1 本轮实际抓取/查看的资料</h3>
+  <table>
+    <thead><tr><th>来源</th><th>内容 / 用途</th><th>能证明什么</th></tr></thead>
+    <tbody>
+      <tr><td><b>B 站</b> <code>BV1zqu46NEBz</code><br>《兄弟们，赵云与阿斗每日boss指南合集来了！》<br>UP「赵云与阿斗_」，140 秒，播放 5.9 万</td><td>按星期顺序讲巨鹿、云梦泽、赤壁、虎牢关各 boss；有 boss 技能卡、技能字幕、实机演示</td><td><span class="ok">[实测·视频]</span> 张角「鼓舞」、华雄「铁骑号令：召唤西凉骑兵」+“召唤大量的西凉骑兵”+“移动速度非常快”、吕布「方天画戟」、董卓「饕餮」、孙尚香「拆迁」、甄宓「巫山云雨」等；标题页 4 图 × 3 将</td></tr>
+      <tr><td><b>B 站</b> <code>BV1ySKr6rEvB</code><br>《虎牢关武将最佳站位》，41 秒，720×720</td><td>开场的虎牢关三将红底技能总卡 + 站位演示</td><td><span class="ok">[实测·视频]</span> 三将技能卡原文（证据 01）；字幕“有召唤西凉兵的华雄 手持方天画戟的吕布 吞噬小兵无限回血的董卓”</td></tr>
+      <tr><td><b>B 站</b> <code>BV16bjf6LEQY</code><br>《赵云与阿斗-虎牢关第20波》，283 秒，128 条评论</td><td>虎牢关第 20 波董卓实机 + 评论区</td><td><span class="ok">[实测·视频/评论]</span> 董卓巨大化、挡视野、血很厚；评论原话“俩个大血牛董卓在那蠕动”“那个大董卓巨恶心，又挡视野又肉”</td></tr>
+      <tr><td><b>B 站</b> <code>BV1n5jt6sEgm</code><br>《赵云与阿斗（虎牢关）》，159 秒</td><td>虎牢关实机（第 18 波附近）</td><td>辅助观察：虎牢关三将图标常驻 HUD；画面里敌方大字形守关将会倾斜行走</td></tr>
+      <tr><td><b>B 站</b> <code>BV1F23F6wEDL</code><br>《董卓技能讲解》，37 秒，720×720</td><td>董卓吞噬、膨胀与连续特写</td><td><span class="ok">[实测·视频]</span> 董卓字形连续帧左右倾斜（证据 09）；特写里展示吞噬小兵与体型变化（放大后的巨大血量见证据 10）</td></tr>
+      <tr><td><b>B 站</b> <code>BV1ncMV6bEBw</code><br>《这吕布还是强啊》，395 秒</td><td>吕布相关对局（我方/敌方均有吕布字样）</td><td>辅助确认“吕布”这个名字在我方和原版敌方都存在，我方重名冲突需要注意</td></tr>
+      <tr><td><b>游侠手游</b><br><a href="https://m.ali213.net/news/gl2606/1784347.html">赵云与阿斗虎牢关通关攻略</a></td><td>虎牢关打法、站位</td><td>文字侧证：虎牢关 boss 轮番登场、董卓可被击退/减速/陨石克制；降妖符反噬</td></tr>
+      <tr><td><b>甘甘云手机</b><br><a href="https://www.ggyphone.com/news-show/432.html">董卓怎么打</a></td><td>董卓机制与应对</td><td>“董卓吞噬范围内小兵获得血量加成并膨胀”；降妖符使 BOSS 施法 50% 失败并反噬</td></tr>
+      <tr><td><b>川川云 / 泡泡手游 / TapTap</b></td><td>通用玩法攻略</td><td>侧证：BOSS 技能威胁大、前排盾兵/枪兵克制骑兵冲锋（“重甲骑兵 BOSS”为旧攻略转述，与虎牢关华雄召唤骑兵可互相参照）</td></tr>
+      <tr><td><b>本地</b> <code>docs/01-产品/13…</code> 行 314–322</td><td>上一轮的原版社区转述表</td><td>“虎牢关 华雄（召唤高速骑兵）”与本轮视频里的“召唤西凉骑兵”是同一件事，现已有视频实拍升级证据等级</td></tr>
+      <tr><td><b>本地</b> <code>docs/02-需求/81…</code></td><td>已落地的 12 图 36 将 / 14 技能设计</td><td>本轮设计要衔接的基线（速度、步态、召唤都建立在它上面）</td></tr>
+    </tbody>
+  </table>
+
+  <h3>1.2 证据帧（均已存入本目录 <code>evidence/</code>）</h3>
+  <div class="shots">
+    <div class="shot"><img src="evidence/01-虎牢关三将技能卡.png" alt="虎牢关三将技能卡"><div class="cap"><b>01 · 虎牢关三将技能卡</b><br><code>BV1ySKr6rEvB</code> 约 10 秒<br>原文：华雄「铁骑号令：召唤西凉骑兵」；吕布「方天画戟：挥动武器，大幅降低小兵等级并禁止合成」；董卓「饕餮：吞噬范围内小兵，获得血量加成并膨胀」。<br><span class="ok">[实测·视频]</span></div></div>
+    <div class="shot"><img src="evidence/02-华雄-召唤大量西凉骑兵.png" alt="华雄召唤大量西凉骑兵"><div class="cap"><b>02 · 华雄：召唤大量的西凉骑兵</b><br><code>BV1zqu46NEBz</code> 约 105 秒<br>左侧守关将华雄（HP 6912）在路线上，字幕“华雄的技能是召唤大量的西凉骑兵”。画面里华雄附近有三只写着「兵」的单位，但<b>不能确认它们就是西凉骑兵</b>还是普通兵。<br><span class="ok">[实测·视频]</span></div></div>
+    <div class="shot"><img src="evidence/03-华雄篇-移动速度非常快.png" alt="华雄篇 移动速度非常快"><div class="cap"><b>03 · 华雄篇：“移动速度非常快”</b><br><code>BV1zqu46NEBz</code> 约 107 秒<br>初稿误推为“更可能说西凉骑兵”；<b>2026-12-28 用户明确纠正：原版“移动速度非常快”指复活死去的小兵亡魂（变成「尸」字，速度变快血量变厚）</b>，与招魂技能绑定；西凉骑兵是“召唤 1–5 只”，不是这句字幕的对象。<br><span class="ok">[实测·视频画面/字幕]</span><span class="pend">[用户纠正 2026-12-28]</span></div></div>
+    <div class="shot"><img src="evidence/04-张角-鼓舞卡.png" alt="张角 鼓舞技能卡"><div class="cap"><b>04 · 张角「鼓舞」</b><br><code>BV1zqu46NEBz</code> 约 72 秒<br>原文：“激励身边的单位，大幅度提升血量和移速。”<br>证明“移速”是原版明确在用的属性；也说明我们 81 号张角的「黄天（加速+回血）」方向对了，但名字/范围与原版略有差异。<br><span class="ok">[实测·视频]</span></div></div>
+  </div>
+  <div class="shots">
+    <div class="shot"><img src="evidence/05-张角-行军姿态.png" alt="张角行军姿态"><div class="cap"><b>05 · 张角在路线上的姿态</b><br><code>BV1zqu46NEBz</code> 约 64 秒<br>大字形「张角」竖排叠字站在左侧路面，整体左右倾斜、带一步一晃的感觉；旁边是我方火焰攻击特效。<br><span class="ok">[实测·视频]</span></div></div>
+    <div class="shot"><img src="evidence/06-甄宓-巫山云雨.png" alt="甄宓 巫山云雨"><div class="cap"><b>06 · 甄宓「巫山云雨」</b><br><code>BV1zqu46NEBz</code> 约 84 秒<br>字幕“她的技能是降下雨水”；我方单位头顶出现眩晕星星/降雨效果；对应 81 号的「降雨」技能。<br><span class="ok">[实测·视频]</span></div></div>
+    <div class="shot"><img src="evidence/07-孙尚香-拆迁.png" alt="孙尚香 拆迁"><div class="cap"><b>07 · 孙尚香「拆迁」</b><br><code>BV1zqu46NEBz</code> 约 76 秒<br>字幕“空白的格子转化为不可用状态”；孙尚香沿左侧路线推进，后方跟着「娥」字敌兵。对应 81 号的「锁格」技能。<br><span class="ok">[实测·视频]</span></div></div>
+    <div class="shot"><img src="evidence/08-攻略标题-四图十二守关将.png" alt="攻略标题四图十二守关将"><div class="cap"><b>08 · 攻略标题页的 4 图 12 将</b><br><code>BV1zqu46NEBz</code> 约 0.5 秒<br>巨鹿：张梁/张宝/张角；云梦泽：孙尚香/甄宓/貂蝉；赤壁：夏侯惇/典韦/曹操；虎牢关：华雄/吕布/董卓。<br>说明原版视频只覆盖这 4 图；我们 81 号扩展的 12 图 36 将仍按 81 号保留。<br><span class="ok">[实测·视频]</span></div></div>
+  </div>
+  <div class="shots">
+    <div class="shot wide"><img src="evidence/09-董卓-连续帧摇摆姿态.png" alt="董卓连续帧摇摆姿态"><div class="cap"><b>09 · 董卓连续帧（左右倾斜）</b><br><code>BV1F23F6wEDL</code> 8–9.5 秒，每 0.5 秒一帧拼成 2×2。<br>可以看到董卓大字形在路线上明显左倾 / 右倾、字身随步行摆动；这条短视频有剪辑，<b>不能当作连续位移测速</b>，只作为“左摇右拐”姿态的实拍证据。<br><span class="ok">[实测·视频]</span><span class="pend">[推断：轨迹仍在中线附近]</span></div></div>
+    <div class="shot wide"><img src="evidence/10-董卓-膨胀巨型化.png" alt="董卓膨胀巨型化"><div class="cap"><b>10 · 董卓吞噬后膨胀</b><br><code>BV1zqu46NEBz</code> 约 132 秒<br>董卓血量 3,564,812，体型巨大几乎挡住半块棋盘；攻略视频字幕“也是公认最难消灭的 boss”；社区评论“又挡视野又肉”“在那蠕动”。<br>这是我们建议把董卓放进「极慢」档的侧证。<br><span class="ok">[实测·视频/评论]</span></div></div>
+  </div>
+
+  <h3>1.3 逐条核对表：你观察到的现象 vs 证据 vs 还没核实的部分</h3>
+  <table>
+    <thead><tr><th>你观察到的现象</th><th>本轮证据</th><th>结论</th><th>还没核实 / 需要设计补全</th></tr></thead>
+    <tbody>
+      <tr><td><b>敌方武将左摇右拐</b></td><td>证据 09 董卓连续帧明显左右倾斜；证据 05 张角、02/03 华雄同样是大字形在路面斜着走；81 号现有画面已有很轻的“走路摇摆”（<code>draw.js</code> 走路起伏/倾斜 ±0.05 弧度）</td><td><span class="ok">[实测·视频]</span> 姿态确实左右摇；<span class="pend">[推断]</span> 但没看到离开路线的明显折返，更像“沿路线走 + 左右摆”而不是大幅蛇形绕路</td><td>摇摆幅度、快慢周期、是否参与受击判定；建议做成仅表现层摆动（见默认 A）</td></tr>
+      <tr><td><b>速度有的比小兵快，有的比小兵慢</b></td><td>证据 02/03：华雄与前方“兵”同路，华雄在后方，字幕“移动速度非常快”紧接召唤句；张角「鼓舞」直接加“移速”；社区评论说董卓“蠕动”；攻略说董卓可被击退/减速克制</td><td><span class="ok">[实测·视频/评论]</span> 不同守关将速度确实不同，且有“很快”和“很慢（蠕动）”的两端；<span class="pend">[未核实]</span> 具体倍率</td><td>每名守关将的具体速度值；我们现有 <code>boss.speed = 16</code> 比所有小兵都慢（卒 34 / 贼 26 / 兵 21 / 其他 20），确实缺“比小兵快”的档</td></tr>
+      <tr><td><b>有的武将还能召唤西凉骑兵</b></td><td>证据 01 华雄技能卡「铁骑号令：召唤西凉骑兵」；证据 02 字幕“华雄的技能是召唤大量的西凉骑兵”；证据 03 字幕“移动速度非常快”</td><td><span class="ok">[实测·视频]</span> 华雄召唤西凉骑兵属实，且名字就是“西凉骑兵”</td><td><span class="pend">[未核实]</span> 一次几只、冷却、上限、从哪出现、字形是否为「骑」、是否扣心/掉馒头、是否可被控制；下文给默认</td></tr>
+      <tr><td>张角给身边单位加速</td><td>证据 04 技能卡「鼓舞」原文；上一轮社区转述“给周围小兵加速、自己回血”</td><td><span class="ok">[实测·视频]</span> 原版名字是「鼓舞」，效果含“提升移速 + 血量”</td><td>“身边”范围多大、加血量上限还是回血；与我们 81 号「黄天」的关系见 3.4</td></tr>
+      <tr><td>董卓 / 吕布（虎牢关）</td><td>证据 01、10；社区评论</td><td><span class="ok">[实测·视频]</span> 魔改“方天画戟降级+禁合成”“饕餮吞兵涨血+膨胀”</td><td>我们 12 图尚无虎牢关；吕布与我方现役将重名；列入二期参考，不在本轮落地</td></tr>
+    </tbody>
+  </table>
+
+  <h2>二、原版机制拆解 + 我们现在的差距</h2>
+  <h3>2.1 行军：原版是“大字形在路线上左右摆着走”</h3>
+  <ul class="tight">
+    <li><b>原版观察：</b>守关将不是棋盘上的小方块，而是一大团竖排/叠排的姓名汉字；走在路面时，整个字形会左右倾斜、上下轻微起伏，体型越大（董卓）越显眼，玩家看起来就是“左摇右拐”。<span class="ok">[实测·视频]</span></li>
+    <li><b>它没有离开路：</b>从证据 02/03/05/09 看，守关将始终贴在势力路线附近，没有看到大幅横跳到棋盘另一侧或折返。因此我们把它设计成“沿中线推进 + 左右小幅摆动”，而不是改变行军路线。<span class="pend">[推断]</span></li>
+    <li><b>我们现在的实现：</b><code>battle.js</code> 的 <code>placeEnemy()</code> 按 <code>e.dist</code> 沿 <code>map.paths</code> 折线求点，位置写进 <code>e.x / e.y</code>；<code>draw.js</code> 里守关将只有 <code>±0.05 弧度</code>的倾斜和 <code>±0.06 字高</code>的上下起伏，幅度很轻，而且所有守关将共用同一套，看不出快慢体型差异。</li>
+  </ul>
+
+  <h3>2.2 速度：我们现在所有守关将都是最慢的 16</h3>
+  <table>
+    <thead><tr><th>单位</th><th class="c">当前速度（毫格/帧）</th><th class="c">折合格/秒</th><th>位置</th></tr></thead>
+    <tbody>
+      <tr><td>普通·卒</td><td class="c">34</td><td class="c">0.68</td><td>最快的小兵</td></tr>
+      <tr><td>普通·贼</td><td class="c">26</td><td class="c">0.52</td><td>基准杂兵</td></tr>
+      <tr><td>普通·兵</td><td class="c">21</td><td class="c">0.42</td><td>重甲步兵</td></tr>
+      <tr><td>普通·其他（地图特色）</td><td class="c">20</td><td class="c">0.40</td><td>最慢小兵</td></tr>
+      <tr><td><b>守关将（所有 36 名）</b></td><td class="c"><b>16</b></td><td class="c"><b>0.32</b></td><td><span class="bad">固定值，比最慢的小兵还慢 20%，没有任何一个比小兵快</span></td></tr>
+    </tbody>
+  </table>
+  <p class="small">注：1000 毫格 = 1 格；逻辑帧率为 <b>20 帧/秒</b>（1 帧 = 50 毫秒），所以“毫格/帧 × 20 ÷ 1000 = 格/秒”。初稿曾误按 60 帧/秒换算，已在新版本全部修正。以上是 v0.6.48 现有 <code>config/enemies.js</code> 的实测数值。</p>
+
+  <h3>2.3 召唤：我们现在只有「奇袭」刷 2 只卒</h3>
+  <ul class="tight">
+    <li>现有 14 技能里和召唤最接近的是 <code>qixi</code>「奇袭」：在路径 <code>spawnPct = 50%</code> 的位置刷 2 只卒（<code>type:'zu'</code>），<b>没有</b>“西凉骑兵”这个兵种，也没有“从 Boss 身边召唤骑兵冲出去”的表现。</li>
+    <li>现有普通敌兵只有 4 类（贼 / 卒 / 兵 / 其他），每图「其他」一个字（巾/娥/粮/…）；<b>「骑」目前是我方兵种</b>，敌方路径上还没有骑兵单位。</li>
+    <li>现有 Boss 技能冷却 140–280 帧（2.3–4.7 秒），按档位缩 CD；奇袭已证明“战斗中额外刷敌”的管线（<code>executeBossCast</code> → <code>spawnEnemy</code>）是通的。<!-- 2026-12-28 WD-174 勘误：按本游戏 20 帧/秒，140–280 帧应为 7–14 秒；旧稿按 60 帧/秒误算成 2.3–4.7 秒。现已按平均约 5 秒重排，见 21 号 55.12。 --><br><b>【2026-12-28 勘误，WD-174】</b>按本游戏 20 帧/秒，140–280 帧实际是 <b>7–14 秒</b>；上面括号里的「2.3–4.7 秒」是旧稿按 60 帧/秒的误算，特此更正。v0.6.54 起守关将 15 技能已按「预警 + 冷却」平均约 5.05 秒重排（见 <code>21</code> 号 55.12）。</li>
+  </ul>
+
+  <h3>2.4 顺手核对到的原版差异（本轮不改，列入待排期）</h3>
+  <table>
+    <thead><tr><th>原版视频里的说法</th><th>我们 81 号现状</th><th>处理建议</th></tr></thead>
+    <tbody>
+      <tr><td>张角「鼓舞」：激励身边单位，大幅提升血量和移速（证据 04）；攻略视频前文还提到“他一个技能又回复上来了”</td><td>张角技能是 <code>huangtian</code>「黄天」：全场普通小兵 +12% 移速，持续 5 秒，张角自身每秒回 0.8% 最大生命</td><td>方向一致（加速 + 回血），但原版叫「鼓舞」、是“身边单位”且加血量。<b>建议本轮只沿用现技能，不改名/不改范围</b>；等虎牢关或下一轮再对齐。</td></tr>
+      <tr><td>吕布「方天画戟」：挥动武器，大幅降低小兵等级并禁止合成（证据 01）</td><td>现有 14 技能只有 <code>yaji</code>「压级」：把 1 个小兵降到 1 级</td><td>吕布与我方现役将重名，不能直接做敌将；若做虎牢关，需要先决定改名或特殊 Boss。列入二期。</td></tr>
+      <tr><td>董卓「饕餮」：吞噬范围内小兵，获得血量加成并膨胀；副标题又说“吞噬小兵无限回血”（证据 01、10）</td><td>现有 <code>shibing</code>「噬兵回血」：吞 1 个小兵回 8% 最大生命；没有“膨胀/变大/挡视野”</td><td>二期虎牢关再做；本轮只借它作“慢速巨兽”的档位依据。</td></tr>
+      <tr><td>曹操「一代枭雄：封印最高等级小兵，升级解除」（同一攻略视频前面字幕）</td><td>现有 <code>fengyin</code>「封印」：<code>u.seal = true</code>，永久不能练兵/行动，<code>doTrain</code> 会跳过</td><td><span class="pend">待确认</span>：原版是“升级解除”，我们做成了永久。建议另列一条待办，不混进本轮速度/召唤改动。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>三、设计提案：让「左摇右拐 / 速度差 / 西凉骑兵」成立</h2>
+
+  <h3>3.1 方案 A：行军左右摇摆（默认只做表现层）</h3>
+  <div class="diagram">
+    <svg viewBox="0 0 760 220" role="img" aria-label="沿中线判定、渲染左右摇摆的示意图">
+      <rect x="0" y="0" width="760" height="220" fill="#fbf6ea"/>
+      <rect x="18" y="78" width="724" height="64" rx="10" fill="#d9c7ae" stroke="#b89a6a"/>
+      <line x1="24" y1="110" x2="736" y2="110" stroke="#8a6a45" stroke-width="1.5" stroke-dasharray="7 6"/>
+      <text x="30" y="128" font-size="11" fill="#6b5f52">路线中线（核心 e.x / e.y：射程、受击、到达判定都看它）</text>
+      <path d="M40 110 C85 62, 130 62, 175 110 S265 158, 310 110 S400 62, 445 110 S535 158, 580 110 S670 62, 715 110" fill="none" stroke="#b3492e" stroke-width="3" stroke-dasharray="3 4" opacity="0.85"/>
+      <text x="420" y="48" font-size="12" fill="#8a2a20">表现层左右摆轨迹（只移动绘制位置，不离开路线）</text>
+      <g transform="translate(268 86)">
+        <ellipse cx="0" cy="30" rx="28" ry="7" fill="rgba(80,60,40,.25)"/>
+        <text x="0" y="15" font-size="46" font-weight="700" fill="#8a2a20" text-anchor="middle" transform="rotate(-9)">将</text>
+        <circle cx="0" cy="24" r="4" fill="#2f7899"/>
+      </g>
+      <line x1="290" y1="80" x2="310" y2="110" stroke="#2f7899" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <circle cx="310" cy="110" r="4.5" fill="#2f7899"/>
+      <text x="322" y="102" font-size="11.5" fill="#1f5f7a">判定点仍在中线；偏移量 ±A 毫格（≤0.25 格）</text>
+      <g transform="translate(560 148)">
+        <path d="M0 0 L42 0" stroke="#8a6a45" stroke-width="2"/>
+        <path d="M42 0 L33 -5 L33 5 Z" fill="#8a6a45"/>
+        <text x="50" y="4" font-size="12" fill="#6b5f52">向阿斗推进方向</text>
+      </g>
+    </svg>
+    <div class="cap">图：核心只认路线中线上的 <code>e.dist / e.x / e.y</code>；「左摇右拐」是在绘制时叠加一个确定性横向偏移 + 倾斜角。这样不会让远程/近战突然脱靶，<code>hints.js</code> 也不用跟着改。</div>
+  </div>
+  <ul class="tight">
+    <li><b>核心做法：</b>在 <code>config/enemies.js</code> 增加 <code>BOSS_GAIT</code>（步态表），按速度档取不同幅度/周期。守关将每走一帧，<code>e.walkTick++</code>（被眩晕/冰冻/施法站定时不走，也不摆，符合直觉）；用 <b>16 格整数表</b>取值，<b>不用三角函数</b>，保证同一局任何设备重放一致。</li>
+    <li><b>偏移怎么算：</b>沿当前路线段的法线方向（我们的路径都是横平竖直的格子线，法线就是 0 或 ±1，整数乘除即可），把 <code>offset = table[phase] × ampMilli / 54</code> 存到两个新字段 <code>e.ox / e.oy</code>（毫格，纯表现）；<code>placeEnemy</code> 继续只写中线 <code>e.x / e.y</code>。</li>
+    <li><b>绘制怎么用：</b><code>draw.js</code> 画敌方时把坐标换成 <code>x + e.ox/1000*cell</code>、<code>y + e.oy/1000*cell</code>，倾斜角用 <code>table[phase] × tiltAmp</code>，上下起伏用 <code>abs(table) × bobAmp</code>。快档摆得快而小，重档摆得慢而大。</li>
+    <li><b>为什么默认只做表现层：</b>如果让 <code>e.x/e.y</code> 真的偏离中线，会连带改所有射程判定、技能目标、<code>hints.js</code> 的提前拦截和已有 100 条规则测试；收益只是“边缘偶尔打空”，风险大。如果你想要“摇摆能躲子弹”，可以选备选方案 B，但需要同时改命中判定并重跑全部测试。</li>
+  </ul>
+  <table>
+    <thead><tr><th>步态档</th><th class="c">横向幅值（毫格）</th><th class="c">倾斜角（弧度/约）</th><th class="c">上下起伏</th><th class="c">一个完整来回（帧 / 秒）</th><th>观感</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill fast">快</span></td><td class="c">110（±0.11 格）</td><td class="c">0.10 / 约 5.7°</td><td class="c">0.05 字高</td><td class="c">16 帧 / 0.8 秒</td><td>小碎步、晃得快而轻</td></tr>
+      <tr><td><span class="pill midp">中</span></td><td class="c">150（±0.15 格）</td><td class="c">0.13 / 约 7.4°</td><td class="c">0.06 字高</td><td class="c">32 帧 / 1.6 秒</td><td>正常大步走，左右摆明显</td></tr>
+      <tr><td><span class="pill slowp">慢</span></td><td class="c">190（±0.19 格）</td><td class="c">0.16 / 约 9.2°</td><td class="c">0.08 字高</td><td class="c">48 帧 / 2.4 秒</td><td>慢吞吞、左右摇晃</td></tr>
+      <tr><td><span class="pill vslowp">极慢</span></td><td class="c">240（±0.24 格）</td><td class="c">0.20 / 约 11.5°</td><td class="c">0.10 字高</td><td class="c">64 帧 / 3.2 秒</td><td>巨兽蠕动、一步三摇（预留给董卓型）</td></tr>
+    </tbody>
+  </table>
+  <p class="small">16 格整数表（峰值 ±54，首尾对称，左右各摆一次）：<code>0, 16, 30, 42, 50, 54, 50, 42, 30, 16, 0, -16, -30, -42, -50, -54</code>。每步取一次相位：<code>stepTicks = max(1, floor(周期帧数 / 16))</code>，<code>phase = floor(e.walkTick / stepTicks) % 16</code>。周期按 20 帧/秒校准为 16/32/48/64 帧（初稿曾按 60 帧/秒写 64/80/104/128，已修正）。</p>
+
+  <h3>3.2 方案 B：守关将速度四档 + 西凉骑兵</h3>
+  <div class="speedchart">
+    <div class="bar-row"><div class="bar-name"><span class="pill cav">尸字亡魂（慢兵 26×150%=39；最快兵种 34×150%=51）</span></div><div class="bar-track"><div class="bar-fill" style="width:100%;background:#7a5c8a"></div></div><div class="bar-val">39–51 毫格/帧 · 1.02 格/秒（“移动速度非常快”）</div></div>
+    <div class="bar-row"><div class="bar-name"><span class="pill cav">西凉骑兵</span></div><div class="bar-track"><div class="bar-fill" style="width:86.3%;background:#c8902e"></div></div><div class="bar-val">44 毫格/帧 · 0.88 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name"><span class="pill fast">守关将·快</span></div><div class="bar-track"><div class="bar-fill" style="width:70.6%;background:#a13a26"></div></div><div class="bar-val">36 毫格/帧 · 0.72 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name">小兵·卒（现有最快）</div><div class="bar-track"><div class="bar-fill" style="width:66.7%;background:#9a8f7a"></div></div><div class="bar-val">34 毫格/帧 · 0.68 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name">小兵·贼（基准）</div><div class="bar-track"><div class="bar-fill" style="width:51.0%;background:#9a8f7a"></div></div><div class="bar-val">26 毫格/帧 · 0.52 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name"><span class="pill midp">守关将·中</span></div><div class="bar-track"><div class="bar-fill" style="width:47.1%;background:#8a6a1c"></div></div><div class="bar-val">24 毫格/帧 · 0.48 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name">小兵·兵（重甲）</div><div class="bar-track"><div class="bar-fill" style="width:41.2%;background:#9a8f7a"></div></div><div class="bar-val">21 毫格/帧 · 0.42 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name">小兵·其他（最慢兵）</div><div class="bar-track"><div class="bar-fill" style="width:39.2%;background:#9a8f7a"></div></div><div class="bar-val">20 毫格/帧 · 0.40 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name"><span class="pill slowp">守关将·慢</span>（现有默认）</div><div class="bar-track"><div class="bar-fill" style="width:31.4%;background:#4f6b7a"></div></div><div class="bar-val">16 毫格/帧 · 0.32 格/秒</div></div>
+    <div class="bar-row"><div class="bar-name"><span class="pill vslowp">守关将·极慢</span></div><div class="bar-track"><div class="bar-fill" style="width:23.5%;background:#3f4652"></div></div><div class="bar-val">12 毫格/帧 · 0.24 格/秒</div></div>
+  </div>
+  <table>
+    <thead><tr><th>档位</th><th class="c">速度（毫格/帧）</th><th class="c">格/秒（20 帧/秒）</th><th>与现有小兵的关系</th><th>设计用途</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill fast">快</span></td><td class="c">36</td><td class="c">0.72</td><td><b>比所有普通小兵都快</b>：比最快的卒（34，0.68）快约 6%，比兵（21，0.42）快 71%</td><td>先锋 / 奔袭型守关将（张梁、孙尚香、夏侯渊、邓艾等）；压迫玩家提前交技能</td></tr>
+      <tr><td><span class="pill midp">中</span></td><td class="c">24</td><td class="c">0.48</td><td>快于兵（21）/其他（20），慢于贼（26）/卒（34）</td><td>大部分主将；和普通小兵掺在一起走，不抢戏</td></tr>
+      <tr><td><span class="pill slowp">慢</span></td><td class="c">16</td><td class="c">0.32</td><td><b>比所有普通小兵都慢</b>（现有 <code>boss.speed</code> 原值）</td><td>文官 / 法师 / 厚血第 10·15 波主将；让玩家有时间打断技能</td></tr>
+      <tr><td><span class="pill vslowp">极慢</span></td><td class="c">12</td><td class="c">0.24</td><td>比最慢的兵（20，0.40）还慢 40%</td><td>预留：董卓 / 吞噬膨胀后的巨兽型；本轮 36 将暂不分配</td></tr>
+      <tr><td><span class="pill cav">西凉骑兵</span></td><td class="c">44</td><td class="c">0.88</td><td><b>比所有普通兵与守关将都快</b>：比卒快 29%，比兵快 110%</td><td>「铁骑号令」召唤物，按波次 1–5 只，专门考验玩家后排/控制</td></tr>
+      <tr><td><span class="pill cav">尸字亡魂</span></td><td class="c">39–51（原速×150%）</td><td class="c">0.78–1.02</td><td><b>真正的“移动速度非常快”</b>：复活的亡魂字变「尸」，按原兵速度 ×150% 且血量 ×150%</td><td>张宝「招魂」复活产物，比西凉骑兵更快；每波最多 2 只</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <b>速度与技能的关系：</b>守关将走得越慢，到达阿斗前站桩的时间越长，技能冷却转得越多。所以“慢档 + 第 10/15 波高血量主将”本身是一种压力来源；若落地后 sim 发现慢档 boss 拖太久、技能放太多，建议优先加长慢档技能首次延迟或 CD，而不是把速度又调快。真实数值以 <code>npm run sim</code> 为准。
+  </div>
+
+  <h4>3.2.1 现有 36 名守关将的速度档建议（不改 81 号的名字与技能顺序）</h4>
+  <table>
+    <thead><tr><th>地图（档位）</th><th>第 5 波先锋</th><th>第 10 波主将</th><th>第 15 波魁首</th></tr></thead>
+    <tbody>
+      <tr><td>巨鹿（Ⅰ）</td><td><b>张梁</b> <span class="fair">快 36</span>（摄魂前先冲到脸上）</td><td><b>张宝</b> <span class="sl">慢 16</span>（妖术复活，站后场）</td><td><b>张角</b> <span class="mid">中 24</span>（鼓舞需要时间站场）</td></tr>
+      <tr><td>云梦泽（Ⅰ）</td><td><b>孙尚香</b> <span class="fair">快 36</span>（弓腰姬抢节奏）</td><td><b>甄宓</b> <span class="sl">慢 16</span>（降雨法师）</td><td><b>貂蝉</b> <span class="mid">中 24</span>（魅惑主将）</td></tr>
+      <tr><td>官渡（Ⅱ）</td><td><b>颜良</b> <span class="fair">快 36</span>（河北猛将冲阵）</td><td><b>文丑</b> <span class="mid">中 24</span>（压级需要站桩）</td><td><b>袁绍</b> <span class="sl">慢 16</span>（主帅断粮）</td></tr>
+      <tr><td>襄阳（Ⅱ）</td><td><b>蔡瑁</b> <span class="sl">慢 16</span>（水军文官）</td><td><b>张允</b> <span class="mid">中 24</span>（水军副将）</td><td><b>文聘</b> <span class="sl">慢 16</span>（据守龟缩）</td></tr>
+      <tr><td>合肥（Ⅱ）</td><td><b>朱光</b> <span class="sl">慢 16</span>（守城官）</td><td><b>满宠</b> <span class="mid">中 24</span>（封印谋士）</td><td><b>薛悌</b> <span class="sl">慢 16</span>（据守护盾）</td></tr>
+      <tr><td>定军山（Ⅲ）</td><td><b>赵颙</b> <span class="sl">慢 16</span>（守将）</td><td><b>杜袭</b> <span class="mid">中 24</span>（锁格谋士）</td><td><b>夏侯渊</b> <span class="fair">快 36</span>（神速奔袭；建议改持「铁骑号令」）</td></tr>
+      <tr><td>汉水（Ⅲ）</td><td><b>曹仁</b> <span class="sl">慢 16</span>（铁壁据守）</td><td><b>于禁</b> <span class="mid">中 24</span>（断粮主将）</td><td><b>曹操</b> <span class="mid">中 24</span>（魏王回血）</td></tr>
+      <tr><td>夷陵（Ⅲ）</td><td><b>朱然</b> <span class="mid">中 24</span>（火攻副将）</td><td><b>韩当</b> <span class="fair">快 36</span>（老将冲阵）</td><td><b>陆逊</b> <span class="sl">慢 16</span>（儒将火攻）</td></tr>
+      <tr><td>街亭（Ⅳ）</td><td><b>孙礼</b> <span class="mid">中 24</span>（混乱武将）</td><td><b>曹真</b> <span class="sl">慢 16</span>（据守大将）</td><td><b>郭淮</b> <span class="sl">慢 16</span>（断粮老将）</td></tr>
+      <tr><td>五丈原（Ⅳ）</td><td><b>辛毗</b> <span class="sl">慢 16</span>（降雨文官）</td><td><b>夏侯霸</b> <span class="fair">快 36</span>（奇袭奔将）</td><td><b>司马懿</b> <span class="sl">慢 16</span>（封印魁首）</td></tr>
+      <tr><td>逍遥津（Ⅳ）</td><td><b>张虎</b> <span class="mid">中 24</span>（混乱武将）</td><td><b>陈兰</b> <span class="sl">慢 16</span>（锁格守将）</td><td><b>乐进</b> <span class="fair">快 36</span>（先登锐将）</td></tr>
+      <tr><td>剑阁（Ⅳ）</td><td><b>诸葛绪</b> <span class="mid">中 24</span>（压级守将）</td><td><b>邓艾</b> <span class="fair">快 36</span>（偷渡阴平）</td><td><b>钟会</b> <span class="sl">慢 16</span>（封印魁首）</td></tr>
+    </tbody>
+  </table>
+  <p class="small">小计：快 8 名（全部是各图第 5/10 波偏先锋位，只有 2 名在第 15 波：夏侯渊、乐进）、中 12 名、慢 16 名、极慢 0 名（留给董卓）。如果你希望每张图的第 15 波魁首统一“慢/极慢”，可把夏侯渊、乐进改回中/慢，这属于待拍板细节。</p>
+
+  <h3>3.3 方案 C：「铁骑号令」召唤西凉骑兵</h3>
+  <div class="two">
+    <div class="card">
+      <h4>技能定义（新增第 15 个敌方技能）</h4>
+      <table>
+        <tbody>
+          <tr><th style="width:110px">id / 名称</th><td><code>tieji</code> · <b>铁骑号令</b></td></tr>
+          <tr><th>技能卡原文</th><td>召唤西凉骑兵 <span class="ok">[实测·视频]</span>（证据 01）</td></tr>
+          <tr><th>冷却 / 预警</th><td><code>cd: 300</code>（300 帧 = 15 秒；按 20 帧/秒，初稿误写 5 秒）<br><code>warn: 30</code>（30 帧 = 1.5 秒读条，沿用红圈 + 法阵预警）</td></tr>
+          <tr><th>一次召几只（用户 2026-12-28 补充）</th><td><b>1–5 只，按第几波决定</b>：<code>cnt = max(1, min(maxCount=5, floor((wave+4)/5)))</code> → 第 5 波 1 只、第 10 波 2 只、第 15 波 3 只、第 20 波 4 只、第 25 波及以后 5 只；不再固定 3/4 只</td></tr>
+          <tr><th>场上上限</th><td><code>maxAlive: 8</code>（只统计 <code>type === 'qibing'</code> 且存活的；满了或位置不足则本次施放被打断，不叠无限）</td></tr>
+          <tr><th>出现位置</th><td>守关将当前位置 <b>后方</b>：第 i 只 <code>dist = max(0, 守关将.dist − 70 − i × 40)</code>（毫格），然后凭 44 的速度快速超过守关将冲向前线</td></tr>
+          <tr><th>状态随波次成长</th><td>骑兵等级取 <code>waveLevel(B)</code>、血量取 <code>enemyBaseHp(wave, lvl, 70)</code>（与当波普通兵同一确定性公式，不额外抽随机数）；不沿用固定 3/4 只，也不按技能档位多目标 +1</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h4>新兵种「西凉骑兵」</h4>
+      <table>
+        <tbody>
+          <tr><th style="width:110px">兵种字</th><td><code>骑</code>（与现有我方「骑」同字，但敌方是黑字 + 红血条；<span class="pend">原版实机字形 [未核实]</span>）</td></tr>
+          <tr><th>名称 / type</th><td><code>qibing</code> · 西凉骑兵</td></tr>
+          <tr><th>血量倍率</th><td><code>hpPct: 70</code>（比卒 75 还脆一点，靠速度和数量制造压力）</td></tr>
+          <tr><th>速度</th><td><code>44</code> 毫格/帧（0.88 格/秒，比所有普通兵和守关将都快；比卒 34 快 29%；但“移动速度非常快”的招牌是招魂尸字亡魂 39–51）</td></tr>
+          <tr><th>扣心 / 馒头</th><td>1 心 / 击杀 +1 馒头（沿用“每击杀 1 个敌人 +1 馒头”的用户裁决）</td></tr>
+          <tr><th>自然刷出</th><td><b>不加入</b> <code>ENEMY_TYPE_ORDER</code> / <code>ENEMY_MIXES</code>，只在召唤技能里出现</td></tr>
+          <tr><th>复活 / 控制</th><td>标 <code>summoned: true</code>，不进 <code>B.waveDead</code> 复活池（防止张宝把骑兵再拉起来无限循环）；眩晕/冰冻/减速/黄天加速等沿用现有非 Boss 敌兵规则</td></tr>
+          <tr><th>等级 / 血量公式</th><td>用与当波小兵相同的确定性等级公式（不额外抽随机数，避免打乱同种子随机序列），<code>enemyBaseHp(wave, lvl, 70)</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="note green">
+    <b>表现：</b>施放预警时守关将脚下红色法阵 + 头顶「铁骑号令」；结算瞬间守关将身周炸开一圈金红骑尘（<code>enemySkill</code> 事件新增 <code>pts / ids / amount / count</code>），<b>1–5 个</b>「骑」字从守关将身后冲出，带短促沙尘拖尾/速度线；每个骑兵死亡沿用现有击杀特效与 +1 馒头飘字。<br>
+    <b>不改规则的地方：</b>召唤物不阻塞波次推进（现引擎只看本波剩余出怪数，不看场上存活），也不改变阿斗心数上限；它只是“额外压力”。
+  </div>
+  <h4>归属问题（华雄不在现有 12 图）</h4>
+  <table>
+    <thead><tr><th>方案</th><th>做法</th><th>优点</th><th>代价</th></tr></thead>
+    <tbody>
+      <tr><td><b>方案 1（推荐，分两期）</b></td><td><b>一期：</b>新增 <code>tieji</code> 技能，先挂给定军山·夏侯渊（把他的 <code>qixi</code> 奇袭换成 <code>tieji</code> 铁骑号令；奇袭仍由五丈原·夏侯霸、剑阁·邓艾保留）。<br><b>二期：</b>新增第 13 张图「虎牢关」，把铁骑号令归位华雄，并补吕布「方天画戟」、董卓「饕餮」。</td><td>现有 12 图立刻能玩到西凉骑兵；二期再还原原版虎牢关，不阻塞本轮</td><td>夏侯渊一上来是快档 36 + 召唤，可能偏强；需要 sim 调 CD/速度，或把夏侯渊改中档</td></tr>
+      <tr><td>方案 2（只做二期）</td><td>本轮只落地步态 + 速度档；西凉骑兵与虎牢关一起做</td><td>最贴近原版，不借用别的将</td><td>西凉骑兵这轮看不到，要等新地图排期</td></tr>
+      <tr><td>方案 3（直接加图）</td><td>本轮直接新增虎牢关 + 华雄/董卓（吕布因重名需改名/特殊处理）</td><td>一次到位</td><td>改动面最大：新地图路径、背景、解锁日期轮换、3 个新技能，测试/美术/平衡都翻倍</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.4 与现有 81 号 14 技能 / 12 图结构的关系</h3>
+  <ul class="tight">
+    <li><b>技能池：</b>14 个现有技能中 <code>fuhuo</code> 由「复活」改名「招魂」并改出「尸」字亡魂；新增第 15 个 <code>tieji</code>「铁骑号令」。均已落地 v0.6.49。</li>
+    <li><b>波次：</b>不加新波次、不改 5/10/15 出将节奏；召唤物只挂在守关将技能结算上。</li>
+    <li><b>张角「黄天」/「鼓舞」：</b>现有 <code>huangtian</code> 已经让普通小兵 +12% 移速、张角自己回血，和原版「鼓舞」方向一致；本轮<b>不改名</b>，只在新步态/速度体系里让张角站中档 24，继续当“加速光环将”。</li>
+    <li><b>招魂「尸」字亡魂（用户 2026-12-28 补充）：</b><code>fuhuo</code> 生成 <code>char:'尸'</code>、血量 150%、速度 150%（如贼 26→39、卒 34→51），保留原等级/扣心/奖励；每波最多 2 次。西凉骑兵不进 <code>B.waveDead</code>，避免被招魂反复拉成尸字。</li>
+    <li><b>与其他技能交互：</b><code>huangtian</code> 的 <code>B.htTicks</code> 加速对西凉骑兵与尸字亡魂也生效（它们都不是 Boss，走 <code>moveEnemy</code> 同一段逻辑）；<code>yaji</code> 压级/ <code>meihuo</code> 魅惑只看小兵（<code>kind==='troop'</code>），不会误抓召唤物；<code>fuhuo</code> 用 <code>B.waveDead</code>，已排除召唤物。</li>
+  </ul>
+
+  <h2>四、建议的配置初值（若确认，下一步落地用）</h2>
+<pre>// config/enemies.js 追加（数值均为工作默认，待 sim 调）
+var BOSS_SPEED_TIERS = {
+  fast:  { key: 'fast',  name: '快',   speed: 36, gait: 'fast' },   // 比所有普通小兵快（卒34/贼26/兵21/其他20）
+  mid:   { key: 'mid',   name: '中',   speed: 24, gait: 'mid'  },   // 快于兵/其他，慢于贼/卒
+  slow:  { key: 'slow',  name: '慢',   speed: 16, gait: 'slow' },   // 现有 boss.speed 原值，比所有兵慢
+  heavy: { key: 'heavy', name: '极慢', speed: 12, gait: 'heavy' },  // 预留给董卓型
+  // 西凉骑兵不走守关将档，单列在 ENEMY_TYPES.qibing.speed = 44
+};
+var BOSS_GAIT = {
+  // 按 20 帧/秒校准：16/32/48/64 帧 = 0.8/1.6/2.4/3.2 秒一个完整来回
+  fast:  { ampMilli: 110, tilt: 0.10, bob: 0.05, periodTicks: 16 },
+  mid:   { ampMilli: 150, tilt: 0.13, bob: 0.06, periodTicks: 32 },
+  slow:  { ampMilli: 190, tilt: 0.16, bob: 0.08, periodTicks: 48 },
+  heavy: { ampMilli: 240, tilt: 0.20, bob: 0.10, periodTicks: 64 }
+};
+// 16 格整数波表（峰值 ±54，/54 折算幅度）：
+// [0,16,30,42,50,54,50,42,30,16,0,-16,-30,-42,-50,-54]
+
+// 新敌方兵种（不加入 ENEMY_TYPE_ORDER，不参与波次配比）
+var ENEMY_TYPES = {
+  // ...原有 zei / zu / bing / other 不动
+  qibing: { key: 'qibing', name: '西凉骑兵', char: '骑', hpPct: 70, speed: 44, hearts: 1, reward: 1, fromWave: 9999 }
+};
+
+// 第 15 个敌方技能（已落地 v0.6.49）
+BOSS_SKILLS.tieji = {
+  name: '铁骑号令', cd: 300, warn: 30,
+  perWaveCount: 1, maxCount: 5, maxAlive: 8,
+  spawnBack: 70, spawnGap: 40, type: 'qibing'
+};
+// 招魂改「尸」字亡魂（用户 2026-12-28 补充）
+BOSS_SKILLS.fuhuo = {
+  name: '招魂', cd: 140, warn: 20, targets: 1, maxTargets: 1,
+  hpPct: 150, speedPct: 150, char: '尸', perWave: 2
+};
+
+// config/maps.js 的 MAP_ENEMY_META 增加每个守关将的速度档：
+// bossTiers 与 bosses 一一对应（第5/10/15波）
+// 例：julu: { ..., bossTiers: ['fast', 'slow', 'mid'] }
+// 全部 12 图见本文 3.2.1 表；rollEnemy 里把 E.boss.speed 换成对应档位速度。</pre>
+  <ul class="tight">
+    <li><b>不改现有公式：</b>守关将血量/技能档位/波次节奏全部沿用 81 号；仅把固定速度 16 改为按 <code>bossTiers</code> 取档。</li>
+    <li><b>确定性：</b>核心新增 <code>walkTick / ox / oy / summoned</code> 全是整数或有理数；召唤不额外调用 <code>B.rng</code>；16 格波表不用三角函数；同一 seed 重放结果一致。</li>
+    <li><b>渲染约定：</b>敌方绘制坐标 = <code>e.x + e.ox</code> / <code>e.y + e.oy</code>（换算成像素后），<code>e.x/e.y</code> 只留给规则；<code>qibing</code> 画黑色「骑」字 + 沙尘速度线；<code>enemyFx</code> 增加 <code>tieji</code> 分支；<code>game.js</code> 已统一接 <code>enemySkill</code> 事件，基本不用动。</li>
+  </ul>
+
+  <h2>五、落地时要改哪里 &amp; 怎么验证</h2>
+  <table>
+    <thead><tr><th>文件</th><th>改动点</th></tr></thead>
+    <tbody>
+      <tr><td><code>minigame/src/config/enemies.js</code></td><td>加 <code>BOSS_SPEED_TIERS / BOSS_GAIT / BOSS_GAIT_TABLE</code>；<code>ENEMY_TYPES.qibing</code>；<code>BOSS_SKILLS.tieji</code></td></tr>
+      <tr><td><code>minigame/src/config/maps.js</code></td><td><code>MAP_ENEMY_META</code> 每图补 <code>bossTiers</code>（12 图 × 3）；<code>MAP_ORDER</code> 不动</td></tr>
+      <tr><td><code>minigame/src/core/battle.js</code></td><td><code>rollEnemy</code> 读速度档；<code>spawnEnemy</code> 初始化 <code>speedTier/gait/walkTick/ox/oy/summoned</code>；<code>placeEnemy</code> 只写中线并顺带算 <code>ox/oy</code>；<code>moveEnemy</code> 走动时 <code>walkTick++</code>；<code>executeBossCast</code> 加 <code>tieji</code> 分支（上限/从后出现/不发额外随机数）；<code>hit</code> 死亡时不把 <code>summoned</code> 塞进 <code>waveDead</code>；checksum 覆盖新增关键字段</td></tr>
+      <tr><td><code>minigame/src/render/draw.js</code></td><td><code>enemies</code>：守关将绘制叠加 <code>ox/oy</code>、按步态档调整倾斜/起伏（已有 <code>Math.sin</code> 轻微摇摆可被步态表替换）；<code>qibing</code> 沙尘/速度线；<code>enemyFx</code> 加 <code>tieji</code> 骑尘圈与「西凉骑兵」提示</td></tr>
+      <tr><td><code>minigame/src/hints.js</code></td><td>默认方案 A（只表现偏移）下<b>不需要改</b>；如果选规则偏移才要跟着改</td></tr>
+      <tr><td><code>test/run.js</code> / <code>test/ui.js</code></td><td>规则测试：12 图 36 速度档齐全、快/慢相对四兵种大小关系、铁骑号令次数/上限/从后出现/不抽随机、召唤物不进复活池、确定性 checksum；界面测试：渲染带 <code>ox/oy</code> 的守关将、西凉骑兵与 tieji 事件不报错</td></tr>
+      <tr><td>文档</td><td>改数值跑 <code>npm run sim</code> 并把结果写进 <code>docs/02-需求/21</code> 新一节；新默认登记 <code>docs/02-需求/20</code> WD 表；版本号 +1</td></tr>
+    </tbody>
+  </table>
+  <ul class="tight">
+    <li><b>必跑命令：</b><code>npm run lint</code>、<code>npm test</code>、<code>npm run sim 12</code>、<code>npm run sim 24</code>、<code>npm run build:web</code>，然后在浏览器用 <code>#map=julu&amp;seed=5&amp;fast=3000&amp;auto=1</code> 这类地址目检：左摇右拐是否自然、快档是否明显快过小兵、西凉骑兵是否冲得快但不糊屏。</li>
+    <li><b>风险：</b>快档 36 守关将比现有所有小兵都快，可能让第 5/10 波压力骤增；铁骑号令 15 秒一次 × 1–5 只（按波次）、44 速度，若不设上限会压垮后排。先用 <code>maxAlive 8 / hpPct 70 / cd 300</code>，sim 不通过就优先调 <code>spawnBack</code>（让骑兵晚一点冲出来）或 <code>maxAlive</code>，不要动普通小兵数值。</li>
+  </ul>
+
+  <h2>六、工作默认与落地状态（2026-12-28 用户授权“其他项由你决定，按你的方案执行”）</h2>
+  <table>
+    <thead><tr><th class="c">项</th><th>最终采用（已落地 v0.6.49）</th><th>修订 / 说明</th></tr></thead>
+    <tbody>
+      <tr><td class="c"><b>A</b></td><td><b>左摇右拐只做表现层 ✅</b>：核心判定点仍沿路径中线，渲染层加横向偏移 + 倾斜 + 起伏（16 格整数波表，核心不用三角函数）</td><td>已按此实现；<code>ox/oy</code> 不计入命中，只参与绘制与 checksum 表现字段</td></tr>
+      <tr><td class="c"><b>B</b></td><td><b>守关将四档速度：快 36 / 中 24 / 慢 16 / 极慢 12</b>（毫格/帧，20 帧/秒）；西凉骑兵 44 ✅</td><td>步态周期按 20 帧/秒改为 16/32/48/64 帧（0.8/1.6/2.4/3.2 秒）</td></tr>
+      <tr><td class="c"><b>C</b></td><td><b>36 名守关将按 3.2.1 表分配</b>：快 8、中 12、慢 16、极慢留给未来董卓；步态随档位 ✅</td><td>12 图 <code>bossTiers</code> 全量落地，测试断言 36 个全有档位</td></tr>
+      <tr><td class="c"><b>D</b></td><td><b>铁骑号令先挂定军山·夏侯渊</b>（替换他的奇袭；奇袭保留给夏侯霸、邓艾），二期再做虎牢关把技能归位华雄 ✅</td><td>吕布/董卓等仍列二期</td></tr>
+      <tr><td class="c"><b>E</b></td><td><b>西凉骑兵：</b>字「骑」、hpPct 70、speed 44、1 心、+1 馒头、不参与自然配比/不进招魂池；铁骑号令 cd 300 / warn 30（15 秒 / 1.5 秒）、<b>每次 1–5 只随波次（ceil 公式）</b>、场上上限 8、从守关将身后 70+40i 毫格出现 ✅</td><td><b>按用户补充修订：</b>原提案“每次 3 只（Ⅲ/Ⅳ 4 只）”作废；骑兵等级/血量随当波成长</td></tr>
+      <tr><td class="c"><b>F</b></td><td><b>本轮不处理</b>张角改名鼓舞、吕布方天画戟、董卓饕餮、曹操升级解除等原版差异；继续沿用 81 号 12 图 36 将 ✅</td><td>这些列进二期虎牢关/对齐清单，单独排期</td></tr>
+      <tr><td class="c"><b>G</b></td><td><b>新增（用户补充）：招魂复活小兵 →「尸」字亡魂</b>：字变「尸」、血量 150%、速度 150%（全场“移动速度非常快”）；每波最多 2 次 ✅</td><td>持有着：巨鹿张宝（第 10 波）、合肥朱光（第 5 波）；画面加淡青灰魂气环</td></tr>
+    </tbody>
+  </table>
+  <div class="note green"><b>验证记录 [实测]：</b>v0.6.49 已跑通 <code>npm run lint</code>、<code>npm test</code>（规则 105 / 局外 29 / 扩展 / v3 42 / 动画 34 / 界面 355 / 首页 179，0 失败）、<code>node tools/sim.js 12</code>（9 胜 0 平 3 负 / 318 秒 / 第 11.5 波）与 24 局（16 胜 1 平 7 负 / 288 秒 / 第 10.5 波）；<b>微信开发者工具与真手机仍未跑</b>。完整数值与审查修复见 <code>docs/02-需求/21-核心循环与对战规则.md</code> 第五十五节、<code>20-需求总览与范围边界.md</code> WD-161~167。</div>
+
+  <h2>七、来源链接</h2>
+  <div class="src">
+    <b>视频（B 站）：</b><br>
+    · <a href="https://www.bilibili.com/video/BV1zqu46NEBz">兄弟们，赵云与阿斗每日boss指南合集来了！</a>（UP：赵云与阿斗_；华雄/张角/吕布/董卓/孙尚香/甄宓/貂蝉等）<br>
+    · <a href="https://www.bilibili.com/video/BV1ySKr6rEvB">赵云与阿斗 虎牢关武将最佳站位</a>（三将技能卡原图）<br>
+    · <a href="https://www.bilibili.com/video/BV16bjf6LEQY">赵云与阿斗-虎牢关第20波</a>（评论区“董卓在那蠕动”“又挡视野又肉”）<br>
+    · <a href="https://www.bilibili.com/video/BV1n5jt6sEgm">赵云与阿斗（虎牢关）</a><br>
+    · <a href="https://www.bilibili.com/video/BV1F23F6wEDL">董卓技能讲解</a><br>
+    · <a href="https://www.bilibili.com/video/BV1ncMV6bEBw">这吕布还是强啊</a><br>
+    <b>文字攻略：</b><br>
+    · <a href="https://m.ali213.net/news/gl2606/1784347.html">游侠手游《赵云与阿斗虎牢关站位推荐 / 通关攻略》</a><br>
+    · <a href="https://www.ggyphone.com/news-show/432.html">甘甘云手机《赵云与阿斗董卓怎么打》</a><br>
+    · <a href="https://www.ccynice.com/2071862845742247938.html">川川云《赵云与阿斗怎么玩 玩法攻略分享》</a><br>
+    · <a href="https://ppgame.tw/%E8%B6%99%E9%9B%B2%E8%88%87%E9%98%BF%E6%96%97%E6%94%BB%E7%95%A5/">泡泡手游《赵云与阿斗新手实战攻略》</a><br>
+    · <a href="https://www.taptap.cn/moment/846148100148956610?group_id=1271823">TapTap《赵云与阿斗》玩家长评 / 攻略</a><br>
+    <b>本地资料：</b> <code>docs/01-产品/13-对标品实证拆解-赵云与阿斗.md</code>（行 314–322）、<code>docs/02-需求/81-波次难度与守关武将出场设计/00-波次难度与敌将出场设计总览.html</code>、<code>minigame/src/config/enemies.js</code>、<code>minigame/src/core/battle.js</code>、<code>minigame/src/render/draw.js</code>
+  </div>
+  <p class="small" style="margin-top:14px">报告完。本文所有 <span class="ok">[实测·视频]</span> 仅指“从下载的视频帧里亲眼看到/字幕读到”，<span class="pend">[未核实]</span> 是查了资料仍没有一手证据的部分，<span class="pend">[推断]</span> 是从实测推出来的；所有毫格/冷却/数量都是工作默认，未经你拍板不会写进游戏规则。</p>
+</div>
+</body>
+</html>

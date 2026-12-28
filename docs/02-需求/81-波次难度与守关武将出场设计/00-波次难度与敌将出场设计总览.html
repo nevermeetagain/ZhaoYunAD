@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>每波难度曲线 × 12 图守关武将出厂顺序设计提案（待裁决）</title>
+<style>
+  :root{--paper:#efe5d1;--card:#fbf6ea;--ink:#2f2a25;--ink2:#6b5f52;--gold:#d9a63c;--red:#8a2a20;--line:#d9cbb2;--blue:#2f789a;--green:#2f7a4d}
+  *{box-sizing:border-box}
+  body{margin:0;background:#241c15;color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;padding:22px 12px 44px;line-height:1.7}
+  .page{max-width:1240px;margin:0 auto;background:radial-gradient(120% 70% at 50% 0%,rgba(255,255,255,.35),transparent 60%),var(--paper);border:2px solid #b89a6a;border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.4);padding:24px 28px 34px}
+  h1{margin:0 0 6px;font-family:"STXingkai","KaiTi","楷体",serif;font-size:32px;color:var(--red);letter-spacing:1px}
+  h2{margin:26px 0 10px;font-size:21px;color:#7a2a1f;border-left:5px solid var(--red);padding-left:10px}
+  h3{margin:16px 0 6px;font-size:16px;color:#4a3a28}
+  .sub{color:var(--ink2);font-size:14px;margin-bottom:12px;line-height:1.75}
+  .tag{display:inline-block;background:rgba(168,56,44,.12);color:var(--red);border:1px solid rgba(168,56,44,.35);border-radius:999px;padding:2px 10px;font-size:12px;margin:0 5px 4px 0}
+  .tag.blue{background:rgba(47,120,154,.12);color:#1f5f7a;border-color:rgba(47,120,154,.35)}
+  .tag.green{background:rgba(47,154,94,.12);color:#1f6f45;border-color:rgba(47,154,94,.35)}
+  .tag.grey{background:rgba(90,80,65,.10);color:#5a5041;border-color:rgba(90,80,65,.3)}
+  .warn{background:rgba(168,56,44,.09);border:1px solid rgba(168,56,44,.35);border-radius:10px;padding:12px 16px;margin:12px 0 16px;font-size:14px}
+  .warn b{color:var(--red)}
+  .note{background:rgba(47,120,154,.08);border-left:4px solid var(--blue);padding:9px 13px;border-radius:0 8px 8px 0;font-size:13.5px;margin:10px 0}
+  .note.green{background:rgba(47,154,94,.08);border-left-color:var(--green)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:0 2px 6px rgba(70,48,26,.08)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 13px}
+  .stat b{display:block;font-size:24px;color:var(--red);line-height:1.2}
+  .stat span{font-size:12.5px;color:var(--ink2)}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 4px}
+  th,td{border:1px solid #decfb6;padding:6px 8px;vertical-align:top;text-align:left}
+  th{background:rgba(217,166,60,.18);color:#5b3a14;font-weight:700}
+  tr:nth-child(even) td{background:rgba(255,252,243,.5)}
+  td.c,th.c{text-align:center;white-space:nowrap}
+  .num{font-variant-numeric:tabular-nums}
+  .boss{color:var(--red);font-weight:700}
+  .t1{color:#1f6f45;font-weight:700}.t2{color:#7a5a12;font-weight:700}.t3{color:#a34a12;font-weight:700}.t4{color:#8a2a20;font-weight:700}
+  .small{font-size:12.3px;color:var(--ink2);margin:4px 0}
+  code{background:rgba(120,96,64,.12);border-radius:4px;padding:1px 5px;font-family:Consolas,"Courier New",monospace;font-size:12.3px}
+  .ok{color:#1f6f45;font-weight:700}.pend{color:#9a5a12;font-weight:700}
+  ul.tight{margin:6px 0;padding-left:20px;font-size:13.5px}
+  ul.tight li{margin:4px 0}
+  .shots{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:10px 0}
+  @media(max-width:820px){.shots{grid-template-columns:1fr}.page{padding:16px 13px 26px}h1{font-size:25px}}
+  .shot{background:#fffaf0;border:1px solid var(--line);border-radius:10px;padding:8px;display:flex;gap:10px;align-items:flex-start}
+  .shot img{display:block;width:108px;height:auto;border-radius:6px;border:1px solid #c9b08f}
+  .shot .cap{font-size:12.3px;color:#5a4634;line-height:1.6}
+  .mapgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:12px}
+  @media(max-width:600px){.mapgrid{grid-template-columns:1fr}}
+  .mapcard{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:11px 13px}
+  .mapcard h4{margin:0 0 4px;font-size:16px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .mapcard .code{display:inline-block;background:#5c3a26;color:#fff8e8;border-radius:5px;padding:0 6px;font-size:12px}
+  .mapcard table{font-size:12.5px;margin:4px 0 0}
+  .legend{font-size:12.5px;color:var(--ink2);margin:4px 0 0}
+  .src{font-size:12px;color:#5a4634;line-height:1.65}
+  .src a{color:#7a3e1d;word-break:break-all}
+  .kv{font-size:13px;color:#4a3d2f;background:#f7eedc;border-radius:7px;padding:7px 10px;margin:6px 0}
+  .kv b{color:#5b3a14}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>每波难度曲线 × 12 图守关武将出厂顺序设计提案</h1>
+  <div class="sub">
+    <span class="tag">2026-12-27 · 设计提案</span><span class="tag blue">待裁决</span><span class="tag grey">本轮未改游戏规则</span><br>
+    依据：用户原话「设计每波的难度和不同地图武将的出厂顺序，难度循序渐进依次递增，查看所有实战视频，看看敌方有哪些兵种和武将，不能和我方武将重名。搜索互联网，看看可以搭配什么技能。」<br>
+    证据来源：5 个实机视频逐帧抽取 + <code>docs/01-产品/13</code> 截图/社区汇总记录 + 互联网公开攻略/三国杀·三国志技能词条（文末列链）。<br>
+    <b>本页只做设计，不改代码；你勾选/拍板后下一轮再落地并跑 lint / 测试 / sim。</b>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>12 张</b><span>已落地地图，每图 3 名守关将</span></div>
+    <div class="stat"><b>36 名</b><span>守关将，程序校验：0 重名、与我方 19 将 0 冲突</span></div>
+    <div class="stat"><b>14 个</b><span>敌方技能池（6 用户给定 + 4 原版汇总 + 4 搜索搭配）</span></div>
+    <div class="stat"><b>1–20 波</b><span>逐波递增，20 波后无尽循环；第 5/10/15 波出将</span></div>
+  </div>
+
+  <div class="warn">
+    <b>先说清楚三件容易误会的事：</b>
+    <ul class="tight">
+      <li><b>视频里的「对方玩家」不是守关将。</b>对战是上下半区两名玩家各自防守；对方摆的黄忠 / 马超 / 赵云 / 赵云 / 关兴 / 张翼 / 刘备 / 张飞 / 甄宓 / 黄祖 等是<b>对手玩家自己的兵将</b>，用的就是同一套可合成武将，所以会和我方重名，这不算敌方守关将重名。重名禁令只针对<b>系统刷出的守关武将</b>。</li>
+      <li><b>上一轮我临时填的地图 <code>bosses</code> 有 4 张图撞了我方现役将（3 个名字）</b>：合肥与逍遥津（张辽 / 李典）、定军山与街亭（张郃）。本提案把这 4 张图的名单全部换掉（另外汉水、五丈原为配合技能做了微调），落地时一起改 <code>maps.js</code>。</li>
+      <li><b>5 个视频里没有出现任何守关将或敌方技能实拍</b>，只看到了普通敌兵「贼」「娥」。下面的守关将名单与技能来自你给的口径 + <code>13</code> 号记录的原版社区汇总 + 互联网技能词条搭配，已逐条标注来源，不把推断冒充实拍。</li>
+    </ul>
+  </div>
+
+  <h2>一、5 个实机视频逐帧核查结果</h2>
+  <p class="small">方法：用本机 ffmpeg 按真实时间点对每个视频抽帧（避开只抽到首帧的旧转码），逐张人工读图；证据帧存本目录 <code>evidence/</code>。</p>
+  <table>
+    <thead><tr><th>视频</th><th>时长 / 实际内容</th><th>敌方小兵（系统刷）</th><th>敌方守关将 / 技能</th></tr></thead>
+    <tbody>
+      <tr><td><code>20261220实机/原版体验视频.mp4</code></td><td class="num">116 秒；约 0–59 秒登录/公告，约 61–110 秒是<b>巨鹿 第 1 波</b>对局，其余为尾部界面</td><td>路径上刷出 <b>贼</b>（左右两侧棋盘都有「贼」）</td><td>第 1 波，无守关将、无技能</td></tr>
+      <tr><td><code>20261222实机/4b4a…mp4</code></td><td class="num">17 秒；全程<b>云梦泽 第 11 波</b>对局（上下半区两人各自防守）</td><td>路径上刷出 <b>娥</b>（粉色）；上半区是对手玩家的武将/小兵</td><td>画面中未见守关将卡或技能释放</td></tr>
+      <tr><td><code>20261222实机/e46e…mp4</code></td><td class="num">25 秒；全程<b>云梦泽 第 7–8 波</b>对局</td><td>路径上刷出 <b>娥</b></td><td>画面中未见守关将卡或技能释放</td></tr>
+      <tr><td><code>20261226实机/503705…mp4</code></td><td class="num">106 秒；公告页 + 武器库/武器说明界面</td><td>无对局</td><td>无</td></tr>
+      <tr><td><code>20261226实机/a4a705…mp4</code></td><td class="num">9 秒；胜利结算/奖励界面</td><td>无对局</td><td>无</td></tr>
+    </tbody>
+  </table>
+  <div class="shots">
+    <div class="shot"><img src="evidence/巨鹿第1波-敌方贼.png" alt="巨鹿第1波 敌方贼"><div class="cap"><b>巨鹿 第 1 波</b>（原版体验视频约 86 秒）<br>左右两侧路径边缘可见系统刷出的「贼」；同时能看到对手玩家的武将卡和普通兵，不能当作守关将名单。</div></div>
+    <div class="shot"><img src="evidence/云梦泽第11波-敌方娥.png" alt="云梦泽第11波 敌方娥"><div class="cap"><b>云梦泽 第 11 波</b>（1222 实机 4b4a… 约 1 秒）<br>粉色「娥」沿路线行进；上半区黄忠/马超/刘备/关兴/赵云等是对手玩家摆放的同一套可合成武将。</div></div>
+  </div>
+  <div class="note">
+    <b>视频得出的敌方小兵清单：</b>已亲见「贼」（巨鹿）、「娥」（云梦泽，且是原版云梦泽固定敌兵字）。<br>
+    <b>未见实拍、但 <code>13</code> 号截图/转述或用户给出的：</b>「卒」「兵」「其他」（用户口径）；「兵」「贼」截图（<code>13</code> 行 309）；守关将技能（用户口径 + <code>13</code> 行 316–321 社区汇总）。<br>
+    <b>结论：</b>「卒 / 兵 / 其他」及 14 个技能的具体规则是<b>设计提案</b>，不是视频实拍；已按确定性、可测试的方式写明初值，落地时以配置表为准。
+  </div>
+
+  <h2>二、重名检查：现役 19 将 vs 36 名守关将</h2>
+  <div class="kv"><b>我方现役 19 将（不可作敌将名）：</b>刘备、关羽、张飞、马超、黄忠、赵云、吕布、典韦、张辽、吕蒙、李典、黄盖、张苞、张郃、关平、关兴、马谡、黄祖、马忠。</div>
+  <p class="small">注：貂蝉、孙尚香、甄宓、张翼、马忠等已在 12-23 的 16 将改版中移出/调整（马忠现在是 3 级可用武将）；因此貂蝉、孙尚香、甄宓<b>可以</b>当守关将，而吕布、典韦、张辽、张郃、马忠<b>不可以</b>。</p>
+  <table>
+    <thead><tr><th>地图</th><th>上一轮临时 <code>bosses</code></th><th>冲突</th><th>本提案改为（第5 / 第10 / 第15波顺序）</th></tr></thead>
+    <tbody>
+      <tr><td>巨鹿</td><td>张角、张宝、张梁</td><td>无</td><td>张梁 / 张宝 / 张角（只调顺序：弱→强）</td></tr>
+      <tr><td>云梦泽</td><td>孙尚香、甄宓、貂蝉</td><td>无</td><td>孙尚香 / 甄宓 / 貂蝉（保持原版 3 女将）</td></tr>
+      <tr><td>官渡</td><td>袁绍、颜良、文丑</td><td>无</td><td>颜良 / 文丑 / 袁绍</td></tr>
+      <tr><td>襄阳</td><td>蔡瑁、张允、文聘</td><td>无</td><td>蔡瑁 / 张允 / 文聘</td></tr>
+      <tr><td>合肥</td><td>张辽、乐进、李典</td><td class="boss">张辽、李典撞</td><td>朱光 / 满宠 / 薛悌</td></tr>
+      <tr><td>定军山</td><td>夏侯渊、张郃、杜袭</td><td class="boss">张郃撞</td><td>赵颙 / 杜袭 / 夏侯渊</td></tr>
+      <tr><td>汉水</td><td>曹仁、于禁、庞德</td><td>无</td><td>曹仁 / 于禁 / 曹操（把曹操放第15波，贴合你给的「曹操回血」）</td></tr>
+      <tr><td>夷陵</td><td>陆逊、朱然、韩当</td><td>无</td><td>朱然 / 韩当 / 陆逊</td></tr>
+      <tr><td>街亭</td><td>张郃、司马懿、郭淮</td><td class="boss">张郃撞</td><td>孙礼 / 曹真 / 郭淮（司马懿让给五丈原，避免两图同名）</td></tr>
+      <tr><td>五丈原</td><td>司马懿、郭淮、夏侯霸</td><td>无</td><td>辛毗 / 夏侯霸 / 司马懿</td></tr>
+      <tr><td>逍遥津</td><td>张辽、李典、乐进</td><td class="boss">张辽、李典撞</td><td>张虎 / 陈兰 / 乐进</td></tr>
+      <tr><td>剑阁</td><td>钟会、邓艾、诸葛绪</td><td>无</td><td>诸葛绪 / 邓艾 / 钟会</td></tr>
+    </tbody>
+  </table>
+  <p class="small"><span class="ok">程序校验（Node）：</span>36 个名字全部唯一，且与 19 个现役武将名 0 交集。原版「赤壁」的典韦、虎牢关的吕布/华雄/董卓因地图暂缓或重名不进入本轮 12 图；虎牢关以后落地时可用 华雄 / 董卓（吕布改成别的非现役名或保留为原版特殊 Boss 另行裁决）。</p>
+
+  <h2>三、每波难度曲线（1–20 波 + 无尽）</h2>
+  <h3>3.1 四种敌方小兵（新增卒 / 兵 / 其他；保留贼）</h3>
+  <table>
+    <thead><tr><th>兵种字</th><th class="c">首次出现</th><th class="c">血量倍率</th><th class="c">速度（毫格/帧）</th><th class="c">扣心</th><th class="c">击杀馒头</th><th>定位 / 操作压力</th></tr></thead>
+    <tbody>
+      <tr><td><b>贼</b>（原版实测）</td><td class="c">第 1 波</td><td class="c">×1.00</td><td class="c">26</td><td class="c">1</td><td class="c">1</td><td>基础杂兵，血量和速度都是基准</td></tr>
+      <tr><td><b>卒</b>（用户口径，新增）</td><td class="c">第 3 波</td><td class="c">×0.75</td><td class="c">34（最快）</td><td class="c">1</td><td class="c">1</td><td>快攻斥候：血薄但跑得快，惩罚只堆近战、不留后排</td></tr>
+      <tr><td><b>兵</b>（用户口径，新增）</td><td class="c">第 6 波</td><td class="c">×1.75</td><td class="c">21（最慢）</td><td class="c">1</td><td class="c">1</td><td>重甲正规兵：走得慢但肉，需要枪/矛穿透或集火</td></tr>
+      <tr><td><b>其他</b>（每图特色精英）</td><td class="c">第 9 波</td><td class="c">×2.40</td><td class="c">20</td><td class="c">1</td><td class="c">1</td><td>地图特色大怪，血量最高；字随地图换，规则先统一（不做额外特技，避免 12 图各写一套）</td></tr>
+    </tbody>
+  </table>
+  <p class="small"><b>地图特色「其他」字（工作默认）：</b>巨鹿=巾（黄巾力士）、云梦泽=娥（视频实测）、官渡=粮（乌巢粮兵）、襄阳=水（蔡瑁水卒）、合肥=盾（合肥守卒）、定军山=蛮（山蛮）、汉水=舟（江舟兵）、夷陵=火（连营火卒）、街亭=探（探马）、五丈原=阵（司马阵兵）、逍遥津=锐（先登锐士）、剑阁=守（关守）。</p>
+
+  <h3>3.2 波次骨架（初值；保留现有公式，便于 sim 校准）</h3>
+  <ul class="tight">
+    <li><b>波数节奏：</b>开局 5 秒后第 1 波；上一波最后一只出来后 18 秒下一波；同波出怪间隔 <code>max(10, 42 − 2×波数)</code> 帧（20 帧/秒）。</li>
+    <li><b>每波数量：</b><code>min(18, 3 + (波数−1) + 0~2)</code>：第 1 波 3–5 只，第 10 波 12–14 只，第 15 波起封顶 18 只。</li>
+    <li><b>等级：</b>第 1–4 波 2 级，第 5–8 波 3 级，第 9–12 波 4 级，第 13–16 波 5 级，第 17 波起 6 级；每只另有 35% 概率再 +1 级（最高 6 级，沿用现行）。</li>
+    <li><b>血量：</b>普通怪基础 <code>3 × 等级 × 1.2<sup>波数−1</sup></code>，再乘兵种倍率；<b>守关将</b>再 ×10 血量、速度 16、扣 3 心。<b>每波严格递增</b>（守关将波是阶段尖峰，普通波基准也逐波更高）。</li>
+    <li><b>兵种配比：</b>按 3 波一档引入新兵种（第3波卒、第6波兵、第9波其他），之后逐档提高占比：</li>
+  </ul>
+  <p class="small"><code>1–2波</code> 贼100% ｜ <code>3–5波</code> 贼70 / 卒30 ｜ <code>6–8波</code> 贼45 / 卒30 / 兵25 ｜ <code>9–11波</code> 贼30 / 卒25 / 兵25 / 其他20 ｜ <code>12–14波</code> 贼25 / 卒25 / 兵30 / 其他20 ｜ <code>15–17波</code> 贼20 / 卒25 / 兵30 / 其他25 ｜ <code>18–20波</code> 贼15 / 卒25 / 兵30 / 其他30 ｜ <code>21波+</code> 沿用18–20配比，血量继续每波 ×1.2。</p>
+
+  <table>
+    <thead><tr><th class="c">波</th><th class="c">普通怪期望数量</th><th class="c">等级</th><th class="c">单只贼基准血</th><th>配比（贼/卒/兵/其他）</th><th class="c">难度指数*</th><th>守关将</th></tr></thead>
+    <tbody>
+      <tr><td class="c">1</td><td class="c num">4</td><td class="c">2</td><td class="c num">6.0</td><td>100 / 0 / 0 / 0</td><td class="c num">100</td><td>—</td></tr>
+      <tr><td class="c">2</td><td class="c num">5</td><td class="c">2</td><td class="c num">7.2</td><td>100 / 0 / 0 / 0</td><td class="c num">150</td><td>—</td></tr>
+      <tr><td class="c">3</td><td class="c num">6</td><td class="c">2</td><td class="c num">8.6</td><td>70 / 30 / 0 / 0</td><td class="c num">200</td><td>—（首次出卒）</td></tr>
+      <tr><td class="c">4</td><td class="c num">7</td><td class="c">2</td><td class="c num">10.4</td><td>70 / 30 / 0 / 0</td><td class="c num">280</td><td>—</td></tr>
+      <tr><td class="c">5</td><td class="c num">8</td><td class="c">3</td><td class="c num">18.7</td><td>70 / 30 / 0 / 0</td><td class="c num">575</td><td class="boss">第5波 · 先锋（1号将）</td></tr>
+      <tr><td class="c">6</td><td class="c num">9</td><td class="c">3</td><td class="c num">22.4</td><td>45 / 30 / 25 / 0</td><td class="c num">934</td><td>—（首次出兵）</td></tr>
+      <tr><td class="c">7</td><td class="c num">10</td><td class="c">3</td><td class="c num">26.9</td><td>45 / 30 / 25 / 0</td><td class="c num">1,246</td><td>—</td></tr>
+      <tr><td class="c">8</td><td class="c num">11</td><td class="c">3</td><td class="c num">32.2</td><td>45 / 30 / 25 / 0</td><td class="c num">1,644</td><td>—</td></tr>
+      <tr><td class="c">9</td><td class="c num">12</td><td class="c">4</td><td class="c num">51.6</td><td>30 / 25 / 25 / 20</td><td class="c num">3,625</td><td>—（首次出其他精英）</td></tr>
+      <tr><td class="c">10</td><td class="c num">13</td><td class="c">4</td><td class="c num">61.9</td><td>30 / 25 / 25 / 20</td><td class="c num">4,712</td><td class="boss">第10波 · 主将（2号将）</td></tr>
+      <tr><td class="c">11</td><td class="c num">14</td><td class="c">4</td><td class="c num">74.3</td><td>30 / 25 / 25 / 20</td><td class="c num">6,090</td><td>—</td></tr>
+      <tr><td class="c">12</td><td class="c num">15</td><td class="c">4</td><td class="c num">89.2</td><td>25 / 25 / 30 / 20</td><td class="c num">8,038</td><td>—</td></tr>
+      <tr><td class="c">13</td><td class="c num">16</td><td class="c">5</td><td class="c num">133.7</td><td>25 / 25 / 30 / 20</td><td class="c num">12,861</td><td>—</td></tr>
+      <tr><td class="c">14</td><td class="c num">17</td><td class="c">5</td><td class="c num">160.5</td><td>25 / 25 / 30 / 20</td><td class="c num">16,398</td><td>—</td></tr>
+      <tr><td class="c">15</td><td class="c num">18</td><td class="c">5</td><td class="c num">192.6</td><td>20 / 25 / 30 / 25</td><td class="c num">21,847</td><td class="boss">第15波 · 魁首（3号将，本图最强）</td></tr>
+      <tr><td class="c">16</td><td class="c num">18</td><td class="c">5</td><td class="c num">231.1</td><td>20 / 25 / 30 / 25</td><td class="c num">26,216</td><td>—</td></tr>
+      <tr><td class="c">17</td><td class="c num">18</td><td class="c">6</td><td class="c num">332.8</td><td>20 / 25 / 30 / 25</td><td class="c num">37,751</td><td>—</td></tr>
+      <tr><td class="c">18</td><td class="c num">18</td><td class="c">6</td><td class="c num">399.3</td><td>15 / 25 / 30 / 30</td><td class="c num">47,398</td><td>—</td></tr>
+      <tr><td class="c">19</td><td class="c num">18</td><td class="c">6</td><td class="c num">479.2</td><td>15 / 25 / 30 / 30</td><td class="c num">56,877</td><td>—</td></tr>
+      <tr><td class="c">20</td><td class="c num">18</td><td class="c">6</td><td class="c num">575.1</td><td>15 / 25 / 30 / 30</td><td class="c num">68,253</td><td class="boss">第20波 · 三将循环第 1 位再出（HP 按波次自然变高）</td></tr>
+    </tbody>
+  </table>
+  <p class="small">* 难度指数 = 期望普通兵总血量（数量 × 等级 × 1.2<sup>波−1</sup> × 配比血量倍率）相对第 1 波的百分比，<b>不含守关将</b>；可见 1→20 波严格递增。守关将波（5/10/15/20）另有 Boss（血量 ×10、3 心、带技能）作为阶段尖峰。第 21 波起：配比固定为 18–20 波，血量继续每波 ×1.2，守关将每 5 波按同一顺序循环（1→2→3→1…）。</p>
+
+  <h3>3.3 地图难度四档（让 12 张图也依次递增）</h3>
+  <table>
+    <thead><tr><th>档位</th><th>地图（按当前轮换顺序）</th><th class="c">普通/Boss 血量系数</th><th>敌方技能档位</th><th>设计意图</th></tr></thead>
+    <tbody>
+      <tr><td class="t1">Ⅰ 入门</td><td>巨鹿、云梦泽</td><td class="c">×1.00</td><td>Ⅰ：基础数值，单一负面，给足反应时间</td><td>熟悉「混乱/复活/锁格/降雨/魅惑」</td></tr>
+      <tr><td class="t2">Ⅱ 进阶</td><td>官渡、襄阳、合肥</td><td class="c">×1.08</td><td>Ⅱ：CD 缩短、持续变长、部分目标 +1</td><td>引入眩晕/压级/断粮/封印，要求拖回兵营、升级应对</td></tr>
+      <tr><td class="t3">Ⅲ 困难</td><td>定军山、汉水、夷陵</td><td class="c">×1.16</td><td>Ⅲ：双目标或强化持续，技能开始叠加组合</td><td>曹操噬兵回血、陆逊火攻、夏侯渊奇袭</td></tr>
+      <tr><td class="t4">Ⅳ 修罗</td><td>街亭、五丈原、逍遥津、剑阁</td><td class="c">×1.24</td><td>Ⅳ：最短 CD、最多目标、最高负面幅度</td><td>司马懿/钟会封印、邓艾奇袭、乐进先登</td></tr>
+    </tbody>
+  </table>
+  <p class="small">档位系数是初值，计划用 <code>npm run sim</code> 校准；若你希望「每天地图难度一致」，可把四档系数全部改回 ×1.00，只保留波次与技能递增（见待裁决 E）。</p>
+
+  <h2>四、敌方技能池（14 个）</h2>
+  <p class="small">通用规则：Boss 出场后 1.5 秒首次施放，每次施放前有 1 秒预警（生成预警标记/文字提示）；同名效果刷新不叠加；只指定<b>场上的普通小兵</b>（不直接选武将卡，除非技能注明）；「拖回征兵栏」可打断/解除大多数状态。档位成长：每升一档（Ⅰ→Ⅱ→Ⅲ→Ⅳ）CD −1 秒（最低 6 秒）、持续 +1 秒、负面幅度 +3%；多目标技能在 Ⅲ/Ⅳ 档目标 +1（上限：混乱 2、锁格 3、眩晕 2、火攻 2）。</p>
+  <table>
+    <thead><tr><th>技能</th><th>来源</th><th>效果（Ⅰ 档初值）</th><th>表现</th><th>反制</th></tr></thead>
+    <tbody>
+      <tr><td><b>魅惑</b></td><td>用户 #1<br>貂蝉</td><td>CD 12 秒：选场上等级最低的普通小兵 1 名（优先 ≤2 级）；桃花预警 2 秒后若目标仍在场：原格清空，从敌方路径入口生成 1 个同等级转化敌兵（血量按该兵种基准 ×2，速度 20，扣 1 心）。预警期间拖回兵营或升级可打断。</td><td>桃花/红线缠绕目标，读条结束变红眼叛变</td><td>拖回兵营、把目标升级、优先击杀貂蝉</td></tr>
+      <tr><td><b>噬兵回血</b></td><td>用户 #2<br>曹操</td><td>CD 8 秒：吞噬场上等级最低的普通小兵 1 名（该兵消失并腾出格），曹操回复 8% 最大生命；场上没有小兵时不回血。</td><td>黑红漩涡吸向曹操，曹操身上冒绿字</td><td>把低级小兵藏进征兵栏、集火在回血前打掉</td></tr>
+      <tr><td><b>混乱</b></td><td>用户 #3<br>张梁等</td><td>CD 8 秒：随机使 1 名普通小兵混乱 3 秒，无法攻击、无法参与合成；升级或拖回兵营可提前解除。</td><td>头顶乱线圈/问号，字牌摇摆</td><td>升级、拖回、等结束</td></tr>
+      <tr><td><b>眩晕</b></td><td>用户 #4<br>颜良等</td><td>CD 9 秒：使等级最高的普通小兵 1 名眩晕 4 秒，无法攻击、无法合成；<b>升级该格单位（或使用换字笔/神兵符）立即解除</b>；升级后的新单位清空状态。</td><td>头顶转金星/墨圈</td><td>拖同级兵合成升级；换字笔/神兵符（若已实现）</td></tr>
+      <tr><td><b>封印</b></td><td>用户 #5<br>满宠等</td><td>CD 14 秒：永久封印等级最高的普通小兵 1 名，无法攻击/合成/升级；<b>升级、换字笔、神兵符均无效，只能拖回征兵栏解除</b>；同时最多封印 1 名，已有封印时不继续封。</td><td>灰白封条 + 铁锁，格子上盖「封」字</td><td>拖回征兵栏重新摆；先杀施法将</td></tr>
+      <tr><td><b>锁格</b></td><td>用户 #6<br>孙尚香等</td><td>CD 10 秒：把 1 个空的可放置格（已解锁荒地/白格，无单位、非路径）变成「不可用格」持续 6 秒；同时最多 2 格；击杀该 Boss 立即全部解锁；没有合法空格则空放。</td><td>格子变灰、画铁链/锁，提示「不可放置」</td><td>提前占格（只锁空格）、等时间、杀将</td></tr>
+      <tr><td><b>复活</b></td><td>原版汇总 <code>13</code><br>张宝等</td><td>CD 7 秒：复活本波已死亡的小兵 1 只（30% 最大生命，从路径入口出现）；每波最多复活 2 次；复活体击杀照常 +1 馒头。</td><td>土堆裂开、纸符飞起、黑影钻出</td><td>留群伤/清场，别让复活体贴近阿斗</td></tr>
+      <tr><td><b>黄天</b></td><td>原版汇总 <code>13</code><br>张角</td><td>CD 12 秒：持续 5 秒，敌方全场小兵移速 +12%，自身每秒回复 0.8% 最大生命；同名刷新不叠加。</td><td>黄符/黄雾绕身，敌兵脚下金色加速线</td><td>等加速结束再交爆发；控制 Boss（仍可被控）</td></tr>
+      <tr><td><b>降雨</b></td><td>原版汇总 <code>13</code><br>甄宓等</td><td>CD 12 秒：降雨 6 秒，我方全体单位攻速 −12%（按乘法折算攻击间隔）；刷新不叠加。</td><td>全屏雨丝 + 乌云遮顶，单位头顶水滴</td><td>等雨停、利用高攻速/技能爆发</td></tr>
+      <tr><td><b>压级</b></td><td>原版汇总 <code>13</code><br>文丑等</td><td>CD 11 秒：把等级最高的普通小兵 1 名压回 1 级（兵种不变）；可用同级合成、神兵符/练兵符重新升级恢复。</td><td>字牌被向下压扁、红色向下箭头</td><td>重新合成升级、神兵符；先杀将</td></tr>
+      <tr><td><b>断粮</b></td><td>搜索搭配<br>袁绍等</td><td>CD 12 秒：断粮 5 秒，期间击杀普通敌人和 Boss 均不掉落馒头（reward=0），其他收入不变。</td><td>粮袋打叉图标 + 飘字「断粮」</td><td>断粮期间只清关键怪、别空放技能；优先杀将</td></tr>
+      <tr><td><b>据守</b></td><td>搜索搭配<br>曹仁等</td><td>CD 12 秒：获得最大生命 10% 的护盾，持续 8 秒；护盾先抵消伤害，不免疫控制。</td><td>金色龟甲/护盾条绕 Boss，破盾碎裂</td><td>等盾消或高爆发直接破盾</td></tr>
+      <tr><td><b>奇袭</b></td><td>搜索搭配<br>夏侯渊等</td><td>CD 12 秒：在路径 50% 处直接生成 2 只「卒」（不占普通波次数量），落地即前进；不触发入口出场动画。</td><td>路径中段烟尘/小旗，卒从烟雾中出现</td><td>后排留 AOE/减速，别让快攻兵摸到斗</td></tr>
+      <tr><td><b>火攻</b></td><td>搜索搭配<br>陆逊</td><td>CD 11 秒：随机使 1 名普通小兵灼烧 4 秒，攻速 −30%；升级或换字笔可扑灭；目标上限随档位 +1。</td><td>字牌边缘橙红火舌 + 火星</td><td>升级/换字笔灭火、拖回兵营</td></tr>
+    </tbody>
+  </table>
+  <p class="small"><b>来源说明：</b>① 用户给定 6 条：魅惑、噬兵回血、混乱、眩晕、封印、锁格（空白格→不可用）。② <code>13</code> 号文 4.2 节社区汇总（C6/C5 转述）：张梁混乱、张宝复活、张角加速回血、孙尚香锁空格、甄宓降雨降攻速、貂蝉策反、压级、封印最高级小兵等；其中「打扁」「乌云」「吞兵」「召高速骑兵」因为对应地图（虎牢关/赤壁）暂缓或有重名，本轮未全部搬入。③ 搜索搭配：袁绍「乱击/万箭」→ 断粮（官渡粮道主题）；曹仁「据守」→ 护盾（萌娘百科/三国杀）；陆逊火攻（三国杀锦囊/夷陵连营主题）；邓艾「偷渡阴平」→ 奇袭（萌娘百科/4399 三国杀攻略）。<b>互联网没有找到原版 12 个 BOSS 的逐条一手视频/官方文案；以上带「搜索搭配」的技能是借用词条主题的新设计，不是声称原版实装。</b></p>
+
+  <h2>五、12 张地图守关将出厂顺序总表</h2>
+  <p class="small">统一规则：每图 <code>bosses[0] → bosses[1] → bosses[2]</code> 固定对应<b>第 5 波 → 第 10 波 → 第 15 波</b>队尾；第 20 波起按同一顺序循环（1→2→3→1…），每次出现的属性按当波公式自然变强。括号内为技能与所处分档（档位与地图档一致）。</p>
+  <div class="mapgrid">
+    <div class="mapcard"><h4><span class="code">01</span>巨鹿 <span class="tag green">Ⅰ 入门 ×1.00</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>张梁</b><br>混乱Ⅰ</td><td><b>张宝</b><br>复活Ⅰ</td><td><b>张角</b><br>黄天Ⅰ</td></tr></table><p class="small">其他精英：巾（黄巾力士）｜敌兵基调：贼</p></div>
+    <div class="mapcard"><h4><span class="code">02</span>云梦泽 <span class="tag green">Ⅰ 入门 ×1.00</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>孙尚香</b><br>锁格Ⅰ</td><td><b>甄宓</b><br>降雨Ⅰ</td><td><b>貂蝉</b><br>魅惑Ⅰ</td></tr></table><p class="small">其他精英：娥（视频实测敌兵字）</p></div>
+    <div class="mapcard"><h4><span class="code">03</span>官渡 <span class="tag blue">Ⅱ 进阶 ×1.08</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>颜良</b><br>眩晕Ⅱ</td><td><b>文丑</b><br>压级Ⅱ</td><td><b>袁绍</b><br>断粮Ⅱ</td></tr></table><p class="small">其他精英：粮（乌巢粮兵）</p></div>
+    <div class="mapcard"><h4><span class="code">04</span>襄阳 <span class="tag blue">Ⅱ 进阶 ×1.08</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>蔡瑁</b><br>锁格Ⅱ</td><td><b>张允</b><br>混乱Ⅱ</td><td><b>文聘</b><br>据守Ⅱ</td></tr></table><p class="small">其他精英：水（蔡瑁水卒）</p></div>
+    <div class="mapcard"><h4><span class="code">05</span>合肥 <span class="tag blue">Ⅱ 进阶 ×1.08</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>朱光</b><br>复活Ⅱ</td><td><b>满宠</b><br>封印Ⅱ</td><td><b>薛悌</b><br>据守Ⅱ</td></tr></table><p class="small">其他精英：盾（合肥守卒）</p></div>
+    <div class="mapcard"><h4><span class="code">06</span>定军山 <span class="tag">Ⅲ 困难 ×1.16</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>赵颙</b><br>眩晕Ⅲ</td><td><b>杜袭</b><br>锁格Ⅲ</td><td><b>夏侯渊</b><br>奇袭Ⅲ</td></tr></table><p class="small">其他精英：蛮（山蛮）</p></div>
+    <div class="mapcard"><h4><span class="code">07</span>汉水 <span class="tag">Ⅲ 困难 ×1.16</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>曹仁</b><br>据守Ⅲ</td><td><b>于禁</b><br>断粮Ⅲ</td><td><b>曹操</b><br>噬兵回血Ⅲ</td></tr></table><p class="small">其他精英：舟（江舟兵）｜按用户口径曹操=回血</p></div>
+    <div class="mapcard"><h4><span class="code">08</span>夷陵 <span class="tag">Ⅲ 困难 ×1.16</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>朱然</b><br>眩晕Ⅲ</td><td><b>韩当</b><br>压级Ⅲ</td><td><b>陆逊</b><br>火攻Ⅲ</td></tr></table><p class="small">其他精英：火（连营火卒）</p></div>
+    <div class="mapcard"><h4><span class="code">09</span>街亭 <span class="tag">Ⅳ 修罗 ×1.24</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>孙礼</b><br>混乱Ⅳ</td><td><b>曹真</b><br>据守Ⅳ</td><td><b>郭淮</b><br>断粮Ⅳ</td></tr></table><p class="small">其他精英：探（探马）</p></div>
+    <div class="mapcard"><h4><span class="code">10</span>五丈原 <span class="tag">Ⅳ 修罗 ×1.24</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>辛毗</b><br>降雨Ⅳ</td><td><b>夏侯霸</b><br>奇袭Ⅳ</td><td><b>司马懿</b><br>封印Ⅳ</td></tr></table><p class="small">其他精英：阵（司马阵兵）</p></div>
+    <div class="mapcard"><h4><span class="code">11</span>逍遥津 <span class="tag">Ⅳ 修罗 ×1.24</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>张虎</b><br>混乱Ⅳ</td><td><b>陈兰</b><br>锁格Ⅳ</td><td><b>乐进</b><br>眩晕Ⅳ</td></tr></table><p class="small">其他精英：锐（先登锐士）</p></div>
+    <div class="mapcard"><h4><span class="code">12</span>剑阁 <span class="tag">Ⅳ 修罗 ×1.24</span></h4><table><tr><th class="c">第5波 先锋</th><th class="c">第10波 主将</th><th class="c">第15波 魁首</th></tr><tr><td><b>诸葛绪</b><br>压级Ⅳ</td><td><b>邓艾</b><br>奇袭Ⅳ</td><td><b>钟会</b><br>封印Ⅳ</td></tr></table><p class="small">其他精英：守（关守）</p></div>
+  </div>
+
+  <div class="note green">
+    <b>循序渐进的三重递增：</b>① 波次内：数量 3→18、等级 2→6、血量每波 ×1.2、第 3/6/9 波逐次引入卒/兵/其他；② 守关将：每图第 5→10→15 波按「先锋→主将→魁首」排列，技能从单目标短控到双目标/永久封印/回血；③ 地图：Ⅰ 入门（巨鹿/云梦泽）→ Ⅱ 进阶（官渡/襄阳/合肥）→ Ⅲ 困难（定军山/汉水/夷陵）→ Ⅳ 修罗（街亭/五丈原/逍遥津/剑阁），系数 1.00→1.08→1.16→1.24。
+  </div>
+
+  <h2>六、如果拍板，落地会改哪些地方（本轮还没改）</h2>
+  <ul class="tight">
+    <li><code>config/maps.js</code>：按总表替换/重排 12 图 <code>bosses</code>（解决张辽/李典/张郃重名）；每图新增 3 个守关将对应技能与档位；<code>enemyChar</code> 保留/扩展为地图特色「其他」字（如巨鹿 贼+巾、云梦泽 娥）。</li>
+    <li><code>config/enemies.js</code>：新增 <code>ENEMY_TYPES</code>（贼/卒/兵/其他 的血量倍率、速度、扣心、奖励）与 1–20 波配比表、地图档位系数、14 技能参数表；保留现有 <code>WAVES</code> 公式与 <code>bossEvery:5</code>。</li>
+    <li><code>core/battle.js</code>：普通兵按配比生成；Boss 按 <code>bosses</code> 顺序带技能施放（1 秒预警、CD、状态挂在单位/格子上）；新增 14 个技能效果与状态清理（升级/拖回/击杀 Boss/时间到）；确保只用确定性帧计数与种子，不用时间/随机数/三角函数。</li>
+    <li><code>render/draw.js</code> / <code>stroke-draw.js</code>：新兵种字（卒/兵/其他）、Boss 技能预警与状态图标（桃花、封条、铁链、雨丝、金星、护盾等）；界面不新增会遮挡棋盘的常驻弹窗。</li>
+    <li><code>test/run.js</code> / <code>test/ui.js</code> / <code>tools/sim.js</code>：逐波配比与难度递增断言、36 守关将顺序与无重名断言、每个技能效果与清除方式测试；改完跑 lint / test / sim，把实际胜率与平均波次写回文档。</li>
+    <li>文档：在 <code>docs/02-需求/20</code> 登记工作默认 WD（本提案编号等用户确认后再分配）；<code>21</code> 新增对应章节；旧 12-12 前文档不改。</li>
+  </ul>
+  <p class="small"><span class="pend">重要范围提醒：</span>当前原型没有「换字笔 / 神兵符 / 练兵符」这些原版道具（只有天赋/营等）。所以首版落地时，「眩晕/火攻」的解除先绑定「升级」和「拖回兵营」；以后加对应道具再接接口。如果你要求一落地就有换字笔，需要把道具也一起立项。</p>
+
+  <h2>七、待你拍板的 5 件事</h2>
+  <table>
+    <thead><tr><th class="c">编号</th><th>问题</th><th>本提案的工作默认</th><th>可选项</th></tr></thead>
+    <tbody>
+      <tr><td class="c">A</td><td>曹操的技能口径冲突：你说「曹操从小兵处回血」，<code>13</code> 号社区记录写「曹操永久封禁最高级小兵」</td><td class="pend">按你的口径：曹操=噬兵回血（汉水第15波）；永久封印交给满宠（合肥）/司马懿（五丈原）/钟会（剑阁）</td><td>或保留原版：曹操=永久封印，另找一名敌将（如曹仁/于禁）做回血</td></tr>
+      <tr><td class="c">B</td><td>敌将与我方 19 将重名</td><td class="pend">全部替换（有冲突的 4 图：合肥/定军山/街亭/逍遥津；36 名 0 重名）</td><td>若你愿意让某个我方武将改名，也可换回原版名</td></tr>
+      <tr><td class="c">C</td><td>守关将出现时机</td><td class="pend">固定第 5 / 10 / 15 波队尾，按每图顺序 1→2→3，之后每 5 波循环</td><td>原版有「随机波次、无预警」的社区说法；可改为每图随机波次（需加预警 UI）</td></tr>
+      <tr><td class="c">D</td><td>14 个技能全做，还是先做核心？</td><td class="pend">全做（实现量大，但一次成型；先配置表后逐个测试）</td><td>先做你的 6 个核心技能 + 复活/降雨，其余 6 个下一批</td></tr>
+      <tr><td class="c">E</td><td>地图难度四档（1.00–1.24）</td><td class="pend">保留四档，让 12 图按轮换顺序由易到难</td><td>全部设 1.00（每天地图只差技能与主题，难度一致）</td></tr>
+    </tbody>
+  </table>
+  <p class="small">另外两个小确认（不阻塞）：① 第 20 波是否改为「三将连出」当终局？本提案默认按顺序单将循环，沿用 <code>bossEvery:5</code>。② 若想在后续补虎牢关/赤壁，华雄/董卓/夏侯惇的技能可直接用 <code>13</code> 号记录里的「召高速骑兵/吞兵涨血/乌云遮视野」，但吕布、典韦与我方重名需另定敌将名。</p>
+
+  <h2>参考来源</h2>
+  <ol class="src">
+    <li>本地一手素材：<code>.example/20261220实机/原版体验视频.mp4</code>、<code>.example/20261222实机/{4b4a…,e46e…}.mp4</code>、<code>.example/20261226实机/{503705…,a4a705…}.mp4</code>；抽帧证据见本目录 <code>evidence/</code>。</li>
+    <li>本地整理：<code>docs/01-产品/13-对标品实证拆解-赵云与阿斗.md</code> 4.2 节（敌人/波次/守关将）、第 309 与 316–323 行；<code>docs/02-需求/41</code> 5.1 节、<code>43</code> 第 4 节。</li>
+    <li>TapTap《赵云与阿斗》官方论坛/攻略：<a href="https://www.taptap.cn/app/865519/topic?group_label_id=3322250&amp;type=group_label">app/865519 官方论坛</a>、<a href="https://www.taptap.cn/hashtag/%E8%B5%B5%E4%BA%91%E4%B8%8E%E9%98%BF%E6%96%97%E6%94%BB%E7%95%A5">赵云与阿斗攻略话题</a>。</li>
+    <li>媒体与下载站介绍（对手上下半区、文字塔防、玩法循环）：<a href="https://news.qq.com/rain/a/20260623A0007K00">腾讯新闻</a>、<a href="https://game.xiaomi.com/game/62431507">小米游戏中心</a>、<a href="https://www.sohu.com/a/1040638852_122562377">搜狐</a>。</li>
+    <li>BOSS 轮换社区问答（张良/张宝/张角等四图 12 将）：<a href="https://wap.zol.com.cn/ask/x_36108655.html">ZOL 问答《BOSS轮换极简攻略》</a>；视频：<a href="http://www.iqiyi.com/v_18yruwoagbo.html">爱奇艺《盘点赵云与阿斗boss攻略》</a>。</li>
+    <li>技能搭配灵感（三国杀/三国志词条，不是原版实装证据）：<a href="https://mzh.moegirl.org.cn/%E4%B8%89%E5%9B%BD%E6%9D%80:%E8%A2%81%E7%BB%8D">萌娘百科·袁绍（乱击）</a>、<a href="https://mzh.moegirl.tw/%E4%B8%89%E5%9B%BD%E6%9D%80:%E6%9B%B9%E4%BB%81">萌娘百科·曹仁（据守）</a>、<a href="https://mzh.moegirl.org.cn/%E4%B8%89%E5%9B%BD%E6%9D%80:%E9%82%93%E8%89%BE">萌娘百科·邓艾（屯田/急袭）</a>、<a href="https://mzh.moegirl.org.cn/%E4%B8%89%E5%9B%BD%E6%9D%80:%E9%99%86%E9%80%8A">萌娘百科·陆逊</a>、<a href="https://bbs.4399.cn/thread-view-tid-41951909">4399 三国杀·邓艾偷渡阴平</a>、<a href="https://club.sanguosha.com/thread-1335150-1-1.html">三国杀官方社区·锦囊牌篇（火攻）</a>。</li>
+  </ol>
+</div>
+</body>
+</html>
