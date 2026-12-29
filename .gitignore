@@ -9,6 +9,9 @@ node_modules/
 # 微信开发者工具的个人配置（每个人自己的，不进仓库）
 minigame/project.private.config.json
 
+# 后台配置服务端运行时数据（含免广告 UID 白名单，不入库）
+zyad-admin-config.json
+
 # 系统垃圾
 .DS_Store
 Thumbs.db

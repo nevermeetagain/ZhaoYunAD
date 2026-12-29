@@ -6,7 +6,16 @@ var cfg = require('./config/index.js');
 var metaCfg = require('./config/meta.js');
 var animCfg = require('./config/anim.js');
 var Battle = require('./core/battle.js').Battle;
-var normalizeSkillLoad = require('./core/battle.js').normalizeSkillLoad;
+var normalizeSkillLoadRaw = require('./core/battle.js').normalizeSkillLoad;
+// D4 B：玩家对局所有技能固定 Lv.1。在 game 层入口统一压级，core/battle 引擎本身保留按传入等级模拟的能力（供规则单测/平衡模拟/旧回放使用）。
+function normalizeSkillLoad(raw, cfg, admin) {
+  var l = normalizeSkillLoadRaw(raw, cfg, admin), keys = ['active', 'passive'], k, i, a;
+  for (k = 0; k < keys.length; k++) {
+    a = l[keys[k]];
+    for (i = 0; i < a.length; i++) if (a[i]) a[i].level = 1;
+  }
+  return l;
+}
 var layout = require('./render/layout.js');
 var Draw = require('./render/draw.js').Draw;
 var rigs = require('./render/stroke-rigs.js');
@@ -15,6 +24,7 @@ var strokeV3 = require('./render/v3-skills.js');
 var hints = require('./hints.js');
 var save = require('./save.js');
 var meta = require('./meta.js');
+var adminMod = require('./admin.js');
 
 var MAX_FX = 80;
 // v0.6.23 方案 A：技能独立分镜（与 draw.js 的 HERO_SKILL_KINDS 保持一致），命中事件按它还原落点特效。
@@ -30,12 +40,59 @@ var HERO_SKILL_KINDS = {
 // 2026-12-26 v3 新技能：每个目标一笔，按节奏错开（毫秒）；最大笔数（避免全场几十个敌人时刷屏）
 var V3_DELAY = { baiyi: 60, changqu: 30, jianyu: 60, feiqiang: 60, dugu: 60, firevolley: 45, lihua: 55, eagle: 230, ricochet: 180, meteor: 40 };
 var V3_MAX = { wushuang: 12, feiqiang: 12, dugu: 12, lihua: 8, eagle: 6, firevolley: 6 };
-var MATCH_MS = 1700;
+var MATCH_MS = metaCfg.META_MATCH.revealMs;   // 与队列超时、外部回调统一使用同一过渡时长（工作默认 3000ms）
+
+// 开局前置阵容净化（不修改玩家存档 p.roster）：剔除实战未解锁或后台停用项，补足到 4 兵种 / 12~15 武将。
+// board.charPool()/troopPool() 直接以 battle 收到的 roster 为发牌池，净化后传进去可保证本局池子合法且回放同源。
+function sanitizeRosterForBattle(roster, d, admin) {
+  var U = cfg.units, i, id, id2;
+  var srcT = (roster && roster.troops) || [], srcH = (roster && roster.heroes) || [];
+  var troops = [], heroes = [];
+  for (i = 0; i < srcT.length && troops.length < 4; i++) {
+    id = srcT[i];
+    if (U.TROOPS[id] && troops.indexOf(id) < 0 && adminMod.troopOn(admin, id) && meta.canUseTroop(d, id, admin)) troops.push(id);
+  }
+  for (i = 0; i < U.TROOP_ORDER.length && troops.length < 4; i++) {
+    id = U.TROOP_ORDER[i];
+    if (troops.indexOf(id) < 0 && adminMod.troopOn(admin, id) && meta.canUseTroop(d, id, admin)) troops.push(id);
+  }
+  for (i = 0; i < U.TROOP_ORDER.length && troops.length < 4; i++) {
+    id = U.TROOP_ORDER[i];
+    if (troops.indexOf(id) < 0) troops.push(id);
+  }
+  for (i = 0; i < srcH.length && heroes.length < 15; i++) {
+    id = srcH[i];
+    if (U.HEROES[id] && heroes.indexOf(id) < 0 && adminMod.heroOn(admin, id) && meta.canUseHero(d, id, admin)) heroes.push(id);
+  }
+  // 只在不足 12 时才补候补，绝不把玩家自定的 12 人池撑大
+  var prio = meta.rosterPriority || U.HERO_ORDER, pass;
+  for (pass = 0; pass < 2 && heroes.length < 12; pass++) {
+    for (i = 0; i < prio.length && heroes.length < 12; i++) {
+      id2 = prio[i];
+      if (!U.HEROES[id2] || heroes.indexOf(id2) >= 0) continue;
+      if (pass === 0) { if (!adminMod.heroOn(admin, id2) || !meta.canUseHero(d, id2, admin)) continue; }
+      else if (!meta.canUseHero(d, id2, admin)) continue;
+      heroes.push(id2);
+    }
+  }
+  if (heroes.length < 12) {
+    var fb = meta.defaultRoster({ stars: d.stars, heroShardUnlock: d.heroShardUnlock });
+    for (i = 0; i < fb.heroes.length && heroes.length < 12; i++) {
+      if (heroes.indexOf(fb.heroes[i]) < 0) heroes.push(fb.heroes[i]);
+    }
+  }
+  return { troops: troops.slice(0, 4), heroes: heroes.slice(0, 15) };
+}
 var INTRO_MS = 2600; // 开局横幅要停得住（VS 横幅滑入 600ms + 停留 + 滑出 500ms）
 
 function Game(platform) {
   this.p = platform;
   this.data = meta.normalize(save.load(platform), platform.now());
+  // 2026-12-29 WD-183：后台管理配置（不存则全部启用）；由 syncAdmin 定期从平台存储同步
+  this.admin = adminMod.normalize(null);
+  this.adminKey = null;
+  this.adminAt = 0;
+  this.hasAdminConfig = false;
   this.canvas = platform.createCanvas();
   this.ctx = this.canvas.getContext('2d');
   this.draw = new Draw(platform);
@@ -52,10 +109,20 @@ function Game(platform) {
   this.matchToken = 0;
   this.duelInvite = null;       // 好友分享链接带进来的约战码（解析后）
   this.launch = platform.getLaunchQuery ? platform.getLaunchQuery() : {};
-  this.skillReplace = null;     // 技能槽满时待替换：{ idx, id, type }
+  this.skillReplace = null;     // 满槽选槽预览：{ source, idx, id, type, freeByAd }（未成交不扣币，取消保留机会）
+  this.skillViewMode = this.data.skillDrawResult ? 'drawResult' : 'shop';   // 'shop' | 'draw' | 'drawResult'
+  this.skillBagSlot = null;     // 技能页选中的槽位 { type, index }（配合背包技能装槽/对调/卸下）
+  this.bagSel = null;           // 技能页选中的背包技能 id
+  this.bagPage = 0;             // 背包分页（0 起）
+  this.unlockTab = 'heroes';    // 解锁总表当前分组：heroes / troops / skills / maps
+  this.overlayFrom = null;      // 一级来源 overlay（兼容测试与关闭判断；多级返回看 overlayStack）
+  this.overlayStack = [];       // 弹窗来源栈 [{screen, overlay}]：支持 战报→阵容→解锁表 逐层原路返回
   this.duelLast = null;         // 本局是好友约战时的结果
   this.duelResultPayload = '';
   this.result = null;
+  this.merchantOffer = null;    // 本次结算神秘商人的 3 张候选快照（买完画“已售完”）
+  this.wheelSpin = null;        // 随机抽奖转盘动画（只影响画面，奖励已到账）
+  this.drawnSkill = null;       // 本局随机抽到的技能（弹窗里的大卡展示）
   this.resultAt = 0;
   this.resultShown = false;
   this.acc = 0;
@@ -72,6 +139,7 @@ function Game(platform) {
   this.pre = [{}, {}];
   this.poses = [{}, {}];
   this.fx = [];
+  this.lockTrans = {};   // 2026-12-28 WD-180：锁格命中过渡起点（key = '半场:格子'，value = 命中时刻 ms）
   this.casts = [];       // 2026-12-26 v3 名字施法：主动技能出手时名字卡上的反馈计时（{b,c,heroId,tier,t,dur}）
   this.anims = [];         // v0.6.12：笔画幻化武器动画记录（字身变形/飞笔层），与 fx（次要特效）分开
   this.toastMsg = null;
@@ -81,6 +149,7 @@ function Game(platform) {
   this.bannerDur = 0;
   this.waveHudAt = 0;      // 2026-12-28：顶部波次名牌换波脉冲结束时间
   this.bossHint = null;    // 2026-12-28 WD-176：守关将登场提示（谁 + 技能 + 效果），3 秒自动关闭
+  this.waveBoss = null;    // 2026-12-29 WD-181：守关将波次横幅详情（第X波 / 主将 / 技能名 / 技能描述），分行展示
   this.introT = 0;
   this.benchReveal = null;  // 2026-12-27 征兵刷新：新补的牌按 slots 顺序逐个出现（{ at, slots }）
   this.metaPage = 0;
@@ -101,6 +170,8 @@ function Game(platform) {
   platform.onShow(function () {
     self.hidden = false;
     self.last = platform.now();
+    self.syncAdmin();
+    self.pullAdminConfig(true);
     if (self._audioStarted) self.syncMusic();
   });
   platform.onHide(function () {
@@ -112,8 +183,47 @@ function Game(platform) {
   this.resize();
 }
 
+// 2026-12-29 WD-183：同步后台管理配置（最多 1 秒轮询一次；后台改完保存后游戏无需重启即生效）
+Game.prototype.syncAdmin = function () {
+  var raw = this.p && this.p.getAdminConfig ? this.p.getAdminConfig() : null, key;
+  this.hasAdminConfig = !!raw;
+  key = typeof raw === 'string' ? raw : (raw ? JSON.stringify(raw) : '');
+  if (key !== this.adminKey) {
+    this.adminKey = key;
+    this.admin = adminMod.normalize(raw);
+    this.hintCache = { key: '', val: null };
+  }
+};
+Game.prototype.adminRefresh = function () {
+  this.syncAdmin();
+  return this.admin;
+};
+// 2026-12-29 WD-184：向服务端拉取后台配置。拉取结果由平台层写入本地存储，
+// syncAdmin 每秒轮询自动生效；拉取失败时保留本地缓存，不影响离线开局。
+Game.prototype.pullAdminConfig = function (force) {
+  var self = this, now = this.p ? this.p.now() : Date.now();
+  if (!this.p || !this.p.pullAdminConfig) return;
+  if (this._pulling) return;
+  if (!force && now - (this._pullAt || 0) < 60000) return;
+  this._pulling = true;
+  this._pullAt = now;
+  this.p.pullAdminConfig(function (ok) {
+    self._pulling = false;
+    if (ok) self.syncAdmin();
+  });
+};
+Game.prototype.adFree = function () {
+  // 免广告：后台白名单内的 uid 或开了“全体免广告”，可直接领广告奖励（如 +2 铲子）
+  return adminMod.adFreeFor(this.admin, this.data && this.data.uid);
+};
+Game.prototype.activeActivities = function () {
+  return adminMod.activeActivities(this.admin, this.p ? this.p.now() : 0);
+};
+
 Game.prototype.start = function () {
   var self = this;
+  this.syncAdmin();
+  this.pullAdminConfig(true);
   if (this.p.setupShare) this.p.setupShare('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
   if (this.p.expose) this.p.expose(this);
   this.handleLaunch();
@@ -181,17 +291,36 @@ Game.prototype.resize = function () {
 
 // ---------- 主循环 ----------
 Game.prototype.frame = function () {
-  var now = this.p.now(), dt = now - this.last, n = 0;
+  var now = this.p.now(), dt = now - this.last, n = 0, ltk;
   this.last = now;
   if (dt < 0) dt = 0;
   if (dt > 250) dt = 250;
   this.time += dt;
+  // 2026-12-29 WD-189：道具仅当天有效——在线跨过本地 0 点时清空技能并落盘
+  if (!this.skillsDayAt || now - this.skillsDayAt >= 1000) {
+    this.skillsDayAt = now;
+    if (meta.ensureSkillsDay(this.data, now)) {
+      this.merchantOffer = null;
+      this.wheelSpin = null;
+      this.skillReplace = null;
+      this.bagSel = null;
+      this.skillBagSlot = null;
+      this.bagPage = 0;
+      this.skillViewMode = 'shop';
+      this.persist();
+      if (this.screen !== 'battle') this.toast('新的一天：今日技能与补给机会已重置', 2200);
+    }
+  }
+  // 2026-12-29 WD-183：每秒同步一次后台管理配置（换页/刷新后生效）
+  if (now - this.adminAt >= 1000) { this.adminAt = now; this.syncAdmin(); }
+  // 2026-12-29 WD-184：在线期间每 60 秒向服务端拉取一次后台配置
+  this.pullAdminConfig(false);
   // 每次回到首页都重放入场动画（覆盖所有返回路径）
   if (this.screen === 'home' && this._lastScreen !== 'home') this.homeAt = this.time;
   this._lastScreen = this.screen;
   if (this.screen === 'match' && this.match) {
     if (this.match.state === 'queue') {
-      // 匹配等待 5 秒仍没有对手：落到同地图、同段位电脑镜像（短提示不写来源标签；帮助/公告已明示对手是电脑镜像，2026-12-28 审查 E2）
+      // 匹配等待超时仍没有外部对手：本地按实力相近区间生成对手（D6：所有玩家可见文案写「匹配实力相近的对手」）
       if (now >= this.match.until) {
         this.matchToken++;
         this.setupMirrorOpp();
@@ -209,14 +338,21 @@ Game.prototype.frame = function () {
   }
   // 征兵逐个出现的动画约 0.43 秒，结束后清掉记录，避免一直做无用的判定
   if (this.benchReveal && this.time - this.benchReveal.at > 600) this.benchReveal = null;
+  // 2026-12-28 WD-180：锁格过渡记录只保留 0.6 秒，过期清理
+  if (this.lockTrans) {
+    for (ltk in this.lockTrans) if (this.time - this.lockTrans[ltk] > 600) delete this.lockTrans[ltk];
+  }
   // 2026-12-28 WD-176：守关将登场提示到点自动关闭（3 秒）；离开战斗也清掉
   if (this.bossHint && (this.screen !== 'battle' || this.time >= this.bossHint.until)) this.bossHint = null;
+  if (this.waveBoss && (this.screen !== 'battle' || this.time >= this.waveBoss.until)) this.waveBoss = null;
   if (this.screen === 'battle' && this.overlay === null && !this.hidden && this.battle && !this.battle.ended) {
     this.acc += dt;
     while (this.acc >= cfg.eco.tickMs && n < 5) { this.acc -= cfg.eco.tickMs; this.step(); n++; }
     if (n >= 5) this.acc = 0;
   }
   this.updateFx(dt);
+  // 抽奖转盘：转完后再停留一会儿展示结果，然后自动收起（奖励在开始时就已经到账）
+  if (this.wheelSpin && this.time - this.wheelSpin.startAt >= (this.wheelSpin.spinMs || 2200) + (this.wheelSpin.holdMs || 1200)) this.wheelSpin = null;
   if (this.result && !this.resultShown && now >= this.resultAt) { this.resultShown = true; this.overlay = 'result'; }
   this.pickCur = this.drag && this.drag.moved ? this.drag : this.selected;
   this.render(this.acc / cfg.eco.tickMs);
@@ -242,6 +378,9 @@ Game.prototype.prevOf = function (b, id) {
 Game.prototype.poseOf = function (b, c) { return this.poses[b][c] || null; };
 
 Game.prototype.render = function (alpha) {
+  // 弹窗栈按 screen 归属隔离（closeSubOverlay 只弹当前 screen 的项）；不要在 render 里清栈，
+  // 否则「同一次点击里切屏 + 连开两层弹窗」会在首帧渲染时把刚压入的栈抹掉。
+  this._lastRenderScreen = this.screen;
   var ctx = this.ctx;
   this.draw.overlayPanel = null;
   // 2026-12-28 WD-178：流畅模式真正接入画面层（之前设置里的勾选只存了值、没有生效）
@@ -260,6 +399,29 @@ Game.prototype.render = function (alpha) {
   else if (this.screen === 'taoyuan') this.buttons = this.draw.taoyuan(ctx, this.L, this);
   else if (this.screen === 'skills') this.buttons = this.draw.skills(ctx, this.L, this);
   else if (this.screen === 'talents') this.buttons = this.draw.talents(ctx, this.L, this);
+  // 全局二级弹窗出口：阵容 / 签到 / 解锁总表 / 武将详情可从首页、排行榜、战报、武器页任意来源打开。
+  // overlayStart 指向本次弹窗按钮起点，tap 只扫弹窗层；overlayPanel 用于点击面板外关闭。
+  if (!this.wheelSpin && this.overlay) {
+    var ovl = this.overlay, baseLen = this.buttons.length;
+    if (ovl === 'roster') {
+      this.buttons.overlayStart = baseLen;
+      this.draw.roster(ctx, this.L, this, this.buttons);
+    } else if (ovl === 'signin') {
+      this.buttons.overlayStart = baseLen;
+      this.draw.signinPanel(ctx, this.L, this, this.buttons);
+    } else if (ovl === 'unlocksBook') {
+      this.buttons.overlayStart = baseLen;
+      this.draw.unlocksBook(ctx, this.L, this, this.buttons);
+    } else if (ovl === 'heroDetail' && this.screen !== 'weapons') {
+      this.buttons.overlayStart = baseLen;
+      this.draw.heroDetail(ctx, this.L, this, this.buttons);
+    }
+  }
+  // 随机抽奖转盘盖在神秘商人/技能页上面；转动期间隐藏下层按钮，点任意位置可跳过
+  if (this.wheelSpin) {
+    this.buttons = [];
+    this.draw.wheelOverlay(ctx, this.L, this, this.buttons);
+  }
   this.visibleText = this.draw.capture.join('|');
   if (this.screen === 'home') this.homeText = this.visibleText;
 };
@@ -1150,15 +1312,23 @@ Game.prototype.onEvent = function (ev) {
     if (ev.n === 1) return;
     if (b === 0) {
       // 2026-12-28 WD-177：守关将波次不能只写「敌将来袭」，要写明主将名和技能名（规则层 wave 事件已带出）
+      // 2026-12-29 WD-181（用户反馈）：第几波和武将挤在同一行很紧凑，且看不到技能描述——
+      //   守关将波改为分行大卡片：第X波 / 守关将·名字 / 技能「名」 / 技能效果描述（hint），
+      //   横幅停留 3.6 秒让玩家读得完；普通波仍是一行“第 X 波”。
       var wTxt = '第 ' + ev.n + ' 波';
-      if (ev.n % cfg.enemies.WAVES.bossEvery === 0) {
-        if (ev.bossName) {
-          wTxt += ' · 敌将' + ev.bossName + (ev.bossSkillName ? '「' + ev.bossSkillName + '」' : '') + '来袭';
-        } else {
-          wTxt += ' · 敌将来袭';
-        }
+      if (ev.n % cfg.enemies.WAVES.bossEvery === 0 && ev.bossName) {
+        var sk = cfg.enemies.BOSS_SKILLS[ev.bossSkill] || {};
+        this.waveBoss = {
+          wave: ev.n, name: ev.bossName,
+          skill: ev.bossSkill || '', skillName: ev.bossSkillName || sk.name || '',
+          hint: sk.hint || '', at: this.time, until: this.time + 3600
+        };
+        this.showBanner(wTxt, 3600);
+      } else {
+        this.waveBoss = null;
+        if (ev.n % cfg.enemies.WAVES.bossEvery === 0) wTxt += ' · 敌将来袭';
+        this.showBanner(wTxt, 2000);
       }
-      this.showBanner(wTxt, 2000);
     }
   } else if (ev.t === 'bossSpawn') {
     // 2026-12-27 守关将登场：地点红金墨环 + 我方半场提示名字与技能（不抢横幅）
@@ -1186,6 +1356,14 @@ Game.prototype.onEvent = function (ev) {
     this.addFx({ k: 'ring', x2: ev.x, y2: ev.y, color: '#dcb45a', dur: 380 });
     this.addFx({ k: 'text', x2: ev.x, y2: ev.y - 30, text: '破盾', color: '#b8862a', dur: 620 });
   } else if (ev.t === 'unlock') {
+    // 2026-12-28 WD-180：解锁时清掉过渡记录
+    if (this.lockTrans) {
+      if (ev.all) {
+        for (i in this.lockTrans) if (i.indexOf((b === 1 ? 1 : 0) + ':') === 0) delete this.lockTrans[i];
+      } else if (ev.c !== undefined && ev.c >= 0) {
+        delete this.lockTrans[(b === 1 ? 1 : 0) + ':' + ev.c];
+      }
+    }
     if (ev.c !== undefined && ev.c >= 0) {
       var uc = heroCellCenter(this.battle, b, ev.c, 0, 0);
       this.addFx({ k: 'ring', x2: uc.x, y2: uc.y, color: '#8fa4b8', dur: 340 });
@@ -1233,6 +1411,11 @@ Game.prototype.playEnemyLaunchFx = function (ev, b) {
 Game.prototype.playEnemySkillFx = function (ev, b) {
   var plan = ENEMY_FX_PLAN[ev.skill] || { dur: 760 };
   var pts = ev.pts || [], i, added = 0, px, py, selfFx = !!ENEMY_SELF_FX[ev.skill] || !pts.length;
+  // 2026-12-28 WD-180：锁格命中到位——记下每格改变起点，画面在 280ms 内把白格快速变成不可用（荒地）格
+  if (ev.skill === 'suoge' && ev.cells && ev.cells.length) {
+    if (!this.lockTrans) this.lockTrans = {};
+    for (i = 0; i < ev.cells.length; i++) this.lockTrans[(b === 1 ? 1 : 0) + ':' + ev.cells[i]] = this.time;
+  }
   if (selfFx) {
     this.addFx(fxExtras(ev, { k: 'enemyFx', kind: ev.skill, x1: ev.x, y1: ev.y, x2: ev.x, y2: ev.y, dur: plan.dur, flight: 0 }));
   }
@@ -1273,6 +1456,8 @@ Game.prototype.showBossHint = function (ev, b) {
 };
 Game.prototype.showBanner = function (msg, ms) {
   var dur = ms || 1500;
+  // 2026-12-29 WD-181：非波次横幅出现时清掉守关将波次卡片，避免旧卡片残留
+  if (!/^第\s*\d+\s*波/.test(String(msg))) this.waveBoss = null;
   this.banner = msg; this.bannerDur = dur; this.bannerAt = this.time + dur;
 };
 
@@ -1281,18 +1466,21 @@ Game.prototype.showBanner = function (msg, ms) {
 //          → 展示横幅 revealMs → 真正建 Battle 进入战斗。
 Game.prototype.startMatch = function (opts) {
   opts = opts || {};
+  this.syncAdmin();
   var now = this.p.now(), dbg = (this.p.debugOptions ? this.p.debugOptions() : null) || {};
-  var duel = opts.duel || null, st = meta.spendStamina(this.data, now), i;
+  var duel = opts.duel || null, st = (this.admin && this.admin.freeStamina) ? { ok: true } : meta.spendStamina(this.data, now), i;
   if (!st.ok) {
     this.toast(st.error === 'time_rollback' ? '设备时间异常，暂时不能开局' : '体力不够了，每天 0 点自动回满');
     return false;
   }
+  // 道具仅当天有效：跨天后开新局前先清空昨天技能，保证本局装配的是今天空槽
+  meta.ensureSkillsDay(this.data, now);
+  // 每日地图：同日缓存固定（同日升段不跳图），跨天或缓存失效在「后台启用 ∩ 星数解锁」池内轮换
+  var adminMapCfg = this.hasAdminConfig ? adminMod.mapRotationCfg(this.admin) : (this.p.getMapRotationConfig ? this.p.getMapRotationConfig() : null);
+  var mapId = meta.dailyMapForProfile(this.data, now, adminMapCfg, this.admin);
   this.persist();
   var seed = ((Math.floor(now) % 1000000007) * 31 + this.data.plays * 7 + Math.floor((now % 1) * 1000)) >>> 0;
   if (!seed) seed = 1;
-  // 每日地图轮换：按本地日期在后台启用的地图顺序里轮转，0 点后换下一张、相邻两天不同（duel 用好友地图覆盖）
-  var adminMapCfg = this.p.getMapRotationConfig ? this.p.getMapRotationConfig() : null;
-  var mapId = meta.dailyMapId(now, adminMapCfg);
   if (duel) {
     seed = duel.seed;
     mapId = duel.mapId;
@@ -1304,22 +1492,23 @@ Game.prototype.startMatch = function (opts) {
     seed: seed, mapId: mapId, id: String(now) + '-' + this.data.plays,
     minLevel: this.data.minLevel,
     duel: duel, state: 'reveal', readyAt: 0, until: 0,
-    mySkills: meta.skillLoadOf(this.data),
+    mySkills: meta.skillLoadOf(this.data), oppRoster: null,
     oppStars: 0, oppRate: '50.0', oppRank: '', oppRankName: '', oppSkills: null
   };
   if (duel) {
-    // 好友约战：对手是好友分享出来的镜像（同地图、同种子、好友的段位与技能）
-    this.match.oppStars = Math.max(0, Math.min(metaCfg.MAX_STARS, duel.stars));
+    // 好友约战：同地图、同种子，对手使用发起人快照的段位/1级技能/自定义字池兵种
+    this.match.oppStars = Math.max(0, Math.min(metaCfg.MAX_STAR_VALUE, duel.stars));
     this.match.oppRankName = meta.rankLabelFor(this.match.oppStars);
-    this.match.oppRank = meta.rankLabelFor(this.match.oppStars).split(' ')[0];
+    this.match.oppRank = meta.rankOf(this.match.oppStars).name;
     this.match.oppRate = (50 + (seed % 25)) + '.' + (seed % 10);
-    this.match.oppSkills = normalizeSkillLoad(duel.skills, cfg);
-    this.match.readyAt = now + MATCH_MS;   // 约战也先亮一下双方横幅再开打
+    this.match.oppSkills = normalizeSkillLoad(duel.skills, cfg, this.admin);
+    this.match.oppRoster = duel.roster ? { troops: duel.roster.troops.slice(), heroes: duel.roster.heroes.slice() } : null;
+    this.match.readyAt = now + MATCH_MS;
   } else if (myRank.index < metaCfg.META_MATCH.realMinRankIndex || !this.p.findRealMatch) {
     this.setupMirrorOpp();
     this.match.readyAt = now + MATCH_MS;
   } else {
-    // 校尉及以上：进入匹配（5 秒无对手落同图同段位电脑镜像；帮助/公告已明示不是真人）
+    // 校尉及以上进入外部匹配队列，超时或回调空值由本地生成实力相近对手；文案统一「匹配实力相近的对手」
     this.match.state = 'queue';
     this.match.until = now + metaCfg.META_MATCH.waitMs;
     var self = this, token = ++this.matchToken;
@@ -1333,11 +1522,17 @@ Game.prototype.startMatch = function (opts) {
   }
   this.screen = 'match';
   this.overlay = null;
+  this.overlayFrom = null;
+  this.overlayStack = [];
   this.matchAt = this.match.readyAt;
   this.acc = 0;
   this.result = null;
+  this.merchantOffer = null;
+  this.wheelSpin = null;
+  this.drawnSkill = null;
   this.resultShown = false;
   this.fx.length = 0;
+  this.lockTrans = {};
   this.pre = [{}, {}];
   this.poses = [{}, {}];
   this.hintCache = { key: '', val: null };
@@ -1345,47 +1540,76 @@ Game.prototype.startMatch = function (opts) {
   this.selected = null;
   this.farmerMode = false;
   this.skillReplace = null;
+  this.bagSel = null;
+  this.skillBagSlot = null;
+  this.skillViewMode = this.data.skillDrawResult ? 'drawResult' : 'shop';
+  this.merchantOffer = this.data.skillShopOffer || null;
+  this.rosterSel = null;
+  this.rosterHeroSel = null;
   this.toastMsg = null;
   this.banner = null;
   this.bannerDur = 0;
   this.waveHudAt = 0;
   this.bossHint = null;
+  this.waveBoss = null;
   return true;
 };
 
-// 同地图、同段位镜像：星级在同段位区间内按种子取一个，胜率也由种子稳定决定。
+// 本地生成实力相近对手：星级在同段位区间内按种子取一个（>179 星时在玩家星数附近取值，不压回 179）。
 Game.prototype.setupMirrorOpp = function () {
   var m = this.match, myRank = meta.rankOf(this.data), span = metaCfg.STARS_PER_RANK;
-  var oppStars = myRank.minStars + (m.seed % span);
-  if (oppStars > metaCfg.MAX_STARS) oppStars = metaCfg.MAX_STARS;
+  var oppStars;
+  if (this.data.stars > metaCfg.MAX_STARS) oppStars = Math.max(0, this.data.stars - 3 + (m.seed % 7));
+  else oppStars = myRank.minStars + (m.seed % span);
   m.oppStars = oppStars;
   m.oppRankName = meta.rankLabelFor(oppStars);
-  m.oppRank = m.oppRankName.split(' ')[0];
+  m.oppRank = meta.rankOf(oppStars).name;
   m.oppRate = (48 + (m.seed % 25)) + '.' + (m.seed % 10);
-  m.oppSkills = normalizeSkillLoad(m.mySkills, cfg);
+  m.oppSkills = normalizeSkillLoad(m.mySkills, cfg, this.admin);
+  m.oppRoster = null;
 };
-// 真人匹配钩子拿到真实对手数据时的接入点（以后接服务端用）
+// 外部匹配钩子拿到对手数据时的接入点（以后接服务端用）
 Game.prototype.applyRealOpp = function (opp) {
   var m = this.match, stars = typeof opp.stars === 'number' ? opp.stars : this.data.stars;
-  stars = Math.max(0, Math.min(metaCfg.MAX_STARS, Math.floor(stars)));
+  stars = Math.max(0, Math.min(metaCfg.MAX_STAR_VALUE, Math.floor(stars)));
   m.oppStars = stars;
   m.oppRankName = meta.rankLabelFor(stars);
-  m.oppRank = m.oppRankName.split(' ')[0];
+  m.oppRank = meta.rankOf(stars).name;
   m.oppRate = typeof opp.rate === 'string' && opp.rate ? opp.rate : (50 + (m.seed % 20)) + '.0';
-  m.oppSkills = opp.skills ? normalizeSkillLoad(opp.skills, cfg) : normalizeSkillLoad(m.mySkills, cfg);
+  m.oppSkills = opp.skills ? normalizeSkillLoad(opp.skills, cfg, this.admin) : normalizeSkillLoad(m.mySkills, cfg, this.admin);
+  m.oppRoster = opp.roster && opp.roster.heroes ? { troops: (opp.roster.troops || []).slice(), heroes: opp.roster.heroes.slice() } : null;
 };
 
 Game.prototype.beginBattle = function () {
+  this.syncAdmin();
   var m = this.match, dbg = (this.p.debugOptions ? this.p.debugOptions() : null) || {}, i, heroId;
+  // 玩家阵容前置净化（不改存档）：过滤实战未解锁与后台停用项并补足 4 兵种 / 12~15 将
+  var myRoster = sanitizeRosterForBattle(meta.rosterCfg(this.data), this.data, this.admin);
+  var oppRoster;
+  if (m.duel && m.duel.roster && m.duel.roster.heroes) {
+    // 约战：严格使用发起人快照阵容
+    oppRoster = { troops: m.duel.roster.troops.slice(0, 4), heroes: m.duel.roster.heroes.slice(0, 15) };
+  } else if (m.oppRoster && m.oppRoster.heroes && m.oppRoster.heroes.length) {
+    oppRoster = { troops: (m.oppRoster.troops || []).slice(0, 4), heroes: m.oppRoster.heroes.slice(0, 15) };
+    if (oppRoster.troops.length !== 4) oppRoster.troops = meta.defaultRosterFor(m.oppStars, this.admin).troops;
+  } else {
+    oppRoster = meta.defaultRosterFor(m.oppStars, this.admin);
+    // 非约战对手兵种镜像玩家上阵 4 兵种（与对手镜像玩家技能对称，避免对手星级不够带不上兵）
+    oppRoster.troops = myRoster.troops.slice();
+  }
   var enemyWeapons = {}, mine = dbg.auto ? { difficulty: 'normal' } : null;
-  for (i = 0; i < 12; i++) {
-    heroId = cfg.units.HERO_ORDER[i];
+  for (i = 0; i < oppRoster.heroes.length; i++) {
+    heroId = oppRoster.heroes[i];
+    if (!cfg.units.HEROES[heroId]) continue;
     enemyWeapons[heroId] = { d: cfg.units.HEROES[heroId].weapon, q: 'white' };
   }
   this.battle = new Battle(cfg, {
     seed: m.seed, mapId: m.mapId, minLevel: this.data.minLevel,
+    // 2026-12-29 WD-183：后台启用/禁用配置带进对局（武将/兵种/技能/武器/守关将/进攻方兵种）
+    admin: this.admin,
+    roster: [myRoster, oppRoster],
     controllers: [mine, { difficulty: 'normal' }],
-    loadouts: [this.makeLoadout(), { weapons: enemyWeapons, unlocked: null }],
+    loadouts: [this.makeLoadout(myRoster), { weapons: enemyWeapons, unlocked: oppRoster.heroes.slice() }],
     skills: [m.mySkills, m.oppSkills],
     // 天赋树暂不开放（2026-12-20 需求第 9 条）：未开放时开局不带任何存档天赋，避免旧档偷跑
     talents: [cfg.talents.OPEN ? this.data.talents : {}, null]
@@ -1399,6 +1623,7 @@ Game.prototype.beginBattle = function () {
   this.introT = 0;
   this.waveHudAt = this.time + 1400;   // 开局第 1 波名牌也做一次入场脉冲
   this.bossHint = null;
+  this.waveBoss = null;
   this.acc = 0;
   this.data.seenHelp = true;
   this.data.plays++;
@@ -1412,13 +1637,14 @@ Game.prototype.beginBattle = function () {
   if (this.battle.ended) this.finish();
 };
 
-Game.prototype.makeLoadout = function () {
+Game.prototype.makeLoadout = function (myRoster) {
   var weapons = {}, unlocked = [], heroId, inst;
   for (heroId in this.data.equipped) {
     inst = this.data.weapons[this.data.equipped[heroId]];
     if (inst) weapons[heroId] = { d: inst.d, q: inst.q };
   }
-  for (heroId in this.data.heroUnlocked) if (this.data.heroUnlocked[heroId]) unlocked.push(heroId);
+  var pool = (myRoster && myRoster.heroes) || (this.data.roster && this.data.roster.heroes) || [];
+  for (heroId = 0; heroId < pool.length; heroId++) unlocked.push(pool[heroId]);
   return { weapons: weapons, unlocked: unlocked };
 };
 
@@ -1430,7 +1656,24 @@ Game.prototype.finish = function () {
   r.metaReward = meta.settleMatch(this.data, {
     matchId: this.match.id, started: true, win: r.winner === 0, draw: r.winner === -1, tick: r.tick,
     wave: B.wave, heroes: heroes, kills: B.kills, summons: B.summons
-  }, now);
+  }, now, this.admin);
+  this.result = r;
+  r.unlocks = (r.metaReward && r.metaReward.unlocks) || null;
+  var notes = [], uStr = this.unlockText();
+  r.unlocksText = uStr;
+  if (uStr) notes.push('新解锁：' + uStr);
+  if (r.metaReward && r.metaReward.skillCarryOver) notes.push('上局未用的补给机会已保留（最多存 1 次）');
+  if (notes.length) this.toast(notes.join('；'), 3600);
+
+  // D5：上局机会未用则保留旧机会与双仓候选；没有候选仓才预生成商店 3 候选（方便战报商店页直接买）。
+  this.skillReplace = null;
+  this.drawnSkill = null;
+  if (this.data.skillReward && this.data.skillReward.open) {
+    if (!this.data.skillShopOffer && !this.data.skillDrawResult) meta.openSkillShop(this.data, now, this.admin);
+    this.merchantOffer = this.data.skillShopOffer || null;
+  } else this.merchantOffer = null;
+  this.skillViewMode = this.data.skillDrawResult ? 'drawResult' : 'shop';
+
   if (this.match && this.match.duel) {
     var d = this.match.duel, winDuel = r.winner === 0;
     meta.addDuelRecord(this.data, {
@@ -1440,7 +1683,7 @@ Game.prototype.finish = function () {
     this.duelLast = { uid: d.uid, win: winDuel, wave: B.wave };
     this.duelResultPayload = meta.makeDuelResultPayload(d.uid, d.stars, this.match.mapId, this.match.seed, winDuel, B.wave);
   }
-  this.result = r;
+  this.wheelSpin = null;
   this.resultAt = now + 1400;
   this.playSound(r.winner === 0 ? 'win' : 'lose');
   this.drag = null;
@@ -1452,13 +1695,23 @@ Game.prototype.goHome = function () {
   this.persist();
   this.screen = 'home';
   this.overlay = null;
+  this.overlayStack = [];
   this.battle = null;
   this.match = null;
   this.result = null;
+  this.merchantOffer = null;
+  this.wheelSpin = null;
+  this.drawnSkill = null;
   this.duelLast = null;
   this.skillReplace = null;
+  this.bagSel = null;
+  this.skillBagSlot = null;
+  this.overlayFrom = null;
+  this.rosterSel = null;
+  this.rosterHeroSel = null;
   this.talentSel = null;
   this.fx.length = 0;
+  this.lockTrans = {};
   this.drag = null;
   this.selected = null;
   this.farmerMode = false;
@@ -1473,7 +1726,7 @@ Game.prototype.persist = function () {
 // ---------- 查询（给绘制用） ----------
 Game.prototype.staminaInfo = function () { return meta.staminaInfo(this.data, this.p.now()); };
 Game.prototype.rank = function () { return meta.rankOf(this.data); };
-Game.prototype.partners = function (ch) { return require('./hints.js').partnersOf(ch); };
+Game.prototype.partners = function (ch) { return require('./hints.js').partnersOf(ch, this.admin, (this.data.roster && this.data.roster.heroes) || null); };
 Game.prototype.weaponList = function () {
   var out = [], id, inst, equipped = {}, heroId;
   for (heroId in this.data.equipped) equipped[this.data.equipped[heroId]] = heroId;
@@ -1532,8 +1785,127 @@ Game.prototype.myRankRow = function (tab) {
   return null;
 };
 Game.prototype.salaryInfo = function () { return meta.salaryInfo(this.data, this.p.now()); };
-Game.prototype.skillState = function () { return meta.skillState(this.data, this.p.now()); };
+Game.prototype.skillState = function () { return meta.skillState(this.data, this.p.now(), this.admin); };
+Game.prototype.staminaAdInfo = function () { return meta.staminaAdInfo(this.data, this.p.now()); };
+Game.prototype.signinInfo = function () { return meta.signinInfo(this.data, this.p.now()); };
+// 生效解锁星数（后台 unlockOverrides 覆盖优先于默认表），供阵容/解锁总表显示「后台调整」门槛
+Game.prototype.unlockStarsAt = function (group, id) {
+  var o = adminMod.unlockStarsFor(this.admin, group, id, null);
+  return o !== undefined ? o : meta.unlockAt(group, id);
+};
 Game.prototype.oppRankName = function () { return this.match && this.match.oppRankName ? this.match.oppRankName : meta.rankLabelFor(this.data.stars); };
+// 2026-12-29 WD-185：战报「新解锁」一行文字（给绘制层用；没解锁就返回空串）
+Game.prototype.unlockText = function () {
+  var u = this.result && this.result.unlocks;
+  if (!u) return '';
+  var parts = [], i, name;
+  for (i = 0; i < u.heroes.length; i++) {
+    name = cfg.units.HEROES[u.heroes[i]];
+    parts.push(name ? name.name : u.heroes[i]);
+  }
+  for (i = 0; i < u.skills.length; i++) {
+    var d = cfg.skills.ACTIVE[u.skills[i]] || cfg.skills.PASSIVE[u.skills[i]];
+    parts.push(d ? d.name : u.skills[i]);
+  }
+  for (i = 0; i < u.troops.length; i++) {
+    var t = cfg.units.TROOPS[u.troops[i]];
+    parts.push(t ? t.name : u.troops[i]);
+  }
+  for (i = 0; i < u.maps.length; i++) {
+    var mp = cfg.MAPS[u.maps[i]];
+    parts.push(mp ? mp.name : u.maps[i]);
+  }
+  return parts.join('、');
+};
+// 2026-12-29 WD-185：阵容页数据（兵种上阵 4 / 武将池 12..15，含每项解锁星数与上阵状态；给绘制层用）。
+Game.prototype.rosterState = function () {
+  var d = this.data, pool = (d.roster && d.roster.heroes) || [], troops = (d.roster && d.roster.troops) || [];
+  var out = { troops: troops.slice(), pool: pool.slice(), troopSel: this.rosterSel, heroSel: this.rosterHeroSel,
+    shardsHave: d.heroShard || 0, allTroops: [], allHeroes: [] }, i, id, t, at, shardCost, locked;
+  for (i = 0; i < cfg.units.TROOP_ORDER.length; i++) {
+    id = cfg.units.TROOP_ORDER[i];
+    t = cfg.units.TROOPS[id];
+    at = this.unlockStarsAt('troops', id);
+    locked = !meta.canUseTroop(d, id, this.admin);
+    out.allTroops.push({
+      id: id, name: t ? t.name : id, at: at,
+      atOverride: adminMod.unlockStarsFor(this.admin, 'troops', id, null) !== undefined,
+      locked: locked, on: troops.indexOf(id) >= 0,
+      adminOff: !adminMod.troopOn(this.admin, id)
+    });
+  }
+  for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
+    id = cfg.units.HERO_ORDER[i];
+    t = cfg.units.HEROES[id];
+    at = this.unlockStarsAt('heroes', id);
+    locked = !meta.canUseHero(d, id, this.admin);
+    shardCost = meta.shardCostAt(id);
+    out.allHeroes.push({
+      id: id, name: t ? t.name : id, at: at,
+      atOverride: adminMod.unlockStarsFor(this.admin, 'heroes', id, null) !== undefined,
+      locked: locked, on: pool.indexOf(id) >= 0,
+      codex: !!d.heroUnlocked[id], shardCost: shardCost,
+      canShardUnlock: locked && shardCost > 0 && (d.heroShard || 0) >= shardCost,
+      shardUnlockable: shardCost > 0,
+      adminOff: !adminMod.heroOn(this.admin, id)
+    });
+  }
+  return out;
+};
+// 阵容页操作：选兵种槽位 / 兵种换上 / 武将入池或替换。
+Game.prototype.doRosterTroop = function (type) {
+  var st = this.rosterState(), i, id;
+  if (this.rosterSel === null || this.rosterSel === undefined) { this.toast('先点一个要替换的上阵兵种槽位', 1500); return; }
+  var cur = st.troops[this.rosterSel];
+  if (!cur) { this.toast('这个槽位没有兵种，点兵种列表加入', 1400); return; }
+  if (cur === type) { this.rosterSel = null; this.toast('已取消选择', 1200); return; }
+  var next = st.troops.slice();
+  next[this.rosterSel] = type;
+  var r = meta.setRosterTroops(this.data, next);
+  this.rosterSel = null;
+  if (!r.ok) { this.toast(this.rosterErrText(r.error), 1500); return; }
+  this.toast('上阵兵种换成「' + (cfg.units.TROOPS[type] ? cfg.units.TROOPS[type].name : type) + '」', 1600);
+  this.persist();
+};
+Game.prototype.doRosterHero = function (id) {
+  var d = this.data, pool = (d.roster && d.roster.heroes) || [], r, hid = String(id);
+  if (!cfg.units.HEROES[hid]) return;
+  if (!meta.canUseHero(d, hid, this.admin)) {
+    var sc = meta.shardCostAt(hid);
+    this.toast('「' + cfg.units.HEROES[hid].name + '」需 ' + this.unlockStarsAt('heroes', hid) + ' 星解锁' +
+      (sc > 0 ? '，或 ' + sc + ' 武将碎片兑换（当前 ' + (d.heroShard || 0) + '）' : ''), 2000);
+    return;
+  }
+  if (pool.indexOf(hid) >= 0) {
+    this.rosterHeroSel = (this.rosterHeroSel === hid) ? null : hid;
+    this.toast(this.rosterHeroSel ? '已选中字池「' + cfg.units.HEROES[hid].name + '」：点候补将替换，或点「撤出字池」' : '已取消选择', 1600);
+    return;
+  }
+  if (this.rosterHeroSel) {
+    var oldId = this.rosterHeroSel, oldName = cfg.units.HEROES[oldId] ? cfg.units.HEROES[oldId].name : oldId;
+    r = meta.rosterReplaceHero(this.data, oldId, hid, this.admin);
+    this.rosterHeroSel = null;
+    if (!r.ok) { this.toast(this.rosterErrText(r.error), 1600); return; }
+    this.toast('「' + cfg.units.HEROES[hid].name + '」替换「' + oldName + '」入字池', 1700);
+    this.persist();
+    return;
+  }
+  if (pool.length >= meta.limits.rosterHeroesMax) { this.toast('字池已满（' + meta.limits.rosterHeroesMax + '）：先点一个池内武将再点它替换', 1900); return; }
+  r = meta.rosterAddHero(this.data, hid, this.admin);
+  if (!r.ok) { this.toast(this.rosterErrText(r.error), 1500); return; }
+  this.toast('「' + cfg.units.HEROES[hid].name + '」已加入字池（现 ' + this.data.roster.heroes.length + ' 人）', 1600);
+  this.persist();
+};
+Game.prototype.rosterErrText = function (err) {
+  if (err === 'locked_troop') return '这个兵种还没解锁（或当前星数不达标）';
+  if (err === 'locked_hero') return '这个武将还没解锁实战资格';
+  if (err === 'pool_full') return '字池已满（15）：先选中池内将替换，或撤出到候补';
+  if (err === 'min_pool') return '字池最少保留 12 人，不能再撤出到候补';
+  if (err === 'not_in_pool') return '这个武将不在字池里';
+  if (err === 'already_in_pool') return '这个武将已经在字池里了';
+  if (err === 'bad_count') return '上阵兵种必须正好 4 种';
+  return '阵容调整失败';
+};
 Game.prototype.duelRecords = function () { return this.data.duels || []; };
 Game.prototype.myRate = function () {
   var plays = this.data.plays, wins = this.data.wins;
@@ -1543,66 +1915,167 @@ Game.prototype.myRate = function () {
 
 Game.prototype.mySkillInfo = function (id) { return meta.skillInfo(id, 1); };
 Game.prototype.skillName = function (id) { var s = meta.skillInfo(id, 1); return s ? s.name : id; };
-Game.prototype.applySkillDraw = function (r) {
-  if (!r || !r.ok) { this.toast(this.drawErrText(r && r.error), 1600); return; }
+Game.prototype.applySkillOffer = function (r, msg) {
+  if (!r || !r.ok) { this.toast(this.drawErrText(r && r.error), 1600); return false; }
   this.skillReplace = null;
+  this.merchantOffer = this.data.skillShopOffer || null;
+  if (msg) this.toast(msg, 1800);
   this.playSound('coin');
-  this.toast('抽到 3 个技能，选 1 个装上线', 1600);
   this.persist();
+  return true;
 };
 Game.prototype.drawErrText = function (err) {
-  if (err === 'coins') return '刀币不够（抽一次 ' + cfg.skills.DRAW.cost + ' 刀币）';
-  if (err === 'offer_pending') return '先选完这次抽到的技能';
-  if (err === 'no_draw') return '没有待用的抽奖次数了（每打完一局 +1）';
-  if (err === 'share_limit') return '今天分享抽奖次数用完了';
-  if (err === 'ad_limit') return '今天看广告抽奖次数用完了';
-  if (err === 'time_rollback') return '设备时间异常，暂时不能抽奖';
-  return '现在不能抽奖';
+  if (err === 'coins') return '刀币不够，买不了这张（可看看有没有「看广告免费」名额）';
+  if (err === 'no_reward') return '本次补给机会已用完，下一局结算再获得 1 次';
+  if (err === 'offer_pending') return '已有待处理的候选，请先确认或取消';
+  if (err === 'draw_pending') return '已有一张待确认的抽中技能，请先装备或「取消不替换」';
+  if (err === 'already_owned') return '这个技能今天已经获得过了（技能固定 1 级，当日不重复）';
+  if (err === 'no_offer') return '现在没有待处理的商店或抽中候选';
+  if (err === 'no_ad_free') return '这个技能没有广告免费名额';
+  if (err === 'pool_empty') return '当前段位已解锁的技能都进今日背包了，没有新技能可抽';
+  if (err === 'bad_slot') return '这个槽位无效';
+  if (err === 'wrong_slot_type') return '主动技能只能放主动槽，被动技能只能放被动槽';
+  if (err === 'not_in_bag') return '这个技能不在今日背包里';
+  if (err === 'slot_empty') return '这个槽位已经是空的';
+  if (err === 'slots_full') return '槽位已满，请选择要替换的槽位';
+  if (err === 'not_picked') return '只能确认转盘中奖的那一张';
+  if (err === 'time_rollback') return '设备时间异常，暂时不能操作';
+  if (err === 'ad_limit') return '今日广告次数已用完，明天再来';
+  if (err === 'stamina_full') return '体力已达暂存上限 30，先打几局再来';
+  if (err === 'min_pool') return '字池最少保留 12 人，不能再撤出';
+  if (err === 'shards') return '武将碎片不够（每日签到有机会抽到碎片）';
+  if (err === 'already_unlocked') return '这位武将已经解锁实战资格了';
+  if (err === 'shard_not_supported') return '这位武将不支持碎片兑换';
+  if (err === 'already_claimed') return '今天已经签到过了';
+  return '现在不能执行这个操作';
 };
-Game.prototype.doSkillDraw = function (id) {
-  var now = this.p.now(), r, self = this;
-  var source = id === 'skillDrawFree' ? 'free' : id === 'skillDrawCoin' ? 'coin' : id === 'skillDrawShare' ? 'share' : 'ad';
-  if (this.data.skillOffer) { this.toast('先选完这次抽到的技能', 1400); return; }
-  if (source === 'share') {
-    if (meta.skillState(this.data, now).shareLeft <= 0) { this.toast('今天分享抽奖次数用完了', 1500); return; }
-    if (!this.p.share || !this.p.share('赵云与阿斗：今天又守住了阿斗，分享给你')) { this.toast('分享未完成', 1500); return; }
-    r = meta.drawSkill(this.data, 'share', now);
-  } else if (source === 'ad') {
-    if (!this.p || !this.p.adReady) { this.toast('原型未接真实广告，广告抽奖暂未开放', 1500); return; }
-    if (meta.skillState(this.data, now).adLeft <= 0) { this.toast('今天看广告抽奖次数用完了', 1500); return; }
-    if (this.p.showAd) {
-      this.p.showAd(function (ok) {
-        if (!ok) { self.toast('广告没看完，这次不算', 1500); return; }
-        self.applySkillDraw(meta.drawSkill(self.data, 'ad', self.p.now()));
-      });
-      return;
-    }
-    r = meta.drawSkill(this.data, 'ad', now);
-  } else {
-    r = meta.drawSkill(this.data, source, now);
-  }
-  this.applySkillDraw(r);
-};
-Game.prototype.doSkillChoose = function (idx) {
-  var now = this.p.now(), st = meta.skillState(this.data, now), r;
-  if (!st.offer) { this.toast('现在没有待选的技能', 1400); return; }
-  r = meta.chooseSkill(this.data, idx, null, now);
-  if (!r.ok) {
-    if (r.error === 'slots_full') {
-      this.skillReplace = { idx: idx, id: st.offer.ids[idx], type: r.need };
-      this.toast((r.need === 'active' ? '主动' : '被动') + '技能槽满了，点一个要替换的技能', 1800);
-      return;
-    }
-    if (r.error === 'skill_max') { this.toast('这个技能已经满级了，换一个候选吧', 1600); return; }
-    this.toast(this.drawErrText(r.error), 1500);
+// 转盘抽奖（D5）：必须先看完广告（白名单免播）→ 只写抽中结果仓 → 转真实候选扇区 → 玩家确认装槽或「取消不替换」。
+// 不提前自动装槽；取消购买/关界面保留机会；未看完广告不扣机会也不洗结果。
+Game.prototype.doPostDraw = function () {
+  var now = this.p.now(), af = this.adFree(), self = this;
+  var pre = meta.canStartDraw(this.data, now, this.admin);
+  if (!pre.ok) {
+    if (pre.error === 'draw_pending') {
+      this.skillViewMode = 'drawResult';
+      this.toast(this.drawErrText('draw_pending'), 2200);
+    } else this.toast(this.drawErrText(pre.error), 2000);
     return;
   }
+  if (!af && (!this.p || !this.p.adReady || !this.p.showAd)) {
+    this.toast('广告暂未接入：抽奖需看完一段广告；可在商店页直接购买', 2200);
+    return;
+  }
+  var grant = function () {
+    var rr = meta.startDrawSkill(self.data, self.p.now(), self.admin);
+    if (!rr.ok) { self.toast(self.drawErrText(rr.error), 1800); return; }
+    self.skillViewMode = 'drawResult';
+    self.skillReplace = null;
+    self.drawnSkill = null;
+    var ids = rr.offer.ids, pick = rr.offer.pick;
+    self.wheelSpin = {
+      startAt: self.time, spinMs: 2200, holdMs: 1400,
+      ids: ids, pick: pick, id: ids[pick],
+      label: '抽中「' + self.skillName(ids[pick]) + '」· 待你确认'
+    };
+    self.persist();
+  };
+  if (af) { grant(); return; }
+  this.p.showAd(function (ok) {
+    if (!ok) { self.toast('广告没看完：本次机会保留，未抽卡', 2000); return; }
+    grant();
+  });
+};
+Game.prototype.doPostShop = function () {
+  var now = this.p.now(), r = meta.openSkillShop(this.data, now, this.admin);
+  this.skillViewMode = 'shop';
+  if (!r.ok) { this.toast(this.drawErrText(r.error), 1600); return; }
+  this.merchantOffer = this.data.skillShopOffer || null;
   this.skillReplace = null;
-  if (r.action === 'levelup') this.toast('「' + this.skillName(r.id) + '」升到 ' + r.level + ' 级', 1600);
-  else if (r.action === 'replaced') this.toast('已用「' + this.skillName(r.id) + '」替换「' + this.skillName(r.replaced) + '」', 1800);
-  else this.toast('已装备「' + this.skillName(r.id) + '」', 1600);
+  this.persist();
+};
+// 看广告免费名额：广告成功（或白名单）后带着 freeByAd 凭证进 chooseSkill 事务；满槽选槽阶段取消不核销免费名额。
+Game.prototype.doShopAdFree = function (idx) {
+  var now = this.p.now(), st = meta.skillState(this.data, now), af = this.adFree(), self = this;
+  if (!st.reward.open || !st.shopOffer || st.shopOffer.adFree !== idx) { this.toast(this.drawErrText('no_ad_free'), 1600); return; }
+  if (!af && (!this.p || !this.p.adReady || !this.p.showAd)) { this.toast('广告暂未接入，暂时不能免费拿', 1800); return; }
+  if (af) { this.doSkillChoose(idx, false, true); return; }
+  this.p.showAd(function (ok) {
+    if (!ok) { self.toast('广告没看完，本次机会保留（未扣免费名额）', 1800); return; }
+    self.doSkillChoose(idx, false, true);
+  });
+};
+// 商店购买 / 抽中确认：空槽一触成交；满槽进入选槽预览（不扣币、不核销广告免费名额，取消可保留机会）。
+Game.prototype.doSkillChoose = function (idx, fromDraw, freeByAd) {
+  var now = this.p.now(), st = meta.skillState(this.data, now), r;
+  var source = fromDraw ? 'draw' : 'shop';
+  var offer = source === 'draw' ? st.drawResult : st.shopOffer;
+  if (!offer) { this.toast(this.drawErrText('no_offer'), 1500); return; }
+  if (!st.reward.open) { this.toast(this.drawErrText('no_reward'), 1600); return; }
+  r = meta.chooseSkill(this.data, idx, null, now, { source: source, freeByAd: !!freeByAd });
+  if (!r.ok) {
+    if (r.error === 'slots_full') {
+      var id = offer.ids[idx], type = cfg.skills.typeOf(id);
+      this.skillReplace = { source: source, idx: idx, id: id, type: type, freeByAd: !!freeByAd };
+      this.merchantOffer = this.data.skillShopOffer || null;
+      this.toast('槽位已满：点下方金色高亮的' + (type === 'active' ? '主动' : '被动') + '槽完成替换（未扣刀币）', 2800);
+      return;
+    }
+    this.toast(this.drawErrText(r.error), 1900);
+    return;
+  }
+  this.afterSkillDeal(r);
+};
+// 满槽选槽预览中点指定槽成交（两仓与机会在同一事务里清掉）
+Game.prototype.doSkillReplaceSlot = function (type, slotIdx) {
+  if (!this.skillReplace) return;
+  var sr = this.skillReplace;
+  if (sr.type !== type) { this.toast('主动技能只能替换主动槽，被动技能只能替换被动槽', 1800); return; }
+  var r = meta.chooseSkill(this.data, sr.idx, slotIdx, this.p.now(), { source: sr.source, freeByAd: sr.freeByAd });
+  if (!r.ok) { this.toast(this.drawErrText(r.error), 1800); return; }
+  this.afterSkillDeal(r);
+};
+Game.prototype.afterSkillDeal = function (r) {
+  this.skillReplace = null;
+  this.merchantOffer = null;
+  this.skillViewMode = 'shop';
+  var msg;
+  if (r.action === 'replaced' && r.replaced) msg = '已用「' + this.skillName(r.id) + '」替换「' + this.skillName(r.replaced) + '」';
+  else msg = '已装备「' + this.skillName(r.id) + '」';
+  if (r.freeByAd) msg += '（看广告免费）';
+  else if (r.paid > 0) msg += '（花 ' + r.paid + ' 刀币）';
+  this.toast(msg, 2300);
   this.playSound('hero');
   this.persist();
+};
+// 背包技能装入指定槽（若该技能已在其他同类型槽则两槽对调）
+Game.prototype.tryEquipBagToSlot = function (bagId, type, slotIdx) {
+  var r = meta.equipBagSkill(this.data, bagId, type, slotIdx, this.p.now());
+  if (!r.ok) { this.toast(this.drawErrText(r.error), 1800); return false; }
+  var nm = this.skillName(bagId), msg;
+  if (r.action === 'swapped') msg = '已对调「' + nm + '」与槽位技能';
+  else if (r.action === 'replaced') msg = '已换上「' + nm + '」（换下「' + this.skillName(r.replaced) + '」，仍在背包）';
+  else msg = '已上阵「' + nm + '」';
+  this.bagSel = null;
+  this.skillBagSlot = { type: type, index: slotIdx };
+  this.toast(msg, 1900);
+  this.persist();
+  return true;
+};
+Game.prototype.doStaminaVideo = function () {
+  var now = this.p.now(), info = meta.staminaAdInfo(this.data, now), af = this.adFree(), self = this;
+  if (!info.canClaim) { this.toast(this.drawErrText(info.error), 2000); return; }
+  if (!af && (!this.p || !this.p.adReady || !this.p.showAd)) { this.toast('广告暂未接入：不扣次数也不直接补体力', 2000); return; }
+  var grant = function () {
+    var r = meta.claimStaminaAd(self.data, self.p.now());
+    if (!r.ok) { self.toast(self.drawErrText(r.error), 1800); return; }
+    self.persist();
+    self.toast('体力 +' + r.add + '（今日广告补体力 ' + r.count + '/' + r.max + '）', 1800);
+  };
+  if (af) { grant(); return; }
+  this.p.showAd(function (ok) {
+    if (!ok) { self.toast('广告没看完：不补体力也不扣次数', 1800); return; }
+    grant();
+  });
 };
 
 // ---------- 触屏 ----------
@@ -1641,6 +2114,15 @@ Game.prototype.touchStart = function (pt) {
     return;
   }
   if (this.screen !== 'battle' || this.overlay === 'pause' || this.overlay === 'result' || this.overlay === 'help') return;
+  // 2026-12-29 WD-182（用户要求）：提示区域（波次大卡片 / 守关将提示卡 / 波次横幅）显示期间，
+  // 点击任意地方就提前关闭；这一下只用于关闭，不穿透去选兵/放兵。
+  if ((this.waveBoss && this.time < this.waveBoss.until) ||
+      (this.bossHint && this.time < this.bossHint.until) ||
+      (this.banner && this.time < this.bannerAt)) {
+    this.banner = null; this.bannerAt = 0; this.bannerDur = 0;
+    this.waveBoss = null; this.bossHint = null;
+    return;
+  }
   var L = this.L, bt = this.battle, B = bt.boards[0], i, c;
   if (!bt || bt.ended) return;
   this.pickupTap = false;
@@ -1771,8 +2253,8 @@ Game.prototype.dropWeaponOnHero = function (md, x, y) {
     }
   } else {
     var hid = targetId;
-    if (!this.data.heroUnlocked[hid]) {
-      this.toast('这位武将尚未解锁');
+    if (!meta.canUseHero(this.data, hid, this.admin)) {
+      this.toast('这位武将尚未解锁实战资格');
       return;
     }
     if (!cfg.units.heroAcceptsWeapon(hid, st.d)) {
@@ -1842,6 +2324,31 @@ Game.prototype.reasonText = function (reason) {
 
 // ---------- 按钮 ----------
 // 弹窗背景板点击关闭：所有弹窗（暂停/战报/营帐/说明/约战/新武器/详情/头像选择）统一走这里。
+Game.prototype.openOverlay = function (name) {
+  if (!this.overlayStack) this.overlayStack = [];
+  this.overlayStack.push({ screen: this.screen, overlay: this.overlay || null });
+  this.overlayFrom = this.overlay || null;
+  this.overlay = name;
+};
+Game.prototype.closeSubOverlay = function () {
+  if (!this.overlayStack) this.overlayStack = [];
+  var top = null;
+  while (this.overlayStack.length) {
+    var e = this.overlayStack.pop();
+    if (e && e.screen === this.screen) { top = e; break; }
+  }
+  var back = top ? top.overlay : null;
+  this.overlayFrom = null;
+  for (var k = this.overlayStack.length - 1; k >= 0; k--) {
+    if (this.overlayStack[k] && this.overlayStack[k].screen === this.screen) {
+      this.overlayFrom = this.overlayStack[k].overlay || null;
+      break;
+    }
+  }
+  if (back === 'result' && !this.result) back = null;
+  this.overlay = back;
+  if (!this.overlay) { this.overlayStack = []; this.overlayFrom = null; }
+};
 Game.prototype.dismissOverlay = function () {
   var o = this.overlay, now = this.p.now();
   if (!o) return;
@@ -1853,10 +2360,16 @@ Game.prototype.dismissOverlay = function () {
   else if (o === 'camp') { this.overlay = null; }
   else if (o === 'duelInvite') { this.duelInvite = null; this.overlay = null; }
   else if (o === 'newWeapons') { this.data.newWeapons = []; this.overlay = null; this.persist(); }
-  else if (o === 'detail' || o === 'heroDetail' || o === 'avatarPick' || o === 'unitInfo') { this.overlay = null; }
-  else if (o === 'result') { this.goHome(); }
+  else if (o === 'roster' || o === 'signin' || o === 'unlocksBook') {
+    this.closeSubOverlay(); this.rosterSel = null; this.rosterHeroSel = null;
+  }
+  else if (o === 'heroDetail') { this.closeSubOverlay(); }
+  else if (o === 'detail' || o === 'avatarPick' || o === 'unitInfo') { this.overlay = null; this.overlayFrom = null; this.overlayStack = []; }
+  else if (o === 'result') { this.goHome(); }   // 退出战报保留未用的技能补给机会（在 data 里持久化）
   else if (o === 'intro') { this.overlay = null; this.introT = 0; }
-  else this.overlay = null;
+  else if (this.overlayFrom) { this.closeSubOverlay(); }
+  else { this.overlay = null; this.overlayStack = []; }
+  if (o !== 'result') this.skillReplace = null;   // 关闭弹窗绝不成交选槽预览（保留机会）
 };
 Game.prototype.tap = function (x, y) {
   var bs = this.buttons, i, b, start;
@@ -1885,44 +2398,190 @@ Game.prototype.tap = function (x, y) {
 
 Game.prototype.action = function (id, b, x, y) {
   var now = this.p.now(), r, i;
+  if (id === 'wheelSkip') { this.wheelSpin = null; return; }
   if (id === 'start' || id === 'restart') {
     if (this.result) this.goHome();
     this.startMatch();
   } else if (id === 'skills') {
-    // 从战报或首页进入技能页
+    // 进入技能页：保留持久机会与双仓候选，默认定位到「待确认抽中结果」或商店页
     if (this.screen === 'battle') { this.screen = 'skills'; this.overlay = null; this.battle = null; this.result = null; this.duelLast = null; }
-    else this.screen = 'skills';
+    else { this.screen = 'skills'; this.overlay = null; }
+    this.overlayFrom = null;
+    this.overlayStack = [];
     this.skillReplace = null;
+    this.bagSel = null;
+    this.skillBagSlot = null;
+    this.bagPage = 0;
+    this.skillViewMode = this.data.skillDrawResult ? 'drawResult' : 'shop';
+    if (this.data.skillReward && this.data.skillReward.open && !this.data.skillShopOffer) {
+      meta.openSkillShop(this.data, now, this.admin);
+    }
+    this.merchantOffer = this.data.skillShopOffer || null;
+    this.persist();
   } else if (id === 'skillClose') {
-    this.screen = 'home'; this.overlay = null; this.skillReplace = null;
-  } else if (id === 'skillDrawFree' || id === 'skillDrawCoin' || id === 'skillDrawShare' || id === 'skillDrawAd') {
-    this.doSkillDraw(id);
-  } else if (id.indexOf('skillChoose:') === 0) {
-    this.doSkillChoose(+id.slice(12));
-  } else if (id.indexOf('skillReplace:') === 0) {
-    if (!this.skillReplace) return;
-    var slot = +id.slice(13);
-    r = meta.chooseSkill(this.data, this.skillReplace.idx, slot, now);
-    if (!r.ok) { this.toast('这个槽位不能替换'); return; }
+    this.skillReplace = null; this.bagSel = null; this.skillBagSlot = null;
+    var hadOpen = !!(this.data.skillReward && this.data.skillReward.open);
+    this.screen = 'home'; this.overlay = null; this.overlayFrom = null; this.overlayStack = [];
+    if (hadOpen) this.toast('本次补给机会已保留，可随时进技能页继续使用', 2000);
+  } else if (id === 'skillTabShop') {
+    this.skillViewMode = 'shop'; this.skillReplace = null;
+    if (this.data.skillReward && this.data.skillReward.open && !this.data.skillShopOffer) {
+      meta.openSkillShop(this.data, now, this.admin);
+    }
+    this.merchantOffer = this.data.skillShopOffer || null;
+    this.persist();
+  } else if (id === 'skillTabDraw') {
+    this.skillViewMode = this.data.skillDrawResult ? 'drawResult' : 'draw';
     this.skillReplace = null;
-    this.toast('已换上「' + this.skillName(r.id) + '」', 1600);
+  } else if (id === 'roster') {
+    this.openOverlay('roster');
+    this.rosterSel = null; this.rosterHeroSel = null;
+  } else if (id === 'closeRoster') {
+    this.closeSubOverlay(); this.rosterSel = null; this.rosterHeroSel = null;
+  } else if (id === 'rosterRemoveHero') {
+    var rmId = this.rosterHeroSel;
+    if (!rmId) { this.toast('先点一个池内（金框）武将其选中，再点撤出', 1700); return; }
+    r = meta.rosterRemoveHero(this.data, rmId);
+    if (!r.ok) { this.toast(this.rosterErrText(r.error), 1700); return; }
+    this.rosterHeroSel = null;
+    this.toast('已将「' + cfg.units.HEROES[rmId].name + '」撤出到候补（现字池 ' + this.data.roster.heroes.length + ' 人）', 1800);
+    this.persist();
+  } else if (id === 'rosterRecommend') {
+    r = meta.applyRecommendedRoster(this.data, this.admin);
+    this.rosterHeroSel = null;
+    if (!r.ok) { this.toast('推荐阵容暂不可用', 1500); return; }
+    this.toast('已采用推荐字池（' + r.heroes.length + ' 人），兵种保持你的选择', 1800);
+    this.persist();
+  } else if (id === 'unlocksBook') {
+    this.openOverlay('unlocksBook');
+  } else if (id === 'closeUnlocks') {
+    this.closeSubOverlay();
+  } else if (id.indexOf('unlockTab:') === 0) {
+    var ut = id.slice(11);
+    if (ut === 'heroes' || ut === 'troops' || ut === 'skills' || ut === 'maps') this.unlockTab = ut;
+  } else if (id === 'signin') {
+    this.openOverlay('signin');
+  } else if (id === 'closeSignin') {
+    this.closeSubOverlay();
+  } else if (id === 'signinClaim') {
+    r = meta.claimSignin(this.data, now);
+    if (!r.ok) { this.toast(this.drawErrText(r.error), 1800); return; }
+    var sgMsg = '签到成功：体力 +' + r.stamina + (r.stamina < r.staminaRequested ? '（暂存已满 30）' : '') + '，刀币 +' + r.coins;
+    if (r.shards > 0) sgMsg += '，武将碎片 +' + r.shards;
+    if (r.pity) sgMsg += '（保底触发）';
+    if (r.milestoneWeapon) sgMsg += '；累计满 ' + metaCfg.SIGNIN.milestoneEvery + ' 天赠蓝武「' + r.milestoneWeapon.name + '」';
+    this.toast(sgMsg, 3400);
+    this.playSound('coin');
+    this.persist();
+  } else if (id === 'signinDouble') {
+    var sgInfo = meta.signinInfo(this.data, now), afSg = this.adFree(), selfSg = this;
+    if (!sgInfo.doubleAvailable) { this.toast(sgInfo.claimed ? '今日双倍奖励已领过（每天限 1 次）' : '请先完成今日签到再双倍领取', 1900); return; }
+    if (!afSg && (!this.p || !this.p.adReady || !this.p.showAd)) { this.toast('广告暂未接入，暂不能双倍领取', 1800); return; }
+    var grantDouble = function () {
+      var rd = meta.claimSigninDouble(selfSg.data, selfSg.p.now());
+      if (!rd.ok) { selfSg.toast(rd.error === 'already_doubled' ? '今日已双倍领过' : '暂时不能双倍领取', 1700); return; }
+      selfSg.persist();
+      selfSg.toast('今日奖励已双倍：刀币 +' + rd.coins + (rd.shards ? '，武将碎片 +' + rd.shards : '') + (rd.stamina ? '，体力 +' + rd.stamina : ''), 2600);
+      selfSg.playSound('coin');
+    };
+    if (afSg) grantDouble();
+    else this.p.showAd(function (ok) {
+      if (!ok) { selfSg.toast('广告没看完，双倍未领取（基础奖励已到手）', 1900); return; }
+      grantDouble();
+    });
+  } else if (id.indexOf('shardUnlockHero:') === 0) {
+    var shId = id.slice(16);
+    r = meta.unlockHeroWithShards(this.data, shId, now);
+    if (!r.ok) {
+      if (r.error === 'shards') this.toast('武将碎片不够：需要 ' + r.need + ' 个，当前 ' + r.have + ' 个（签到可抽）', 2200);
+      else this.toast(this.drawErrText(r.error), 1800);
+      return;
+    }
+    this.toast('碎片兑换成功！已解锁「' + cfg.units.HEROES[shId].name + '」实战资格（可在阵容页换入字池）', 2600);
     this.playSound('hero');
     this.persist();
+  } else if (id.indexOf('rosterSlot:') === 0) {
+    var rk = +id.slice(11);
+    this.rosterSel = (this.rosterSel === rk) ? null : rk;
+  } else if (id.indexOf('rosterTroop:') === 0) {
+    this.doRosterTroop(id.slice(12));
+  } else if (id.indexOf('rosterHero:') === 0) {
+    this.doRosterHero(id.slice(11));
+  } else if (id === 'rosterAddHero') {
+    var ah = meta.rosterAddHero(this.data, this.metaHero || '', this.admin);
+    if (!ah.ok) { this.toast(this.rosterErrText(ah.error), 1500); return; }
+    this.toast('「' + (cfg.units.HEROES[this.metaHero] ? cfg.units.HEROES[this.metaHero].name : '') + '」已加入字池', 1600);
+    this.persist();
+  } else if (id === 'postDraw') {
+    this.doPostDraw();
+  } else if (id === 'postShop') {
+    this.doPostShop();
+  } else if (id.indexOf('skillAdFree:') === 0) {
+    this.doShopAdFree(+id.slice(12));
+  } else if (id.indexOf('skillBuy:') === 0) {
+    this.doSkillChoose(+id.slice(9), false, false);
+  } else if (id.indexOf('skillChoose:') === 0) {
+    this.doSkillChoose(+id.slice(12), this.skillViewMode === 'drawResult', false);
+  } else if (id === 'skillDrawConfirm') {
+    if (this.data.skillDrawResult) this.doSkillChoose(this.data.skillDrawResult.pick, true, false);
+    else this.toast(this.drawErrText('no_offer'), 1500);
+  } else if (id.indexOf('skillSlotTap:') === 0) {
+    var stParts = id.slice(13).split(':'), stType = stParts[0], stIdx = +stParts[1];
+    if (this.skillReplace) { this.doSkillReplaceSlot(stType, stIdx); }
+    else if (this.bagSel) { this.tryEquipBagToSlot(this.bagSel, stType, stIdx); }
+    else {
+      var sameSel = this.skillBagSlot && this.skillBagSlot.type === stType && this.skillBagSlot.index === stIdx;
+      this.skillBagSlot = sameSel ? null : { type: stType, index: stIdx };
+      if (this.skillBagSlot) this.toast('已选中槽位：再点下方背包里的' + (stType === 'active' ? '主动' : '被动') + '技能即可装入/对调', 2000);
+    }
+  } else if (id.indexOf('bagSkill:') === 0) {
+    var bsId = id.slice(9), bsType = cfg.skills.typeOf(bsId);
+    if (!bsType) return;
+    if (this.skillBagSlot && this.skillBagSlot.type === bsType) {
+      this.tryEquipBagToSlot(bsId, bsType, this.skillBagSlot.index);
+      return;
+    }
+    this.bagSel = (this.bagSel === bsId) ? null : bsId;
+    if (this.bagSel) this.toast('已选背包「' + this.skillName(bsId) + '」：再点上方' + (bsType === 'active' ? '主动' : '被动') + '槽装入或对调', 2000);
+  } else if (id === 'bagPrev' || id === 'bagNext') {
+    var bagLen = (this.data.skillBag || []).length, bagPages = Math.max(1, Math.ceil(bagLen / 9));
+    this.bagPage = ((this.bagPage || 0) + (id === 'bagNext' ? 1 : -1) + bagPages) % bagPages;
+    this.bagSel = null;
+  } else if (id === 'skillUnequip') {
+    if (!this.skillBagSlot) { this.toast('先点一个要卸下的技能槽', 1500); return; }
+    r = meta.unequipSlot(this.data, this.skillBagSlot.type, this.skillBagSlot.index, now);
+    if (!r.ok) { this.toast(this.drawErrText(r.error), 1500); return; }
+    var unId = r.id;
+    this.toast('已卸下「' + this.skillName(unId) + '」（仍在今日背包，0 点清空）', 1800);
+    this.persist();
+  } else if (id.indexOf('skillReplace:') === 0) {
+    if (!this.skillReplace) return;
+    var rpParts = id.slice(13).split(':'), rpType = this.skillReplace.type, rpSlot;
+    if (rpParts.length === 2) { rpType = rpParts[0]; rpSlot = +rpParts[1]; }
+    else rpSlot = +rpParts[0];
+    this.doSkillReplaceSlot(rpType, rpSlot);
   } else if (id === 'skillReplaceCancel') {
     this.skillReplace = null;
-    this.toast('再选一个别的候选技能吧', 1400);
+    this.toast('已取消购买，本次机会已保留（未扣刀币）', 1800);
   } else if (id === 'skillSkipOffer') {
-    r = meta.skipSkillOffer(this.data);
+    r = meta.skipSkillOffer(this.data, now);
     this.skillReplace = null;
-    this.toast(r.ok ? '已放弃这次候选技能' : '现在没有待选的技能', 1500);
+    this.merchantOffer = null;
+    this.skillViewMode = 'shop';
+    this.toast(r.ok ? '已取消不替换：本次机会已用完（未扣刀币，背包不变）' : this.drawErrText(r.error), 2100);
     this.persist();
+  } else if (id === 'skillCloseKeep') {
+    this.skillReplace = null;
+    if (this.overlay === 'result' || this.screen === 'battle') this.goHome();
+    else { this.screen = 'home'; this.overlay = null; this.overlayFrom = null; }
+    if (this.data.skillReward && this.data.skillReward.open) this.toast('机会已保留，可在技能页随时继续使用', 2000);
   } else if (id === 'duelAccept') {
     if (!this.duelInvite) { this.overlay = null; return; }
     var inv = this.duelInvite;
     this.duelInvite = null;
     this.overlay = null;
     this.startMatch({ duel: inv });
-    this.toast('应战中：好友的镜像在等你', 1500);
+    this.toast('约战已开始，正在匹配实力相近的对手', 1700);
   } else if (id === 'duelDecline') {
     this.duelInvite = null;
     this.overlay = null;
@@ -1944,7 +2603,7 @@ Game.prototype.action = function (id, b, x, y) {
     if (this.screen === 'battle' && this.battle && this.battle.ended && this.resultShown) this.overlay = 'result';
   }
   else if (id === 'resume') { this.overlay = null; this.last = now; }
-  else if (id === 'home') this.goHome();
+  else if (id === 'home' || id === 'merchantClose') this.goHome();
   else if (id === 'pause') this.overlay = 'pause';
   else if (id === 'camp') this.overlay = 'camp';
   else if (id === 'closeCamp') this.overlay = null;
@@ -1979,7 +2638,7 @@ Game.prototype.action = function (id, b, x, y) {
     this.toast('已更换头像：' + (metaCfg.AVATAR_NAMES[av] || av), 1500);
   }
   else if (id === 'closeAvatar') { this.overlay = null; }
-  else if (id === 'settings') { this.screen = 'settings'; this.overlay = null; }
+  else if (id === 'settings') { this.screen = 'settings'; this.overlay = null; this.overlayFrom = null; this.overlayStack = []; }
   else if (id === 'talents') {
     // 2026-12-20 按原版玩法取消天赋树体系：首页已不绘制此入口，这里只留可恢复的防御。
     // 未开放时静默忽略（不再弹「暂未开放」提示）；第二版 cfg.talents.OPEN=true 并放开首页绘制即恢复。
@@ -2008,9 +2667,9 @@ Game.prototype.action = function (id, b, x, y) {
     this.persist();
   }
   else if (id === 'notice') { this.screen = 'notice'; this.data.noticeRead = true; this.persist(); }
-  else if (id === 'stamina') { this.screen = 'stamina'; this.overlay = null; }
-  else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; }
-  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaShardPage = 0; this.metaSel = 0; this.overlay = this.data.newWeapons.length ? 'newWeapons' : null; }
+  else if (id === 'stamina') { this.screen = 'stamina'; this.overlay = null; this.overlayFrom = null; this.overlayStack = []; }
+  else if (id === 'rank') { this.screen = 'rank'; this.rankTab = 'total'; this.overlayFrom = null; this.overlayStack = []; }
+  else if (id === 'weapons') { this.screen = 'weapons'; this.metaPage = 0; this.metaShardPage = 0; this.metaSel = 0; this.overlay = this.data.newWeapons.length ? 'newWeapons' : null; this.overlayFrom = null; this.overlayStack = []; }
   else if (id === 'acceptNewWeapons') {
     this.data.newWeapons = [];
     this.overlay = null;
@@ -2021,37 +2680,31 @@ Game.prototype.action = function (id, b, x, y) {
   else if (id.indexOf('taoyuan:card:') === 0) {
     this.toast((b && b.label ? b.label : '桃园') + ' · 分享约战链接给好友就能开打', 1600);
   }
-  else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.resetAsk = false; this.skillReplace = null; }
+  else if (id === 'back') { this.screen = 'home'; this.overlay = null; this.overlayFrom = null; this.overlayStack = []; this.resetAsk = false; this.skillReplace = null; }
   else if (id === 'noticeRead') { this.screen = 'home'; this.data.noticeRead = true; this.persist(); }
   else if (id === 'share' || id === 'inviteDuel') {
-    // 桃园结义 / 好友约战：生成约战码（我的段位+技能+地图种子），分享给好友点进来应战
+    // 桃园结义 / 好友约战：d2 码携带我的星数+1级技能+4兵种+12~15字池，地图用今日合法每日图
     var dSeed = ((Math.floor(now) % 1000000007) * 17 + 5 + this.data.plays) >>> 0;
     if (!dSeed) dSeed = 1;
-    var dRot = meta.resolveMapRotation(this.p.getMapRotationConfig ? this.p.getMapRotationConfig() : null);
-    var dMap = dRot[dSeed % dRot.length];
+    var adminMapCfg = this.hasAdminConfig ? adminMod.mapRotationCfg(this.admin) : (this.p.getMapRotationConfig ? this.p.getMapRotationConfig() : null);
+    var dMap = meta.dailyMapForProfile(this.data, now, adminMapCfg, this.admin);
+    this.persist();
     var payload = meta.makeDuelPayload(this.data, dMap, dSeed);
     var okInv = this.p.share && this.p.share('赵云与阿斗：我在' + cfg.MAPS[dMap].name + '等你来战（约战）', 'duel=' + encodeURIComponent(payload));
     this.toast(okInv ? '分享约战链接已发出，等好友应战' : '分享未完成，没发出约战', 1800);
   }
   else if (id === 'buyStamina') {
-    if (this.data.coins < 30) { this.toast('刀币不够'); return; }
-    if (this.data.energy >= metaCfg.META_ECON.maxStamina) { this.toast('体力已经满了'); return; }
+    var stB = meta.staminaInfo(this.data, now);
+    if (stB.cur >= stB.storeMax) { this.toast('体力已达暂存上限 ' + stB.storeMax); return; }
+    if (this.data.coins < 30) { this.toast('刀币不够（需要 30 刀币）'); return; }
     this.data.coins -= 30;
-    this.data.energy = Math.min(metaCfg.META_ECON.maxStamina, this.data.energy + 5);
+    if (this.data.energyDate !== meta.dateKey(now)) { this.data.energy = stB.cur; this.data.energyDate = meta.dateKey(now); }
+    this.data.energy = Math.min(stB.storeMax, stB.cur + 5);
     this.persist();
-    this.toast('体力 +5');
+    this.toast('体力 +5（当前 ' + this.data.energy + '/' + stB.storeMax + '）');
   }
-  else if (id === 'staminaVideo' || id === 'staminaShare') {
-    var add = id === 'staminaVideo' ? 10 : 5;
-    if (this.data.energy >= metaCfg.META_ECON.maxStamina) { this.toast('体力已经满了'); return; }
-    if (this.data.energyAt > now) this.data.energyAt = now;
-    this.data.energy = Math.min(metaCfg.META_ECON.maxStamina, this.data.energy + add);
-    this.persist();
-    if (id === 'staminaVideo') this.toast('原型无广告，直接补体力 +' + add);
-    else {
-      var okShare = this.p.share && this.p.share('赵云与阿斗（本地复刻）：文字合成守城，来比比谁守得久');
-      this.toast((okShare ? '已分享，' : '原型无分享 SDK，') + '体力 +' + add);
-    }
+  else if (id === 'staminaVideo') {
+    this.doStaminaVideo();
   }
   else if (id === 'musicSlide' || id === 'soundSlide') {
     var sl = b.slide;
@@ -2080,8 +2733,14 @@ Game.prototype.action = function (id, b, x, y) {
     var spTotal = Math.max(1, Math.ceil(this.shardList().length / 10));
     this.metaShardPage = ((this.metaShardPage || 0) + (id === 'shardPageNext' ? 1 : -1) + spTotal) % spTotal;
   }
-  else if (id.indexOf('hero:') === 0) { this.metaHero = id.slice(5); this.overlay = 'heroDetail'; }
-  else if (id === 'closeHeroDetail') this.overlay = null;
+  else if (id.indexOf('hero:') === 0) {
+    this.metaHero = id.slice(5);
+    if (this.screen === 'weapons' && this.overlay === null) { this.overlay = 'heroDetail'; this.overlayFrom = null; this.overlayStack = []; }
+    else this.openOverlay('heroDetail');
+  }
+  else if (id === 'closeHeroDetail') {
+    this.closeSubOverlay();
+  }
   else if (id === 'closeUnitInfo') { this.overlay = null; this.selected = null; this.unitInfoPick = null; }
   else if (id === 'equipHeroWeapon') {
     // 2026-12-26 v3：3 级将没有专属武器，按钮在"同类武器"里挑品质最高的一件；其余武将仍只认自己那一件专属
@@ -2107,7 +2766,7 @@ Game.prototype.action = function (id, b, x, y) {
     if (!inst) return;
     for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
       heroId = cfg.units.HERO_ORDER[i];
-      if (cfg.units.HEROES[heroId].weapon !== inst.d || !this.data.heroUnlocked[heroId]) continue;
+      if (cfg.units.HEROES[heroId].weapon !== inst.d || !meta.canUseHero(this.data, heroId, this.admin)) continue;
       r = meta.equipWeapon(this.data, heroId, inst.id);
       if (r.ok) { ok = true; break; }
     }
@@ -2151,6 +2810,12 @@ Game.prototype.action = function (id, b, x, y) {
     this.data = meta.resetProfile(now);
     this.resetAsk = false;
     this.screen = 'home';
+    this.overlay = null;
+    this.merchantOffer = null;
+    this.skillReplace = null;
+    this.bagSel = null;
+    this.skillBagSlot = null;
+    this.skillViewMode = 'shop';
     this.persist();
     this.toast('本地存档已清除');
   }
@@ -2167,8 +2832,15 @@ Game.prototype.action = function (id, b, x, y) {
     // 回调回来校验还是同一局、没结束，才发命令；失败/未看完不发奖励；数量固定 2 把。
     var self = this, bt = this.battle;
     if (!bt || bt.ended) return;
-    if (!this.p || !this.p.adReady) { this.toast('原型未接真实广告，广告铲子暂未开放', 1600); return; }
+    // 2026-12-29 WD-183：后台白名单免广告用户（自己/朋友）和全体免广告开关可直接领铲子，不调用广告
+    var adsFree = this.adFree();
+    if (!adsFree && (!this.p || !this.p.adReady)) { this.toast('原型未接真实广告，广告铲子暂未开放', 1600); return; }
     if (bt.would(0, { t: 'adShovel' }) !== 'ok') { this.toast('现在没有可开的地'); return; }
+    if (adsFree) {
+      bt.addCommand(0, { t: 'adShovel' });
+      this.toast('获得 2 把铲子（免广告）', 1800);
+      return;
+    }
     if (!this.p.showAd) { this.toast('当前环境不支持广告'); return; }
     this.p.showAd(function (ok) {
       if (!ok) { self.toast('广告没看完，这次不算', 1500); return; }

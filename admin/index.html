@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>赵云与阿斗 · 后台管理系统</title>
+<style>
+  :root {
+    --paper: #f4ecda; --paper2: #e9dcc2; --card: #fffaf0; --line: #d8c8aa;
+    --ink: #2b2018; --ink2: #6b5a46; --ink3: #9a876d;
+    --lacq: #2d1c13; --lacq2: #3d281b; --gold: #c9973a; --gold2: #f0cf7a;
+    --red: #a8382c; --red2: #c85542; --green: #3f8a52; --green2: #e7f3e6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    background: radial-gradient(circle at 20% 0%, #fbf4e4 0%, var(--paper) 55%, #e7d9bf 100%);
+    color: var(--ink); font-size: 14px; line-height: 1.55; min-height: 100vh;
+  }
+  .app { display: flex; min-height: 100vh; }
+  .side {
+    width: 216px; flex: 0 0 216px; background: linear-gradient(180deg, #3b2519, #24150e);
+    color: #f6e6c6; padding: 18px 12px 20px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    border-right: 2px solid #56381f;
+  }
+  .brand { padding: 4px 8px 14px; border-bottom: 1px solid rgba(240,207,122,.25); margin-bottom: 12px; }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: 1px; color: var(--gold2); font-family: "KaiTi", "STKaiti", serif; }
+  .brand p { margin: 4px 0 0; font-size: 12px; color: #c7b290; }
+  .nav-btn {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left;
+    border: 0; background: transparent; color: #ead9bb; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+    font-size: 14px; margin-bottom: 3px; font-family: inherit;
+  }
+  .nav-btn:hover { background: rgba(240,207,122,.12); }
+  .nav-btn.on { background: linear-gradient(90deg, rgba(201,151,58,.35), rgba(201,151,58,.12)); color: #fff2d2; box-shadow: inset 2px 0 0 var(--gold2); }
+  .nav-btn .cnt { font-size: 11px; color: #c8b08a; }
+  .nav-btn .badge { font-size: 11px; background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .top {
+    position: sticky; top: 0; z-index: 20; background: rgba(244,236,218,.93); backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--line); padding: 12px 22px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .top .title { font-size: 17px; font-weight: 700; color: #3a2818; margin-right: auto; }
+  .top .title small { font-weight: 400; color: var(--ink2); margin-left: 8px; font-size: 12px; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #e7f3e6; color: #2c6a3c; border: 1px solid #b9d8bb; }
+  .pill.dirty { background: #fbe9d6; color: #8a4a12; border-color: #e2bf94; }
+  .pill.err { background: #fbe2df; color: #8a2a20; border-color: #e0b0aa; }
+  .btn {
+    border: 1px solid #b8965a; background: #fff8e9; color: #4a341b; padding: 8px 14px; border-radius: 9px;
+    cursor: pointer; font-size: 13px; font-family: inherit;
+  }
+  .btn:hover { background: #fff2d6; }
+  .btn.primary { background: linear-gradient(180deg, #d8a94a, #b9832b); border-color: #8d611d; color: #fff; font-weight: 700; box-shadow: 0 2px 0 #7a5418; }
+  .btn.primary:hover { filter: brightness(1.05); }
+  .btn.danger { color: var(--red); border-color: #d3a39d; background: #fff4f2; }
+  .btn.ghost { background: transparent; }
+  .btn.sm { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+  .content { padding: 20px 22px 60px; max-width: 1180px; width: 100%; }
+  .sec { display: none; }
+  .sec.on { display: block; }
+  .sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
+  .sec-head h2 { margin: 0; font-size: 19px; color: #362416; }
+  .sec-head p { margin: 4px 0 0; color: var(--ink2); font-size: 12.5px; max-width: 760px; }
+  .search { border: 1px solid var(--line); background: #fffdf7; border-radius: 9px; padding: 7px 11px; font-size: 13px; width: 220px; font-family: inherit; }
+  .group-title { margin: 20px 0 8px; font-size: 14px; color: #5b4226; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .group-title::before { content: ""; width: 4px; height: 15px; background: var(--gold); border-radius: 2px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; box-shadow: 0 1px 0 rgba(255,255,255,.7) inset; }
+  .stat b { display: block; font-size: 21px; color: #3a2818; }
+  .stat span { font-size: 12px; color: var(--ink2); }
+  .stat em { font-style: normal; font-size: 12px; color: var(--red); margin-left: 4px; }
+  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+  .item {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+    display: flex; gap: 10px; align-items: flex-start; box-shadow: 0 1px 2px rgba(60,40,20,.05);
+  }
+  .item.off { background: #f3ece0; opacity: .78; }
+  .item .info { flex: 1; min-width: 0; }
+  .item .name { font-weight: 700; color: #342214; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .item .id { font-size: 11px; color: var(--ink3); font-family: Consolas, Monaco, monospace; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #efe2c8; color: #6b4a20; border: 1px solid #dcc59c; }
+  .tag.red { background: #f7e1dd; color: #8e2e23; border-color: #e3b4ae; }
+  .tag.green { background: #e7f3e6; color: #2c6a3c; border-color: #b9d8bb; }
+  .item .desc { font-size: 12px; color: var(--ink2); margin-top: 3px; word-break: break-word; }
+  .switch { position: relative; width: 46px; height: 26px; flex: 0 0 46px; border: 0; padding: 0; border-radius: 999px; background: #c9b79c; cursor: pointer; transition: background .15s; margin-top: 2px; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .15s; }
+  .switch.on { background: var(--green); }
+  .switch.on::after { left: 23px; }
+  .switch:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .panel h3 { margin: 0 0 8px; font-size: 15px; color: #3a2818; }
+  .panel p.hint { margin: 0 0 10px; color: var(--ink2); font-size: 12px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: #5d4830; margin-bottom: 4px; font-weight: 600; }
+  .field input[type=text], .field input[type=datetime-local], .field textarea {
+    width: 100%; border: 1px solid var(--line); background: #fffdf8; border-radius: 8px; padding: 8px 10px;
+    font-size: 13px; color: var(--ink); font-family: inherit;
+  }
+  .field textarea { min-height: 92px; resize: vertical; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .act { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; background: #fffefa; }
+  .act .act-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .act .act-head .act-title { flex: 1; font-weight: 700; color: #3a2818; }
+  .checks { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .checks input { width: 16px; height: 16px; accent-color: var(--red); }
+  .muted { color: var(--ink2); font-size: 12px; }
+  .sync-err { color: var(--red); font-weight: 600; }
+  .sync-ok { color: var(--green); }
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px); opacity: 0; pointer-events: none;
+    background: #2d1c13; color: #f8e7c5; padding: 10px 18px; border-radius: 999px; font-size: 13px; transition: all .2s; z-index: 99;
+    box-shadow: 0 6px 18px rgba(0,0,0,.28);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .empty { color: var(--ink3); text-align: center; padding: 22px; font-size: 13px; }
+  .warn { font-size: 12px; color: #8a4a12; background: #fbeed8; border: 1px solid #e4c796; border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; }
+  @media (max-width: 860px) {
+    .app { flex-direction: column; }
+    .side { width: 100%; height: auto; position: static; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px; }
+    .brand { width: 100%; border: 0; padding-bottom: 4px; margin: 0; }
+    .nav-btn { width: auto; padding: 6px 10px; margin: 0; }
+    .top { padding: 10px 14px; }
+    .content { padding: 14px; }
+    .row2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <h1>赵云与阿斗 · 后台管理</h1>
+      <p>资料库 / 启停 / 活动 / 免广告</p>
+    </div>
+    <nav id="nav"></nav>
+  </aside>
+  <div class="main">
+    <div class="top">
+      <div class="title">后台管理系统 <small id="ver"></small></div>
+      <span id="dirtyPill" class="pill">已与本地配置同步</span>
+      <button id="btnSave" class="btn primary">保存并应用</button>
+      <button id="btnReload" class="btn ghost" title="放弃未保存修改，重新读取已保存配置">撤销修改</button>
+    </div>
+    <div class="content" id="content">
+      <div id="boot" class="panel">正在加载资料库…</div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script src="catalog.js"></script>
+<script>
+(function () {
+  'use strict';
+  var CAT = window.ZYAD_CATALOG;
+  var boot = document.getElementById('boot');
+  if (!CAT) {
+    boot.innerHTML = '<h3>资料库加载失败</h3><p class="muted">请通过预览服务器打开（先运行 <code>npm run preview</code>，再访问 <code>http://127.0.0.1:8080/admin/</code>），' +
+      '而不是直接双击打开 html 文件。' + (window.ZYAD_CATALOG_ERROR ? '<br>错误：' + String(window.ZYAD_CATALOG_ERROR) : '') + '</p>';
+    document.getElementById('btnSave').disabled = true;
+    return;
+  }
+
+  var SAVE_KEY = 'zyad_save';
+  var KEY = 'zyad_admin_config';
+  var MAP_KEY = 'zyad_map_rotation';
+  // 2026-12-29 WD-184：服务器同步。地址存本机 localStorage；管理员口令只存会话 sessionStorage，关闭标签页即清。
+  var SERVER_KEY = 'zyad_server_url';
+  var TOKEN_KEY = 'zyad_admin_token';
+  var draft = null;
+  var savedJson = '';
+  var activeSec = 'overview';
+
+  var SECTIONS = [
+    { id: 'overview', name: '总览与资料库', table: null },
+    { id: 'heroes', name: '玩家 · 武将', table: 'heroes', items: CAT.heroes, badge: true },
+    { id: 'troops', name: '玩家 · 小兵兵种', table: 'troops', items: CAT.troops, badge: true },
+    { id: 'skills', name: '玩家 · 技能', table: null, badge: true },
+    { id: 'weapons', name: '武器', table: 'weapons', items: CAT.weapons, badge: true },
+    { id: 'maps', name: '地图', table: 'maps', items: CAT.maps, badge: true },
+    { id: 'unlocks', name: '解锁门槛', table: null, badge: false },
+    { id: 'enemyHeroes', name: '进攻方 · 武将', table: 'enemyHeroes', items: CAT.enemyHeroes, badge: true },
+    { id: 'enemyTroops', name: '进攻方 · 小兵兵种', table: 'enemyTroops', items: CAT.enemyTroops, badge: true },
+    { id: 'activities', name: '活动管理', table: null, badge: true },
+    { id: 'adfree', name: '免广告用户', table: null, badge: false },
+    { id: 'ops', name: '运营开关 / 导入导出', table: null, badge: false }
+  ];
+
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function toast(msg) {
+    var el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.classList.remove('show'); }, 2200);
+  }
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function msToInput(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function inputToMs(v) {
+    if (!v) return 0;
+    var t = new Date(v).getTime();
+    return isFinite(t) && t > 0 ? t : 0;
+  }
+  function fmtTime(ms) {
+    if (!ms) return '不限';
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function actStatus(a, now) {
+    if (!a.enabled) return { text: '已停用', cls: 'tag red' };
+    if (a.startAt && now < a.startAt) return { text: '未开始', cls: 'tag' };
+    if (a.endAt && now > a.endAt) return { text: '已结束', cls: 'tag' };
+    return { text: '进行中', cls: 'tag green' };
+  }
+
+  function blankFlags(ids) {
+    var o = {};
+    (ids || []).forEach(function (id) { o[id] = true; });
+    return o;
+  }
+  // WD-195（P2）：解锁门槛覆盖。空串 / 非数字 / 负数 = 不覆盖（走默认表）；合法值取整并夹在 0~100000。
+  function unlockGroups() {
+    return {
+      heroes: CAT.heroes.map(function (x) { return { id: x.id, name: x.name, tag: x.quality || '' }; }),
+      troops: CAT.troops.map(function (x) { return { id: x.id, name: x.name, tag: '兵种' }; }),
+      skills: CAT.activeSkills.map(function (x) { return { id: x.id, name: x.name, tag: '主动' }; })
+        .concat(CAT.passiveSkills.map(function (x) { return { id: x.id, name: x.name, tag: '被动' }; })),
+      maps: CAT.maps.map(function (x) { return { id: x.id, name: x.name, tag: x.tier || '' }; })
+    };
+  }
+  function defaultUnlockAt(group, id) {
+    var d = CAT.unlockDefaults && CAT.unlockDefaults[group];
+    return d && typeof d[id] === 'number' ? d[id] : 0;
+  }
+  function cleanUnlockOverrides(src) {
+    var groups = unlockGroups(), out = {}, g, list, i, id, v;
+    for (g in groups) {
+      if (!Object.prototype.hasOwnProperty.call(groups, g)) continue;
+      list = groups[g];
+      out[g] = {};
+      if (!src || typeof src[g] !== 'object' || !src[g]) continue;
+      for (i = 0; i < list.length; i++) {
+        id = list[i].id;
+        if (!Object.prototype.hasOwnProperty.call(src[g], id)) continue;
+        v = src[g][id];
+        if (typeof v === 'string') {
+          v = v.replace(/^\s+|\s+$/g, '');
+          if (!v) continue;
+          v = Number(v);
+        }
+        if (typeof v !== 'number' || !isFinite(v) || v < 0) continue;
+        v = Math.floor(v);
+        if (v > 100000) v = 100000;
+        out[g][id] = v;
+      }
+    }
+    return out;
+  }
+  function countUnlockOverrides(src) {
+    var c = cleanUnlockOverrides(src), n = 0, g;
+    for (g in c) if (Object.prototype.hasOwnProperty.call(c, g)) {
+      for (var k in c[g]) if (Object.prototype.hasOwnProperty.call(c[g], k)) n++;
+    }
+    return n;
+  }
+  function normalize(raw) {
+    var r = raw && typeof raw === 'object' ? raw : {};
+    function map(src, ids) {
+      var o = {};
+      ids.forEach(function (id) { o[id] = !(src && src[id] === false); });
+      return o;
+    }
+    var out = {
+      v: 1,
+      heroes: map(r.heroes, CAT.heroes.map(function (x) { return x.id; })),
+      troops: map(r.troops, CAT.troops.map(function (x) { return x.id; })),
+      activeSkills: map(r.activeSkills, CAT.activeSkills.map(function (x) { return x.id; })),
+      passiveSkills: map(r.passiveSkills, CAT.passiveSkills.map(function (x) { return x.id; })),
+      weapons: map(r.weapons, CAT.weapons.map(function (x) { return x.id; })),
+      maps: map(r.maps, CAT.maps.map(function (x) { return x.id; })),
+      enemyHeroes: map(r.enemyHeroes, CAT.enemyHeroes.map(function (x) { return x.name; })),
+      enemyTroops: map(r.enemyTroops, CAT.enemyTroops.map(function (x) { return x.id; })),
+      activities: [],
+      adFreeUsers: [],
+      adFreeGlobal: r.adFreeGlobal === true,
+      freeStamina: r.freeStamina === true,
+      noticeExtra: typeof r.noticeExtra === 'string' ? r.noticeExtra : '',
+      unlockOverrides: cleanUnlockOverrides(r.unlockOverrides)
+    };
+    if (Array.isArray(r.activities)) {
+      r.activities.forEach(function (a, i) {
+        if (!a || typeof a !== 'object') return;
+        var s = typeof a.startAt === 'number' ? a.startAt : (a.start ? Date.parse(a.start) || 0 : 0);
+        var e = typeof a.endAt === 'number' ? a.endAt : (a.end ? Date.parse(a.end) || 0 : 0);
+        out.activities.push({
+          id: String(a.id || ('act_' + (i + 1))),
+          name: String(a.name || '未命名活动'),
+          desc: String(a.desc || ''),
+          enabled: a.enabled !== false,
+          startAt: s > 0 ? s : 0,
+          endAt: e > 0 ? e : 0
+        });
+      });
+    }
+    if (Array.isArray(r.adFreeUsers)) out.adFreeUsers = r.adFreeUsers.map(String).filter(Boolean);
+    else if (typeof r.adFreeUsers === 'string') out.adFreeUsers = r.adFreeUsers.split(/[\s,，;；]+/).filter(Boolean);
+    return out;
+  }
+  function loadSaved() {
+    var raw = null;
+    try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { raw = null; }
+    draft = normalize(raw);
+    savedJson = JSON.stringify(serialize());
+  }
+  function serialize() {
+    var out = JSON.parse(JSON.stringify(draft));
+    out.unlockOverrides = cleanUnlockOverrides(out.unlockOverrides);
+    out.adFreeUsers = out.adFreeUsers.map(function (x) { return String(x).replace(/^\s+|\s+$/g, ''); }).filter(Boolean);
+    // 去重
+    var seen = {}, uniq = [];
+    out.adFreeUsers.forEach(function (u) { if (!seen[u]) { seen[u] = 1; uniq.push(u); } });
+    out.adFreeUsers = uniq;
+    return out;
+  }
+  function markDirty() {
+    var dirty = JSON.stringify(serialize()) !== savedJson;
+    var p = document.getElementById('dirtyPill');
+    p.textContent = dirty ? '有未保存的修改' : '已与本地配置同步';
+    p.className = 'pill' + (dirty ? ' dirty' : '');
+  }
+  function saveAll() {
+    var data = serialize();
+    localStorage.setItem(KEY, JSON.stringify(data));
+    // 兼容旧的每日地图轮换键
+    var enabled = {}, order = [];
+    CAT.maps.forEach(function (m) { order.push(m.id); enabled[m.id] = data.maps[m.id] !== false; });
+    localStorage.setItem(MAP_KEY, JSON.stringify({ order: order, enabled: enabled }));
+    savedJson = JSON.stringify(data);
+    markDirty();
+    toast('已保存并应用到本机（下一局 1 秒内生效）');
+    if (serverBase()) pushToServer();
+  }
+
+  // ---------- 2026-12-29 WD-184：服务器同步 ----------
+  function serverBase() {
+    try { return String(localStorage.getItem(SERVER_KEY) || '').trim().replace(/\/+$/, ''); } catch (e) { return ''; }
+  }
+  function serverToken() {
+    try { return String(sessionStorage.getItem(TOKEN_KEY) || '').trim(); } catch (e) { return ''; }
+  }
+  var lastSyncMsg = '', lastSyncErr = false;
+  function syncStatus(msg, isErr) {
+    lastSyncMsg = msg; lastSyncErr = !!isErr;
+    var el = document.getElementById('syncStatus');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'muted' + (isErr ? ' sync-err' : ' sync-ok');
+  }
+  function syncFetch(url, opts, cb) {
+    if (typeof fetch !== 'function') { cb(null, '当前浏览器不支持 fetch'); return; }
+    try {
+      fetch(url, opts).then(function (r) {
+        return r.text().then(function (txt) {
+          var data = null;
+          try { data = JSON.parse(txt); } catch (e) { /* 非 JSON 响应 */ }
+          cb(data, r.status);
+        });
+      }).catch(function (e) { cb(null, String(e && e.message || e)); });
+    } catch (e) { cb(null, String(e && e.message || e)); }
+  }
+  function pullFromServer(silent) {
+    var base = serverBase();
+    if (!base) { syncStatus('未填写服务器地址，仅使用本机配置', false); return; }
+    syncStatus('正在从服务器读取配置…', false);
+    syncFetch(base + '/api/admin-config', { method: 'GET', cache: 'no-store' }, function (data, status) {
+      if (!data || !data.ok) {
+        syncStatus('读取失败（' + status + '）：' + ((data && data.error) || '检查服务器地址与网络'), true);
+        if (!silent) toast('从服务器读取失败');
+        return;
+      }
+      if (data.config) {
+        draft = normalize(data.config);
+        var pulled = serialize();
+        localStorage.setItem(KEY, JSON.stringify(pulled));
+        // 与 saveAll 一致，同步旧的每日地图轮换键
+        var pen = {}, porder = [];
+        CAT.maps.forEach(function (m) { porder.push(m.id); pen[m.id] = pulled.maps[m.id] !== false; });
+        localStorage.setItem(MAP_KEY, JSON.stringify({ order: porder, enabled: pen }));
+        savedJson = JSON.stringify(pulled);
+        render();
+        syncStatus('已读取服务器配置（更新于 ' + fmtTime(data.updatedAt) + '）', false);
+        if (!silent) toast('已把服务器配置载入后台草稿');
+      } else {
+        syncStatus('服务器尚无配置，点「保存并应用」推送第一份', false);
+        if (!silent) toast('服务器还没有配置');
+      }
+    });
+  }
+  function pushToServer() {
+    var base = serverBase(), token = serverToken();
+    if (!base) { syncStatus('未填写服务器地址，仅使用本机配置', false); return; }
+    syncStatus('正在推送配置到服务器…', false);
+    syncFetch(base + '/api/admin-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
+      body: JSON.stringify({ config: serialize() })
+    }, function (data, status) {
+      if (!data || !data.ok) {
+        syncStatus('推送失败（' + status + '）：' + ((data && data.error) || '检查地址与管理员口令'), true);
+        toast('推送服务器失败：' + ((data && data.error) || status));
+        return;
+      }
+      syncStatus('已推送到服务器（' + fmtTime(data.updatedAt) + '），微信端拉取后生效', false);
+      toast('已保存到服务器，微信端拉取后生效');
+    });
+  }
+
+  function countOff(flags) {
+    var n = 0;
+    for (var k in flags) if (flags[k] === false) n++;
+    return n;
+  }
+  function renderNav() {
+    var nav = document.getElementById('nav');
+    nav.innerHTML = SECTIONS.map(function (s) {
+      var badge = '';
+      if (s.badge) {
+        var off = 0;
+        if (s.table) off = countOff(draft[s.table]);
+        if (s.id === 'skills') off = countOff(draft.activeSkills) + countOff(draft.passiveSkills);
+        if (s.id === 'activities') off = draft.activities.filter(function (a) { return !a.enabled; }).length;
+        badge = off > 0 ? ' <span class="badge">禁 ' + off + '</span>' : '';
+      }
+      if (s.id === 'unlocks') {
+        var un = countUnlockOverrides(draft.unlockOverrides);
+        if (un > 0) badge = ' <span class="badge">调 ' + un + '</span>';
+      }
+      return '<button class="nav-btn' + (activeSec === s.id ? ' on' : '') + '" data-sec="' + s.id + '">' +
+        '<span>' + esc(s.name) + '</span>' + badge + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(nav.querySelectorAll('.nav-btn'), function (b) {
+      b.onclick = function () { activeSec = b.getAttribute('data-sec'); render(); };
+    });
+  }
+
+  function toggleButton(table, id) {
+    var on = draft[table][id] !== false;
+    return '<button class="switch' + (on ? ' on' : '') + '" role="switch" aria-checked="' + on + '" aria-label="启用/禁用" data-table="' + table + '" data-id="' + esc(id) + '"></button>';
+  }
+  function bindToggles(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.switch'), function (sw) {
+      sw.onclick = function () {
+        var t = sw.getAttribute('data-table'), id = sw.getAttribute('data-id');
+        draft[t][id] = draft[t][id] === false;
+        sw.classList.toggle('on', draft[t][id] !== false);
+        sw.setAttribute('aria-checked', String(draft[t][id] !== false));
+        var item = sw.closest('.item');
+        if (item) item.classList.toggle('off', draft[t][id] === false);
+        markDirty(); renderNav(); renderCounts();
+      };
+    });
+  }
+
+  function itemHtml(table, id, name, tags, desc) {
+    var on = draft[table][id] !== false;
+    return '<div class="item' + (on ? '' : ' off') + '">' +
+      '<div class="info"><div class="name">' + esc(name) + ' <span class="id">' + esc(id) + '</span>' + (tags || '') + '</div>' +
+      (desc ? '<div class="desc">' + desc + '</div>' : '') + '</div>' + toggleButton(table, id) + '</div>';
+  }
+  function filterList(rootId, input) {
+    var q = (input.value || '').toLowerCase().trim(), root = document.getElementById(rootId);
+    Array.prototype.forEach.call(root.querySelectorAll('.item'), function (it) {
+      it.style.display = !q || it.textContent.toLowerCase().indexOf(q) >= 0 ? '' : 'none';
+    });
+  }
+  function searchBox(id, placeholder) {
+    return '<input class="search" id="' + id + '" placeholder="' + esc(placeholder || '搜索名称 / ID') + '">';
+  }
+  function wireSearch(id, listIds) {
+    var el = document.getElementById(id);
+    if (el) el.oninput = function () {
+      var ids = String(listIds).split(',');
+      for (var i = 0; i < ids.length; i++) filterList(ids[i], el);
+    };
+  }
+
+  function renderCounts() {
+    var box = document.getElementById('counts');
+    if (!box) return;
+    function row(label, total, off) {
+      return '<div class="stat"><b>' + (total - off) + ' / ' + total + (off ? '<em>禁 ' + off + '</em>' : '') + '</b><span>' + esc(label) + '</span></div>';
+    }
+    var now = Date.now();
+    var actOn = draft.activities.filter(function (a) {
+      return a.enabled && (!a.startAt || now >= a.startAt) && (!a.endAt || now <= a.endAt);
+    }).length;
+    box.innerHTML =
+      row('玩家武将启用', CAT.heroes.length, countOff(draft.heroes)) +
+      row('玩家兵种启用', CAT.troops.length, countOff(draft.troops)) +
+      row('主动技能启用', CAT.activeSkills.length, countOff(draft.activeSkills)) +
+      row('被动技能启用', CAT.passiveSkills.length, countOff(draft.passiveSkills)) +
+      row('武器启用', CAT.weapons.length, countOff(draft.weapons)) +
+      row('地图启用', CAT.maps.length, countOff(draft.maps)) +
+      row('进攻方武将启用', CAT.enemyHeroes.length, countOff(draft.enemyHeroes)) +
+      row('进攻方兵种启用', CAT.enemyTroops.length, countOff(draft.enemyTroops)) +
+      '<div class="stat"><b>' + actOn + ' / ' + draft.activities.length + '</b><span>正在进行中的活动</span></div>' +
+      '<div class="stat"><b>' + (draft.adFreeGlobal ? '全体' : draft.adFreeUsers.length) + '</b><span>免广告用户</span></div>';
+  }
+
+  function renderSections() {
+    var root = document.getElementById('content');
+    var html = '';
+
+    html += '<section class="sec' + (activeSec === 'overview' ? ' on' : '') + '" id="sec-overview">' +
+      '<div class="sec-head"><div><h2>总览与资料库</h2><p>这里是本作全部可管理资料库与开关。修改后点右上角「保存并应用」；网页版游戏同一浏览器里下一局自动生效。灰色条目 = 已禁用。</p></div></div>' +
+      '<div class="stats" id="counts"></div>' +
+      '<div class="panel"><h3>管理说明</h3>' +
+      '<p class="hint">① 生效时机：对局在开局时快照一次配置，<b>进行中的对局不受影响，下一局才生效</b>；网页版同一浏览器 1 秒内同步，微信端拉取后 60 秒内同步。<br>' +
+      '② 全禁兜底：武将/兵种/武器/地图/守关将/进攻方兵种全禁时自动保留第 1 项（守关将全禁则退化为普通波）以防发牌/出怪池为空；<b>主动/被动技能例外，全禁则抽不到技能</b>（抽奖会提示「技能池里没有可抽的技能了」）。<br>' +
+      '③ 禁用的玩家武将：不会出现在名字发牌池和武将配置页；禁用的玩家兵种：不会出现在征兵/增援池；禁用的技能：不会进技能抽奖，也不能带入对局；禁用的武器：不会掉落，也不会作为自定义装备带入对局（武将自带的默认武器仍保留）；禁用的进攻方兵种：不再刷新，技能召唤的西凉骑兵不受此开关影响。<br>' +
+      '④ 地图启停同时写入旧的 <code>zyad_map_rotation</code>，每日地图轮换照常工作；地图轮换顺序固定，暂不可在后台调整。<br>' +
+      '④-b <b>解锁门槛</b>页可单独覆盖武将/兵种/技能/地图的星数门槛（留空=默认，0=开局可用）；与启用开关独立，禁用的项目即使星数达标也不会上阵或入池。<br>' +
+      '⑤ 免广告白名单按玩家 UID 匹配（微信端玩家在设置页可复制 uid），命中后看广告按钮变成「免广告」，点一下直接领 +2 铲子 / 直接抽技能。<br>' +
+      '⑥ 活动按本地时间生效，启用且处于开始~结束时间内会在游戏「公告」页显示；开始/结束留空表示不限，<b>公告页最多显示 4 条生效活动</b>。' +
+      '</p></div></section>';
+
+    // 玩家武将
+    html += '<section class="sec' + (activeSec === 'heroes' ? ' on' : '') + '" id="sec-heroes">' +
+      '<div class="sec-head"><div><h2>玩家 · 武将</h2><p>禁用后该武将不进入玩家发牌字池，也不在「武将/武器配置」页出现。</p></div>' + searchBox('q-heroes') + '</div>' +
+      '<div class="list" id="list-heroes">' +
+      CAT.heroes.map(function (h) {
+        var tags = '<span class="tag">' + esc(h.chars) + '</span>' + (h.quality ? '<span class="tag">' + esc(h.quality) + '</span>' : '');
+        var desc = (h.skillName ? '<b>' + esc(h.skillName) + '</b>：' + esc(h.skillDesc || '') + '<br>' : '') + '默认武器：' + esc(h.weaponName || h.weapon || '-');
+        return itemHtml('heroes', h.id, h.name, tags, desc);
+      }).join('') + '</div></section>';
+
+    // 玩家兵种
+    html += '<section class="sec' + (activeSec === 'troops' ? ' on' : '') + '" id="sec-troops">' +
+      '<div class="sec-head"><div><h2>玩家 · 小兵兵种</h2><p>禁用后不会出现在征兵和增援的兵种池里。</p></div>' + searchBox('q-troops') + '</div>' +
+      '<div class="list" id="list-troops">' +
+      CAT.troops.map(function (t) {
+        var desc = '字：' + esc(t.char || '') + ' · 攻击 ' + esc(t.dmg) + ' · 间隔 ' + esc(t.cd) + ' 帧 · 射程 ' + esc(t.range);
+        return itemHtml('troops', t.id, t.name, '', desc);
+      }).join('') + '</div></section>';
+
+    // 玩家技能
+    html += '<section class="sec' + (activeSec === 'skills' ? ' on' : '') + '" id="sec-skills">' +
+      '<div class="sec-head"><div><h2>玩家 · 主动 / 被动技能</h2><p>禁用后不进技能抽奖池，也不能在战斗里生效（已装备的会在开局时移除）。两类全禁时不做保留第 1 项的兜底，抽奖会提示技能池已空。</p></div>' + searchBox('q-skills') + '</div>' +
+      '<div class="group-title">主动技能（' + CAT.activeSkills.length + '）</div><div class="list" id="list-skills">' +
+      CAT.activeSkills.map(function (s) {
+        return itemHtml('activeSkills', s.id, s.name, (s.off ? '<span class="tag red">未开放</span>' : '<span class="tag">主动</span>'), esc(s.desc));
+      }).join('') +
+      '</div><div class="group-title">被动技能（' + CAT.passiveSkills.length + '）</div><div class="list" id="list-skills2">' +
+      CAT.passiveSkills.map(function (s) {
+        return itemHtml('passiveSkills', s.id, s.name, (s.off ? '<span class="tag red">未开放</span>' : '<span class="tag">被动</span>'), esc(s.desc));
+      }).join('') +
+      '</div></section>';
+
+    // 武器
+    html += '<section class="sec' + (activeSec === 'weapons' ? ' on' : '') + '" id="sec-weapons">' +
+      '<div class="sec-head"><div><h2>武器</h2><p>禁用后不再掉落、不可作为自定义装备带入对局；武将自带的默认武器仍保留，避免武将无法计算属性。</p></div>' + searchBox('q-weapons') + '</div>' +
+      '<div class="list" id="list-weapons">' +
+      CAT.weapons.map(function (w) {
+        var tags = '<span class="tag">' + esc(w.cls || '') + '</span> 攻击 ' + esc(w.atk) + (w.ownerName ? ' · 专属：' + esc(w.ownerName) : '');
+        return itemHtml('weapons', w.id, w.name, '', tags + (w.desc ? '<br>' + esc(w.desc) : ''));
+      }).join('') + '</div></section>';
+
+    // 地图
+    html += '<section class="sec' + (activeSec === 'maps' ? ' on' : '') + '" id="sec-maps">' +
+      '<div class="sec-head"><div><h2>地图</h2><p>禁用后不会进入每日地图轮换；至少保留 1 张启用。</p></div>' + searchBox('q-maps') + '</div>' +
+      '<div class="list" id="list-maps">' +
+      CAT.maps.map(function (m) {
+        var bosses = (m.bosses || []).map(function (b) {
+          return esc(b.name) + '「' + esc(b.skillName || b.skill || '无技能') + '」';
+        }).join('、');
+        var desc = '档位 ' + esc(m.tier || '-') + ' · 守关将：' + (bosses || '无');
+        return itemHtml('maps', m.id, m.name, '', desc);
+      }).join('') + '</div></section>';
+
+    // 解锁门槛（WD-195 / P2：星数门槛热配覆盖）
+    (function () {
+      var groups = unlockGroups();
+      var titles = { heroes: '武将解锁星数（共 ' + groups.heroes.length + ' 名）', troops: '兵种解锁星数（共 ' + groups.troops.length + ' 种）', skills: '技能解锁星数（共 ' + groups.skills.length + ' 个）', maps: '地图解锁星数（共 ' + groups.maps.length + ' 张）' };
+      var ug = draft.unlockOverrides || {};
+      html += '<section class="sec' + (activeSec === 'unlocks' ? ' on' : '') + '" id="sec-unlocks">' +
+        '<div class="sec-head"><div><h2>解锁门槛（星数热配）</h2><p>留空 = 走默认星数；填 0 = 开局即解锁；填数字 = 需要达到该星数才解锁。保存后网页版下一局生效，微信端拉取服务器配置后下一局生效。只影响「星数门槛」，不改动已获得的碎片/武器，也不影响「启用/禁用」开关。</p></div>' +
+        '<div style="display:flex;gap:8px;align-items:center">' + searchBox('q-unlocks', '搜索名称 / ID') +
+        '<button class="btn danger" id="btnResetUnlocks">全部恢复默认门槛</button></div></div>';
+      var order = ['heroes', 'troops', 'skills', 'maps'];
+      for (var gi = 0; gi < order.length; gi++) {
+        var g = order[gi], list = groups[g];
+        html += '<div class="group-title">' + esc(titles[g]) + '</div><div class="list unlock-list" data-ugroup="' + g + '">';
+        for (var ii = 0; ii < list.length; ii++) {
+          var it = list[ii], def = defaultUnlockAt(g, it.id);
+          var cur = ug[g] && ug[g][it.id] !== undefined ? String(ug[g][it.id]) : '';
+          html += '<div class="item"><div class="info">' +
+            '<div class="name">' + esc(it.name) + ' <span class="id">' + esc(it.id) + '</span><span class="tag">' + esc(it.tag) + '</span></div>' +
+            '<div class="desc">默认门槛：' + def + ' 星 · 当前生效：' + (cur !== '' && isFinite(Number(cur)) ? esc(cur) : def) + ' 星</div></div>' +
+            '<div style="width:96px;flex:0 0 96px"><input type="number" min="0" max="100000" step="1" placeholder="' + def + '" value="' + esc(cur) + '" data-ug="' + g + '" data-uid="' + esc(it.id) + '" style="width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:14px;font-family:inherit;background:#fffdf8"></div>' +
+            '</div>';
+        }
+        html += '</div>';
+      }
+      html += '</section>';
+    })();
+
+    // 进攻方武将
+    html += '<section class="sec' + (activeSec === 'enemyHeroes' ? ' on' : '') + '" id="sec-enemyHeroes">' +
+      '<div class="sec-head"><div><h2>进攻方 · 武将（守关将）</h2><p>禁用后该守关将不会再在对应地图守关波出场；某张地图的守关将全部禁用时，守关波退化为普通波（不出敌将）。</p></div>' + searchBox('q-enemyHeroes') + '</div>' +
+      '<div class="list" id="list-enemyHeroes">' +
+      CAT.enemyHeroes.map(function (h) {
+        var desc = '出场地图：' + esc((h.maps || []).join('、')) + ' · 技能「' + esc(h.skillName || '-') + '」';
+        return itemHtml('enemyHeroes', h.name, h.name, '', desc);
+      }).join('') + '</div></section>';
+
+    // 进攻方兵种
+    html += '<section class="sec' + (activeSec === 'enemyTroops' ? ' on' : '') + '" id="sec-enemyTroops">' +
+      '<div class="sec-head"><div><h2>进攻方 · 小兵兵种</h2><p>禁用后该兵种不会在波次里刷新（仍按波次配比权重在原启用兵种中抽取）；技能召唤的西凉骑兵不受此开关影响。</p></div></div>' +
+      '<div class="list" id="list-enemyTroops">' +
+      CAT.enemyTroops.map(function (t) {
+        var desc = '字：' + esc(t.char || '') + ' · 血量 ' + esc(t.hpPct) + '% · 速度 ' + esc(t.speed) + ' · 第 ' + esc(t.fromWave) + ' 波起出现';
+        return itemHtml('enemyTroops', t.id, t.name, '', desc);
+      }).join('') + '</div></section>';
+
+    // 活动
+    html += '<section class="sec' + (activeSec === 'activities' ? ' on' : '') + '" id="sec-activities">' +
+      '<div class="sec-head"><div><h2>活动管理</h2><p>活动启用且当前时间在开始~结束之间时生效，会显示在游戏首页「公告」页（最多显示 4 条）；时间留空表示不限。所有时间按本机时间填写。活动目前仅展示公告文案，不含掉落/关卡等玩法效果。</p></div>' +
+      '<button class="btn primary" id="btnAddAct">＋ 新增活动</button></div>' +
+      '<div id="actList"></div></section>';
+
+    // 免广告
+    html += '<section class="sec' + (activeSec === 'adfree' ? ' on' : '') + '" id="sec-adfree">' +
+      '<div class="sec-head"><div><h2>免广告用户</h2><p>白名单里的玩家（自己/朋友）无需看广告：对局中点「免广告 +2 铲子」直接获得 2 把铲子，技能抽奖可直接抽。按玩家 UID 匹配。</p></div></div>' +
+      '<div class="panel">' +
+      '<label class="checks"><input type="checkbox" id="adFreeGlobal"' + (draft.adFreeGlobal ? ' checked' : '') + '> 全体玩家免广告（一键对所有人生效，优先级高于白名单）</label>' +
+      '<div class="field"><label>免广告 UID 白名单（每行一个 UID，也支持空格/逗号分隔）</label>' +
+      '<textarea id="adFreeInput" placeholder="例如：u_abc123&#10;u_friend456">' + esc(draft.adFreeUsers.join('\n')) + '</textarea></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn" id="btnReadUid">读取本机玩家 UID 并加入白名单</button>' +
+      '<button class="btn ghost" id="btnClearUid">清空白名单</button>' +
+      '</div>' +
+      '<p class="hint" id="uidHelp" style="margin-top:10px">微信端玩家请在游戏设置页查看并复制自己的 UID 报给管理员（网页版与微信版的 UID 是各自本机生成的，不通用）；「读取本机 UID」按钮仅适用于网页版同一浏览器存档。</p>' +
+      '</div></section>';
+
+    // 运营开关 / 导入导出
+    html += '<section class="sec' + (activeSec === 'ops' ? ' on' : '') + '" id="sec-ops">' +
+      '<div class="sec-head"><div><h2>运营开关 / 导入导出</h2><p>其他管理控制策略：免体力开局、额外公告、整份配置导出/导入，方便以后接入真实服务端。</p></div></div>' +
+      '<div class="panel"><h3>运营开关</h3>' +
+      '<label class="checks"><input type="checkbox" id="freeStamina"' + (draft.freeStamina ? ' checked' : '') + '> 免体力开局（开局不扣体力，方便测试/活动期开放）</label>' +
+      '<div class="field"><label>额外公告（显示在游戏「公告」页末尾，留空不显示）</label>' +
+      '<textarea id="noticeExtra" placeholder="例如：测试服维护公告：今晚 23:00 更新…">' + esc(draft.noticeExtra) + '</textarea></div>' +
+      '</div>' +
+      '<div class="panel"><h3>服务器同步（网页后台 → 微信小游戏）</h3>' +
+      '<p class="hint">管理员在此配置后推送到自己的服务器；微信端启动/切回前台时自动拉取，<b>拉取后下一局生效</b>。服务器需按 <code>tools/admin-server.js</code> 部署，微信端需填入同一地址并把域名加入「request 合法域名」。</p>' +
+      '<div class="field"><label>服务器地址（例如 https://your-domain.com，留空=仅本机）</label>' +
+      '<input type="text" id="serverUrl" placeholder="https://your-domain.com" value="' + esc(serverBase()) + '"></div>' +
+      '<div class="field"><label>管理员口令（只存当前浏览器会话，不落盘；与服务端 --token 一致）</label>' +
+      '<input type="password" id="serverToken" placeholder="输入服务端启动时的 --token" value="' + esc(serverToken()) + '"></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
+      '<button class="btn primary" id="btnPushServer">推送到服务器</button>' +
+      '<button class="btn" id="btnPullServer">从服务器读取</button>' +
+      '</div><div id="syncStatus" class="muted"></div></div>' +
+      '<div class="panel"><h3>配置导入 / 导出</h3>' +
+      '<p class="hint">导出的是当前草稿配置 JSON；导入后会填入草稿，点「保存并应用」才会真正生效。</p>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn" id="btnExport">导出 JSON 文件</button>' +
+      '<label class="btn" style="display:inline-block">导入 JSON 文件<input type="file" id="fileImport" accept=".json,application/json" style="display:none"></label>' +
+      '<button class="btn danger" id="btnReset">恢复默认（全部启用，清空活动/白名单）</button>' +
+      '</div></div></section>';
+
+    root.innerHTML = html;
+    renderCounts();
+    bindToggles(root);
+    wireSearch('q-heroes', 'list-heroes');
+    wireSearch('q-troops', 'list-troops');
+    wireSearch('q-skills', 'list-skills,list-skills2');
+    wireSearch('q-weapons', 'list-weapons');
+    wireSearch('q-maps', 'list-maps');
+    wireSearch('q-enemyHeroes', 'list-enemyHeroes');
+    bindAdFree();
+    bindOps();
+    bindUnlocks();
+    renderActs();
+    if (lastSyncMsg) syncStatus(lastSyncMsg, lastSyncErr);
+    var actSec = document.getElementById('sec-activities');
+    if (actSec) {
+      var btn = document.getElementById('btnAddAct');
+      if (btn) btn.onclick = function () {
+        draft.activities.push({
+          id: 'act_' + Date.now().toString(36), name: '新活动', desc: '', enabled: true,
+          startAt: Date.now(), endAt: Date.now() + 24 * 3600 * 1000
+        });
+        renderActs(); markDirty(); renderNav();
+      };
+    }
+  }
+
+  function renderActs() {
+    var box = document.getElementById('actList');
+    if (!box) return;
+    if (!draft.activities.length) {
+      box.innerHTML = '<div class="panel empty">暂无活动。点右上角「＋ 新增活动」创建，设置启用与开始/结束时间后保存即可在游戏公告页生效。</div>';
+      return;
+    }
+    var now = Date.now();
+    box.innerHTML = draft.activities.map(function (a, i) {
+      var st = actStatus(a, now);
+      return '<div class="act" data-i="' + i + '">' +
+        '<div class="act-head">' +
+        '<button class="switch' + (a.enabled ? ' on' : '') + '" data-i="' + i + '" aria-label="启用活动"></button>' +
+        '<div class="act-title">' + esc(a.name || '未命名活动') + ' <span class="' + st.cls + '">' + st.text + '</span></div>' +
+        '<button class="btn sm danger" data-del="' + i + '">删除</button>' +
+        '</div>' +
+        '<div class="row2">' +
+        '<div class="field"><label>活动名称</label><input type="text" data-f="name" value="' + esc(a.name) + '" maxlength="60"></div>' +
+        '<div class="field"><label>活动 ID（可选，唯一标识）</label><input type="text" data-f="id" value="' + esc(a.id) + '" maxlength="40"></div>' +
+        '</div>' +
+        '<div class="field"><label>活动描述（显示在公告页）</label><input type="text" data-f="desc" value="' + esc(a.desc) + '" maxlength="300"></div>' +
+        '<div class="row2">' +
+        '<div class="field"><label>开始时间（留空=不限）</label><input type="datetime-local" data-f="start" value="' + msToInput(a.startAt) + '"></div>' +
+        '<div class="field"><label>结束时间（留空=不限）</label><input type="datetime-local" data-f="end" value="' + msToInput(a.endAt) + '"></div>' +
+        '</div></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.switch'), function (sw) {
+      sw.onclick = function () {
+        var i = parseInt(sw.getAttribute('data-i'), 10);
+        draft.activities[i].enabled = !draft.activities[i].enabled;
+        renderActs(); renderNav(); markDirty();
+      };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-del]'), function (b) {
+      b.onclick = function () {
+        var i = parseInt(b.getAttribute('data-del'), 10);
+        draft.activities.splice(i, 1);
+        renderActs(); renderNav(); markDirty();
+      };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-f]'), function (inp) {
+      inp.oninput = inp.onchange = function () {
+        var act = draft.activities[parseInt(inp.closest('.act').getAttribute('data-i'), 10)];
+        var f = inp.getAttribute('data-f');
+        var oldV = f === 'start' ? act.startAt : (f === 'end' ? act.endAt : act[f]);
+        if (f === 'start') act.startAt = inputToMs(inp.value);
+        else if (f === 'end') act.endAt = inputToMs(inp.value);
+        else act[f] = inp.value;
+        // 开始晚于结束会导致活动永不生效，直接回退并提示
+        if (act.startAt && act.endAt && act.startAt > act.endAt) {
+          if (f === 'start') act.startAt = oldV;
+          else if (f === 'end') act.endAt = oldV;
+          else act[f] = oldV;
+          toast('开始时间不能晚于结束时间');
+          return;
+        }
+        markDirty();
+        if (f === 'name') inp.closest('.act').querySelector('.act-title').firstChild.textContent = inp.value || '未命名活动';
+      };
+    });
+  }
+
+  function bindUnlocks() {
+    Array.prototype.forEach.call(document.querySelectorAll('input[data-ug]'), function (inp) {
+      inp.oninput = function () {
+        var g = inp.getAttribute('data-ug'), id = inp.getAttribute('data-uid');
+        if (!draft.unlockOverrides) draft.unlockOverrides = { heroes: {}, troops: {}, skills: {}, maps: {} };
+        if (!draft.unlockOverrides[g]) draft.unlockOverrides[g] = {};
+        var v = String(inp.value || '').replace(/^\s+|\s+$/g, '');
+        if (!v) delete draft.unlockOverrides[g][id];
+        else draft.unlockOverrides[g][id] = v;
+        var desc = inp.parentNode.parentNode.querySelector('.desc');
+        if (desc) {
+          var def = defaultUnlockAt(g, id);
+          var eff = v !== '' && isFinite(Number(v)) && Number(v) >= 0 ? Math.min(100000, Math.floor(Number(v))) : def;
+          desc.textContent = '默认门槛：' + def + ' 星 · 当前生效：' + eff + ' 星';
+        }
+        markDirty(); renderNav();
+      };
+      inp.onchange = function () {
+        var g = inp.getAttribute('data-ug'), id = inp.getAttribute('data-uid');
+        var cleaned = cleanUnlockOverrides(draft.unlockOverrides);
+        draft.unlockOverrides = cleaned;
+        inp.value = cleaned[g] && cleaned[g][id] !== undefined ? String(cleaned[g][id]) : '';
+        markDirty(); renderNav();
+      };
+    });
+    var q = document.getElementById('q-unlocks');
+    if (q) q.oninput = function () {
+      var kw = (q.value || '').toLowerCase().trim();
+      Array.prototype.forEach.call(document.querySelectorAll('.unlock-list .item'), function (it) {
+        it.style.display = !kw || it.textContent.toLowerCase().indexOf(kw) >= 0 ? '' : 'none';
+      });
+    };
+    var rs = document.getElementById('btnResetUnlocks');
+    if (rs) rs.onclick = function () {
+      draft.unlockOverrides = cleanUnlockOverrides(null);
+      renderSections(); markDirty(); renderNav();
+      toast('已把四组解锁门槛恢复默认（仍需点「保存并应用」生效）');
+    };
+  }
+
+  function bindAdFree() {
+    var g = document.getElementById('adFreeGlobal'), ta = document.getElementById('adFreeInput');
+    if (g) g.onchange = function () { draft.adFreeGlobal = g.checked; markDirty(); renderCounts(); };
+    if (ta) ta.oninput = function () {
+      draft.adFreeUsers = ta.value.split(/[\s,，;；]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      markDirty(); renderCounts();
+    };
+    var rd = document.getElementById('btnReadUid');
+    if (rd) rd.onclick = function () {
+      var uid = '';
+      try {
+        var sv = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+        if (sv && sv.uid) uid = String(sv.uid);
+      } catch (e) { uid = ''; }
+      if (!uid) { toast('没读到本机存档的 UID，请先在游戏里玩一下或手动填写'); return; }
+      if (draft.adFreeUsers.indexOf(uid) < 0) {
+        draft.adFreeUsers.push(uid);
+        ta.value = draft.adFreeUsers.join('\n');
+        toast('已加入本机玩家 UID：' + uid + '（记得点右上角保存并应用）');
+      } else {
+        toast('本机玩家 UID 已在白名单：' + uid);
+      }
+      markDirty(); renderCounts();
+    };
+    var cl = document.getElementById('btnClearUid');
+    if (cl) cl.onclick = function () { draft.adFreeUsers = []; if (ta) ta.value = ''; markDirty(); renderCounts(); };
+  }
+
+  function bindOps() {
+    var fs = document.getElementById('freeStamina'), ne = document.getElementById('noticeExtra');
+    if (fs) fs.onchange = function () { draft.freeStamina = fs.checked; markDirty(); };
+    if (ne) ne.oninput = function () { draft.noticeExtra = ne.value; markDirty(); };
+    var su = document.getElementById('serverUrl'), st = document.getElementById('serverToken');
+    function saveServerFields() {
+      try { localStorage.setItem(SERVER_KEY, (su ? su.value : '').trim().replace(/\/+$/, '')); } catch (e) {}
+      try { sessionStorage.setItem(TOKEN_KEY, (st ? st.value : '').trim()); } catch (e) {}
+    }
+    if (su) su.onchange = saveServerFields;
+    if (st) st.onchange = saveServerFields;
+    var pb = document.getElementById('btnPushServer'), gb = document.getElementById('btnPullServer');
+    if (pb) pb.onclick = function () { saveServerFields(); pushToServer(); };
+    if (gb) gb.onclick = function () { saveServerFields(); pullFromServer(false); };
+    var ex = document.getElementById('btnExport');
+    if (ex) ex.onclick = function () {
+      var blob = new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'zyad-admin-config.json';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 200);
+    };
+    var fi = document.getElementById('fileImport');
+    if (fi) fi.onchange = function () {
+      var f = fi.files && fi.files[0];
+      if (!f) return;
+      var r = new FileReader();
+      r.onload = function () {
+        try {
+          draft = normalize(JSON.parse(String(r.result)));
+          render(); markDirty();
+          toast('已导入 JSON 到草稿，请检查后点「保存并应用」');
+        } catch (e) { toast('JSON 格式不正确'); }
+      };
+      r.readAsText(f);
+      fi.value = '';
+    };
+    var rs = document.getElementById('btnReset');
+    if (rs) rs.onclick = function () {
+      if (!confirm('确定恢复默认？将把所有内容设为启用，并清空活动、免广告白名单、运营开关和解锁门槛覆盖（仍需点保存并应用才生效）。')) return;
+      draft = normalize(null);
+      render(); markDirty();
+      toast('已恢复默认草稿');
+    };
+  }
+
+  function render() {
+    renderNav();
+    renderSections();
+    markDirty();
+  }
+
+  document.getElementById('btnSave').onclick = saveAll;
+  document.getElementById('btnReload').onclick = function () { loadSaved(); render(); toast('已撤销未保存的修改'); };
+  document.getElementById('ver').textContent = '资料库版本 v' + (CAT.version || '-');
+  loadSaved();
+  render();
+  if (serverBase()) pullFromServer(true); else syncStatus('未填写服务器地址，仅使用本机配置', false);
+
+  // 同一浏览器其他标签页改了配置时同步刷新
+  window.addEventListener('storage', function (ev) {
+    if (ev.key === KEY) { loadSaved(); render(); toast('检测到配置已更新，已重新读取'); }
+  });
+})();
+</script>
+</body>
+</html>

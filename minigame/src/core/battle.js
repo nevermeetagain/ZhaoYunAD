@@ -11,6 +11,7 @@ var cardCode = require('./board.js').cardCode;
 var unitCells = require('./board.js').unitCells;
 var AI = require('../ai/opponent.js').AI;
 var animCfg = require('../config/anim.js');
+var adminMod = require('../admin.js');
 
 var MILLI = 1000;
 var REACH = 500;   // 射程判断加半格，敌人在相邻格远端时也算够得着
@@ -221,6 +222,10 @@ function unitStats(cfg, u, mods, talents, origin, target) {
   }
   // 狼嚎 / 虎啸 / 点钢枪的攻速（与攻击）加成：持续期内生效，重复触发取较长、不叠加
   if (u.buffTicks > 0) { cdPct += u.buffSpd || 0; dmgPct += u.buffAtk || 0; }
+  // 2026-12-29 新版：攻速符主动的永久攻速加成；攻速战格/攻击战格的参与击杀叠层。
+  if (u.skillSpdPct) cdPct += u.skillSpdPct;
+  if (u.cellBuff === 'spd') cdPct += (u.cellBuffStacks || 0) * ((mods && mods.cellSpeedLv) || 1);
+  if (u.cellBuff === 'atk') dmgPct += (u.cellBuffStacks || 0) * ((mods && mods.cellAtkLv) || 1);
   // 攻击间隔：13 位新设计武将查按档位的表；小兵和五虎 + 刘备仍是 def.cd ÷ 等级倍率（已确认方案不动）
   tabCd = u.kind === 'hero' && cfg.units.heroCdOf ? cfg.units.heroCdOf(u.hero, u.level) : 0;
   baseCd = tabCd || defCd || def.cd;
@@ -365,31 +370,59 @@ function normalizeLoadout(raw) {
   return out;
 }
 
+// 2026-12-29 WD-185：阵容归一化（名字字池/征兵池用）。只保留配置里认识的 id、去重；
+// 缺字段或空数组表示「不限制」（回落全量，旧对局/回放结果不变）。
+function normalizeRosterSide(raw, cfg) {
+  var out = { troops: null, heroes: null }, i, id;
+  if (!raw) return out;
+  if (raw.troops && raw.troops.length) {
+    out.troops = [];
+    for (i = 0; i < raw.troops.length; i++) {
+      id = String(raw.troops[i]);
+      if (cfg.units.TROOPS[id] && out.troops.indexOf(id) < 0) out.troops.push(id);
+    }
+  }
+  if (raw.heroes && raw.heroes.length) {
+    out.heroes = [];
+    for (i = 0; i < raw.heroes.length; i++) {
+      id = String(raw.heroes[i]);
+      if (cfg.units.HEROES[id] && out.heroes.indexOf(id) < 0) out.heroes.push(id);
+    }
+  }
+  return out;
+}
+
 // 局外技能装配归一化：只保留配置里认识的技能，去重，等级 1..MAX_LEVEL，槽位数固定。
-function normalizeSkillSide(raw, S, type) {
+function normalizeSkillSide(raw, S, type, admin) {
   var out = [], slots = S.SLOTS[type], table = type === 'active' ? S.ACTIVE : S.PASSIVE, i, it, used = {}, lv;
   for (i = 0; i < slots; i++) {
     it = raw && raw.length ? raw[i] : null;
-    if (it && typeof it === 'object' && table[it.id] && !used[it.id]) {
+    if (it && typeof it === 'object' && table[it.id] && !used[it.id] && adminMod.skillOn(admin, it.id)) {
       lv = Math.floor(Number(it.level) || 1);
       if (lv < 1) lv = 1;
       if (lv > S.MAX_LEVEL) lv = S.MAX_LEVEL;
       used[it.id] = true;
+      // D4 B「玩家技能固定 1 级」由 meta 存档层（normalizeSkills/chooseSkill/约战解码）与 game.js 入口强制；
+      // 引擎层保留等级参数，便于单测与平衡模拟验证 2/3 级技能数值。
       out.push({ id: it.id, level: lv });
     } else out.push(null);
   }
   return out;
 }
-function normalizeSkillLoad(raw, cfg) {
+function normalizeSkillLoad(raw, cfg, admin) {
   var S = cfg.skills;
   if (!S) return { active: [], passive: [] };
-  return { active: normalizeSkillSide(raw && raw.active, S, 'active'), passive: normalizeSkillSide(raw && raw.passive, S, 'passive') };
+  return { active: normalizeSkillSide(raw && raw.active, S, 'active', admin), passive: normalizeSkillSide(raw && raw.passive, S, 'passive', admin) };
 }
 
 function Battle(cfg, opts) {
   opts = opts || {};
   this.cfg = cfg;
   this.map = cfg.MAPS[opts.mapId] || cfg.MAPS[cfg.MAP_ORDER[0]];
+  // 2026-12-29 WD-183：后台管理的启用/禁用配置（不传时全部启用，旧对局/测试结果不变）
+  this.admin = adminMod.normalize(opts.admin);
+  this.bossList = adminMod.bossListForMap(this.map, this.admin);
+  this.enemyOrder = adminMod.filterEnemyTroops(this.admin);
   this.seed = (opts.seed >>> 0) || 1;
   this.tick = 0;
   this.ended = false;
@@ -402,7 +435,9 @@ function Battle(cfg, opts) {
   this.onCommandResult = null;
   this.controllers = opts.controllers || [null, null];
   this.loadout = [normalizeLoadout(opts.loadouts && opts.loadouts[0]), normalizeLoadout(opts.loadouts && opts.loadouts[1])];
-  this.skills = [normalizeSkillLoad(opts.skills && opts.skills[0], cfg), normalizeSkillLoad(opts.skills && opts.skills[1], cfg)];
+  // 2026-12-29 WD-185：双方阵容（武将池/上阵兵种），缺省 = 不限制（旧对局/回放结果不变）
+  this.roster = [normalizeRosterSide(opts.roster && opts.roster[0], cfg), normalizeRosterSide(opts.roster && opts.roster[1], cfg)];
+  this.skills = [normalizeSkillLoad(opts.skills && opts.skills[0], cfg, this.admin), normalizeSkillLoad(opts.skills && opts.skills[1], cfg, this.admin)];
   // 2026-12-28 审查 F1：天赋树关闭（cfg.talents.OPEN=false）时不跑 calcTalents，直接给空对象，避免死代码进入对局链路。
   this.talents = (cfg.talents && cfg.talents.OPEN) ?
     [calcTalents(opts.talents && opts.talents[0], cfg), calcTalents(opts.talents && opts.talents[1], cfg)] : [{}, {}];
@@ -425,7 +460,7 @@ function Battle(cfg, opts) {
   this.boards = [];
   this.ais = [];
   for (b = 0; b < 2; b++) {
-    board = new Board(b, this.map, cfg);
+    board = new Board(b, this.map, cfg, this.admin, this.roster[b]);
     lane = b === flip ? 1 : 2;
     board.lane = lane;
     board.rng = new Rng(mix(this.seed, lane, 1));
@@ -435,6 +470,8 @@ function Battle(cfg, opts) {
     initialWeapons = this.loadout[b].weapons;
     for (heroId in initialWeapons) {
       weaponDef = cfg.units.WEAPONS[initialWeapons[heroId].d];
+      // 2026-12-29 WD-183：后台禁用的武器不带入对局装备（英雄仍可用自己的默认武器；兵种武器被禁则不装）
+      if (!weaponDef || !adminMod.weaponOn(this.admin, initialWeapons[heroId].d)) continue;
       if (heroId.indexOf('troop:') === 0) {
         // 基础兵种武器：只接受该兵种能用的类别（见 config/units.js troopAcceptsWeapon）
         k = heroId.slice(6);
@@ -453,6 +490,16 @@ function Battle(cfg, opts) {
   }
   // 局外技能要在发牌之前装上（"屯粮"给开局馒头、"阵法"让前 N 次征兵免费）
   for (b = 0; b < 2; b++) this.boards[b].initSkills(cfg, this.skills[b]);
+  // 2026-12-29 新版被动：续命丹给对方阿斗加命（同时提高上限，否则会被原上限截掉）；
+  // 齐头并进/攻速符（全体）给对方全体加攻速。
+  for (b = 0; b < 2; b++) {
+    var eb = this.boards[1 - b];
+    if (this.boards[b].mods.enemyCdPct > 0) eb.mods.cdPct += this.boards[b].mods.enemyCdPct;
+    if (this.boards[b].mods.enemyHearts > 0) {
+      eb.maxHearts += this.boards[b].mods.enemyHearts;
+      eb.hearts = Math.min(eb.maxHearts, eb.hearts + this.boards[b].mods.enemyHearts);
+    }
+  }
   // 开局发牌和自动布阵。两边都用各自的随机流，结果确定。
   for (b = 0; b < 2; b++) this.boards[b].dealStart(this);
   this.events.length = 0;
@@ -603,6 +650,40 @@ Battle.prototype.doPickup = function (b, dropId) {
   return 'gone';
 };
 
+// 2026-12-29 新版被动：洛阳铲、农民、陨石按帧结算（只用帧计数和 B.rng，保证可重放）。
+Battle.prototype.updatePassiveSkills = function (B) {
+  var m = B.mods, lv, iv, i, e, target, total;
+  if (!m) return;
+  if (m.shovelLv > 0) {
+    lv = m.shovelLv;
+    iv = Math.max(600, 1200 - (lv - 1) * 200); // 60s / 50s / 40s
+    B.passiveShovelT = (B.passiveShovelT || 0) + 1;
+    if (B.passiveShovelT >= iv) { B.passiveShovelT = 0; B.grantShovels(this, 1, false); }
+  }
+  if (m.farmerLv > 0) {
+    lv = m.farmerLv;
+    iv = lv >= 3 ? 40 : (lv === 2 ? 60 : 100); // 5s / 3s / 2s
+    B.passiveBunT = (B.passiveBunT || 0) + 1;
+    if (B.passiveBunT >= iv) { B.passiveBunT = 0; B.gold += 1; }
+  }
+  if (m.meteorLv > 0) {
+    if (B.meteorCd > 0) B.meteorCd--;
+    total = this.map.pathLen[B.idx];
+    target = null;
+    for (i = 0; i < B.enemies.length; i++) {
+      e = B.enemies[i];
+      if (e.hp <= 0 || e.gone) continue;
+      if (e.dist >= total - 1200 && (!target || e.dist > target.dist)) target = e;
+    }
+    if (target && B.meteorCd <= 0) {
+      lv = m.meteorLv;
+      if (target.boss) this.hit(B, target, Math.max(1, Math.floor(target.maxHp * (15 + 5 * (lv - 1)) / 100)), null);
+      else this.hit(B, target, target.hp, null);
+      B.meteorCd = 300; // 15 秒
+    }
+  }
+};
+
 Battle.prototype.updateSide = function (B) {
   var i, e, c, u, burnEvery = this.cfg.units.burnEvery, burnDmg = this.cfg.units.burnDmg;
   if (B.dead) return;
@@ -610,6 +691,7 @@ Battle.prototype.updateSide = function (B) {
   if (B.hasteTicks > 0) B.hasteTicks--;
   for (i = 0; i < B.activeSkills.length; i++) if (B.activeSkills[i] && B.activeSkills[i].cd > 0) B.activeSkills[i].cd--;
   if (this.controllers[B.idx]) this.autoCast(B);
+  this.updatePassiveSkills(B);
   this.updateWaves(B);
   this.updateBoardStatuses(B);
   // 2026-12-24 张飞 Lv5 雷蛇：阿斗危急（hearts <= dangerHearts）且场上有敌人时触发一次
@@ -647,7 +729,9 @@ Battle.prototype.updateSide = function (B) {
     // 2026-12-28 WD-173：控制免疫倒计时 + 推进保底（敌人始终缓步推进，不会被彻底控死）
     var wp = this.cfg.enemies.WAVES;
     if (e.ccImm > 0) e.ccImm--;
-    if (e.rushTicks > 0) {
+    if (e.cross) {
+      // 2026-12-28 WD-179：魅惑跨格途中不累计停滞、不触发速推保底
+    } else if (e.rushTicks > 0) {
       e.rushTicks--; e.stun = 0; e.freeze = 0; e.ccImm = 0; e.stallTicks = 0; e.progressDist = e.dist;
     } else if (e.dist > (e.progressDist || 0) + 20) {
       e.progressDist = e.dist; e.stallTicks = 0;
@@ -686,6 +770,8 @@ Battle.prototype.updateSide = function (B) {
     if (wasFrozen || wasStunned) continue;
     // 2026-12-27 守关将预警/施法期间站定蓄力，不前进
     if (e.cast) continue;
+    // 2026-12-28 WD-179：魅惑转化的敌兵先直线穿越棋盘走到貂蝉身后，踏上路径后恢复沿路径推进
+    if (e.cross) { this.updateCross(B, e); continue; }
     if (e.retreat) { this.retreatEnemy(B, e); continue; }
     this.moveEnemy(B, e);
   }
@@ -762,12 +848,16 @@ function unitCellCenter(map, cell) {
 // 2026-12-28 用户裁决（WD-170）：每波只出一个兵种。开波时按当前波配比权重掷 1 次，整波普通敌兵都用这个兵种；
 // 使用棋盘自己的 B.rng，同种子可重演；守关将（boss）不受影响。
 Battle.prototype.pickWaveType = function (B) {
-  var order = this.cfg.enemies.ENEMY_TYPE_ORDER, w = waveMixAt(this.cfg, B.wave), r = B.rng.int(100), acc = 0, i;
-  for (i = 0; i < order.length; i++) {
+  // 2026-12-29 WD-183：只从后台启用的进攻方兵种里按原配比权重抽取（全启用时与原逻辑完全一致）
+  var full = this.cfg.enemies.ENEMY_TYPE_ORDER, w = waveMixAt(this.cfg, B.wave), order = this.enemyOrder || full,
+    r = B.rng.int(100), acc = 0, i, id;
+  for (i = 0; i < full.length; i++) {
+    id = full[i];
+    if (order.indexOf(id) < 0) continue;
     acc += w[i] || 0;
-    if (r < acc) return order[i];
+    if (r < acc) return id;
   }
-  return order[0];
+  return order[0] || full[0];
 };
 
 Battle.prototype.updateWaves = function (B) {
@@ -792,23 +882,24 @@ Battle.prototype.updateWaves = function (B) {
   B.spawnLeft = this.waveSize(B);
   // 每波只出一种兵种：开波时定下本波兵种，整波普通敌兵保持一致（井然有序）
   B.waveType = this.pickWaveType(B);
-  B.bossLeft = (B.wave % W.bossEvery === 0) ? 1 : 0;
+  // 2026-12-29 WD-183：后台把本图守关将全部禁用时，该波不再出守关将（退化为普通波）
+  B.bossLeft = (B.wave % W.bossEvery === 0 && this.bossList && this.bossList.length) ? 1 : 0;
   // 2026-12-27 敌将「复活」的记录只保留本波：每开新波清空本波死亡池与复活次数
   B.waveDead = [];
   B.waveRevives = 0;
   // 被动「回春」：每 5 波回复若干颗心（不超过上限）
-  if (B.mods && B.mods.healPer5 > 0 && B.wave % 5 === 0 && B.hearts < this.cfg.eco.maxHearts) {
+  if (B.mods && B.mods.healPer5 > 0 && B.wave % 5 === 0 && B.hearts < B.maxHearts) {
     var before = B.hearts;
-    B.hearts = Math.min(this.cfg.eco.maxHearts, B.hearts + B.mods.healPer5);
+    B.hearts = Math.min(B.maxHearts, B.hearts + B.mods.healPer5);
     this.emit({ t: 'heal', b: B.idx, n: B.hearts - before, hearts: B.hearts });
   }
   // 2026-12-28 WD-177：守关将波次的 wave 事件带上本波主将名与技能名（按与 rollEnemy 相同的
   // B.bossCount 轮换规则提前算好，不掷随机数、不改确定性），界面波次横幅直接写明是谁、什么技能。
   var bossName = '', bossSkill = '', bossSkillName = '';
-  if (B.bossLeft && this.map.bosses && this.map.bosses.length) {
-    var bi = B.bossCount % this.map.bosses.length;
-    bossName = this.map.bosses[bi] || '敌将';
-    bossSkill = this.map.bossSkills && this.map.bossSkills[bi] ? this.map.bossSkills[bi] : '';
+  if (B.bossLeft && this.bossList && this.bossList.length) {
+    var bi = B.bossCount % this.bossList.length;
+    bossName = this.bossList[bi].name || '敌将';
+    bossSkill = this.bossList[bi].skill || '';
     var skDef = bossSkill && this.cfg.enemies.BOSS_SKILLS[bossSkill];
     bossSkillName = skDef && skDef.name ? skDef.name : '';
   }
@@ -868,7 +959,7 @@ Battle.prototype.onBossKilled = function (B, e) {
 // 预警前先确定目标（不满足施放条件就返回 null，本次不进入预警也不进 CD）
 Battle.prototype.buildBossCast = function (B, e, sp) {
   var kind = e.skill, map = this.map, out = { kind: kind, ticks: sp.warn, totalWarn: sp.warn, lag: sp.lag || 0, params: sp, targets: [], cells: [], pts: [] };
-  var list, i, u, idx, avail, n, c, cap, active, L, total, d, pp;
+  var list, i, u, idx, avail, n, c, cap, active, L, total, d, pp, snap;
   function ptU(uu) { var p = unitCenter(map, uu); return [p.x, p.y]; }
   function ptC(cc) { var p = unitCellCenter(map, cc); return [p.x, p.y]; }
   function byLevelAsc(a, b) { return a.level === b.level ? a.id - b.id : a.level - b.level; }
@@ -958,8 +1049,18 @@ Battle.prototype.buildBossCast = function (B, e, sp) {
     avail = [];
     for (i = 0; i < (B.waveDead ? B.waveDead.length : 0); i++) if (!B.waveDead[i].revived) avail.push(B.waveDead[i]);
     if (!avail.length) return null;
-    pp = map.paths[B.idx][0];
-    out.pts.push([pp[0], pp[1]]);
+    // 2026-12-28 WD-179：招魂预警直接标在亡魂阵亡处（旧快照没有坐标时退回路径入口）
+    snap = avail[0];
+    if (typeof snap.dist === 'number') {
+      total = map.pathLen[B.idx];
+      pp = pathPointAtDist(map.paths[B.idx], total, snap.dist);
+      out.pts.push([pp.x, pp.y]);
+    } else if (typeof snap.x === 'number' && typeof snap.y === 'number') {
+      out.pts.push([snap.x, snap.y]);
+    } else {
+      pp = map.paths[B.idx][0];
+      out.pts.push([pp[0], pp[1]]);
+    }
   } else if (kind === 'qixi') {
     total = map.pathLen[B.idx];
     d = Math.floor(total * (sp.spawnPct || 50) / 100);
@@ -1058,8 +1159,22 @@ Battle.prototype.executeBossCast = function (B, e, c) {
     ev.oldCh = tch; ev.oldLevel = t.level; ev.oldType = u.type;
     B.removeUnit(u);
     base = Math.max(1, this.enemyBaseHp(B.wave, t.level, 100) * 2);
-    this.spawnEnemy(B, { boss: false, type: 'converted', char: tch, name: '', level: t.level, hp: base,
-                         speed: sp.speed, hearts: 1, reward: 1, dist: 0 });
+    // 2026-12-28 WD-179（用户原话）：桃心命中后原地化作带粉心的敌兵——小兵立刻变成敌人标识，
+    // 穿越棋盘径直往貂蝉身后走，踏上路径后再作为普通敌人沿路径进攻（不再从路径入口重新走出）。
+    total = this.map.pathLen[B.idx];
+    var joinBehind = (sp.joinBehind !== undefined && sp.joinBehind !== null) ? sp.joinBehind : 1000;
+    var joinDist = Math.max(0, e.dist - joinBehind);
+    pp = pathPointAtDist(this.map.paths[B.idx], total, joinDist);
+    ent = this.spawnEnemy(B, { boss: false, type: 'converted', char: tch, name: '', level: t.level, hp: base,
+                               speed: sp.speed, hearts: 1, reward: 1, dist: 0, converted: true });
+    ent.dist = joinDist;
+    ent.x = p.x; ent.y = p.y;
+    ent.progressDist = joinDist;   // 跨格途中不算「停滞」，不触发速推保底
+    ent.cross = {
+      sx: p.x, sy: p.y, tx: pp.x, ty: pp.y, t: 0,
+      total: Math.max(1, Math.ceil(Math.max(Math.abs(pp.x - p.x), Math.abs(pp.y - p.y)) / Math.max(1, sp.crossSpeed || sp.speed || 20))),
+      joinDist: joinDist
+    };
     ev.amount = base;
   } else if (kind === 'shibing') {
     t = c.targets[0];
@@ -1128,12 +1243,14 @@ Battle.prototype.executeBossCast = function (B, e, c) {
     // 2026-12-28 用户补充：复活的小兵变成「尸」字亡魂——速度变快、血量变厚（默认 150% 血 / 150% 速）。
     hp = Math.max(1, Math.floor(snap.maxHp * (sp.hpPct || 150) / 100));
     var corpseSpeed = Math.max(1, Math.floor((snap.speed || 26) * (sp.speedPct || 150) / 100));
+    // 2026-12-28 WD-179（用户原话）：从原单位阵亡处直接变成尸体，然后继续沿路径进攻（不再从入口生成）。
+    var sdist = (typeof snap.dist === 'number' && snap.dist > 0) ? snap.dist : 0;
     ent = this.spawnEnemy(B, { boss: false, type: snap.type, char: sp.char || '尸', name: '', level: snap.level, hp: hp,
-                               speed: corpseSpeed, hearts: snap.hearts, reward: snap.reward, dist: 0 });
+                               speed: corpseSpeed, hearts: snap.hearts, reward: snap.reward, dist: sdist });
     ent.revived = true;
     ent.corpse = true;
-    pp = this.map.paths[B.idx][0];
-    pts.push([pp[0], pp[1]]);
+    if (!sdist && typeof snap.x === 'number' && typeof snap.y === 'number') { ent.x = snap.x; ent.y = snap.y; }
+    pts.push([ent.x, ent.y]);
     ev.corpseCh = sp.char || '尸';
     ev.corpse = true;
     ev.amount = hp;
@@ -1257,10 +1374,11 @@ Battle.prototype.enemyBaseHp = function (wave, lvl, typeHpPct) {
 };
 
 Battle.prototype.rollEnemy = function (B, boss) {
-  var W = this.cfg.enemies.WAVES, BP = this.cfg.enemies.BOSS_CFG, T = this.cfg.enemies.ENEMY_TYPES, order = this.cfg.enemies.ENEMY_TYPE_ORDER;
+  var W = this.cfg.enemies.WAVES, BP = this.cfg.enemies.BOSS_CFG, T = this.cfg.enemies.ENEMY_TYPES, order = this.enemyOrder || this.cfg.enemies.ENEMY_TYPE_ORDER;
   // v0.6.26：起始等级用局外存档传入的 minLevel（未传时仍是 WAVES.levelBase=2）
   var lvl = Math.min(W.levelMax, this.minLevel + Math.floor((B.wave - 1) / W.levelStepWaves));
   if (B.rng.int(100) < W.levelJitterPct) lvl = Math.min(W.levelMax, lvl + 1);
+  if (boss && (!this.bossList || !this.bossList.length)) boss = false;
   if (!boss) {
     // 2026-12-28（WD-170）：整波只用 B.waveType 这一种兵；批次外/旧测试直接调 rollEnemy 时按当前波补掷一次并缓存
     var key = B.waveType, def;
@@ -1271,12 +1389,12 @@ Battle.prototype.rollEnemy = function (B, boss) {
              speed: def.speed, hearts: def.hearts, reward: def.reward };
   }
   var hpBase = this.enemyBaseHp(B.wave, lvl, 100);
-  var bi = B.bossCount % this.map.bosses.length;
-  var skill = this.map.bossSkills && this.map.bossSkills[bi] ? this.map.bossSkills[bi] : '';
-  var tierKey = (this.map.bossTiers && this.map.bossTiers[bi]) || 'slow';
+  var bi = B.bossCount % this.bossList.length, bl = this.bossList[bi];
+  var skill = bl.skill || '';
+  var tierKey = bl.tier || 'slow';
   var spd = bossSpeedInfo(this.cfg, tierKey);
   B.bossCount++;
-  return { boss: true, type: 'boss', char: BP.char || '将', name: this.map.bosses[bi], skill: skill, skillTier: bossTierIdx(this.map),
+  return { boss: true, type: 'boss', char: BP.char || '将', name: bl.name, skill: skill, skillTier: bossTierIdx(this.map),
            level: 0, hp: hpBase * BP.hpMult, speed: spd.speed, gait: spd.gait, speedTier: spd.key,
            hearts: BP.hearts, reward: BP.reward };
 };
@@ -1303,11 +1421,19 @@ Battle.prototype.spawnEnemy = function (B, s) {
     gait: gaitKey, speedTier: s.speedTier || '', walkTick: 0, ox: 0, oy: 0, sway: 0,
     // 召唤物标记（西凉骑兵）：不进本波复活池、结算奖励仍照常
     summoned: !!s.summoned,
+    // 2026-12-28 WD-179：魅惑转化标记 + 跨格状态（cross 为空表示正常沿路径走）
+    converted: !!s.converted, cross: null,
     // 2026-12-28 WD-173：控制免疫 / 击退递减 / 速推保底状态
     ccImm: 0, knockRes: 0, knockResAt: 0, stallTicks: 0, progressDist: 0, rushTicks: 0,
     // 2026-12-27 经验：记下打过这个敌人的己方武将 id（死亡时除击杀者外各 +1 = 0.1 经验，即助攻）
     hitBy: null
   };
+  // 2026-12-29 新版降妖符：敌将登场时最大生命降低（工作默认 15% + 每级 10%）。
+  if (e.boss && B.mods && B.mods.subdueBossLv > 0) {
+    var subPct = Math.min(60, 15 + 10 * (B.mods.subdueBossLv - 1));
+    e.maxHp = Math.max(1, Math.floor(e.maxHp * (100 - subPct) / 100));
+    e.hp = e.maxHp;
+  }
   B.enemies.push(e);
   if (s.dist || e.boss) { e.dist = s.dist || 0; this.placeEnemy(B, e); }
   // 2026-12-28 WD-176：带上当前波数，供界面在守关将登场提示里显示「第 X 波 · 敌将」与技能效果
@@ -1315,10 +1441,29 @@ Battle.prototype.spawnEnemy = function (B, s) {
   return e;
 };
 
+// 2026-12-28 WD-179：魅惑转化的敌兵「穿越格子」——从原格直线插值到貂蝉身后的路径点，
+// 全程整数运算（千分比进度，不用开方/三角函数/随机数），到达后 dist 对齐路径并恢复普通敌人行为。
+Battle.prototype.updateCross = function (B, e) {
+  var cr = e.cross, total = cr.total || 1, t = (cr.t || 0) + 1, ratio;
+  if (t >= total) {
+    e.x = cr.tx; e.y = cr.ty;
+    e.cross = null;
+    e.dist = cr.joinDist;
+    this.placeEnemy(B, e);
+    return;
+  }
+  cr.t = t;
+  ratio = Math.floor(1000 * t / total);
+  e.x = cr.sx + Math.floor((cr.tx - cr.sx) * ratio / 1000);
+  e.y = cr.sy + Math.floor((cr.ty - cr.sy) * ratio / 1000);
+};
+
 Battle.prototype.moveEnemy = function (B, e) {
   var total = this.map.pathLen[B.idx], sp = e.speed, wp = this.cfg.enemies.WAVES;
   if (e.rushTicks > 0) sp = Math.floor(sp * wp.stallSpeedPct / 100);
-  if (e.slowTicks > 0) sp = Math.floor(sp * (100 - (e.slowPct || 0)) / 100);
+  // 2026-12-29 新版淤泥：敌方移速 -enemySlowPct%；和单个敌人的减速相加（上限 85%）。
+  var slowTotal = (e.slowTicks > 0 ? (e.slowPct || 0) : 0) + ((B.mods && B.mods.enemySlowPct) ? B.mods.enemySlowPct : 0);
+  if (slowTotal > 0) sp = Math.max(1, Math.floor(sp * (100 - Math.min(85, slowTotal)) / 100));
   // 2026-12-27 敌将「黄天」：持续期间敌方全场普通小兵移速 +pct%（Boss 自己不加）
   if (!e.boss && B.htTicks > 0 && B.htPct > 0) sp = Math.floor(sp * (100 + B.htPct) / 100);
   if (sp < 1) sp = 1;
@@ -1543,7 +1688,8 @@ Battle.prototype.hit = function (B, e, dmg, src, st) {
     if (dmg <= 0) return;
   }
   // 2026-12-27 助攻记录：己方武将打过这个敌人就记下它的 id（上限 12 个，避免极端局面无限增长）
-  if (src && src.kind === 'hero' && src.id !== undefined && !(e.hitBy && e.hitBy.length >= 12)) {
+  // 2026-12-29 新版：小兵也记录参与击杀，用于攻速战格/攻击战格叠层。
+  if (src && (src.kind === 'hero' || src.kind === 'troop') && src.id !== undefined && !(e.hitBy && e.hitBy.length >= 12)) {
     if (!e.hitBy) e.hitBy = [];
     if (e.hitBy.indexOf(src.id) < 0) e.hitBy.push(src.id);
   }
@@ -1564,7 +1710,8 @@ Battle.prototype.hit = function (B, e, dmg, src, st) {
       // 2026-12-28 审查/82 号：召唤出来的西凉骑兵不进本波死亡池，避免被招魂反复拉起变成“尸”字循环。
       if (!B.waveDead) B.waveDead = [];
       B.waveDead.push({ type: e.type || 'zei', char: e.char || '', level: e.level || 1, maxHp: e.maxHp || e.hp,
-                        speed: e.speed || 26, hearts: e.hearts || 1, reward: e.reward || 1, revived: false });
+                        speed: e.speed || 26, hearts: e.hearts || 1, reward: e.reward || 1,
+                        x: e.x, y: e.y, dist: e.dist, revived: false });
     }
     if (src && src.kind === 'hero') this.gainExp(B, src, EXP_KILL);
     // 2026-12-27 助攻：其他对本敌人造成过伤害的己方武将各 +0.1 经验（每个敌人死亡只结算一次）
@@ -1572,6 +1719,8 @@ Battle.prototype.hit = function (B, e, dmg, src, st) {
       for (var hbi2 = 0; hbi2 < e.hitBy.length; hbi2++) {
         var hu2 = this.unitById(B, e.hitBy[hbi2]);
         if (hu2 && hu2.kind === 'hero' && (!src || hu2.id !== src.id)) this.gainExp(B, hu2, EXP_ASSIST);
+        // 2026-12-29 新版战格：站在攻速/攻击战格上的小兵每参与击杀 1 个敌人叠 1 层。
+        if (hu2 && hu2.kind === 'troop' && hu2.cellBuff) hu2.cellBuffStacks = (hu2.cellBuffStacks || 0) + 1;
       }
     }
     // g 用实际到手数（含聚宝加成），飘字才和账本一致
@@ -1896,7 +2045,7 @@ Battle.prototype.tryThunder = function (B) {
 // 敌将掉落的武器碎片：只按种子、棋盘和敌人 id 做确定性哈希选武器类型，不消耗波次随机流，
 // 所以不会改变已有对局/模拟器的出怪结果。位置就在敌将倒下的地方。
 Battle.prototype.spawnDrop = function (B, e) {
-  var S = this.cfg.meta && this.cfg.meta.SHARDS, order = this.cfg.units.WEAPON_ORDER, n, k, h, d, id, ttl, dr;
+  var S = this.cfg.meta && this.cfg.meta.SHARDS, order = adminMod.filterWeapons(this.admin), n, k, h, d, id, ttl, dr;
   if (!S || !order || !order.length) return;
   n = S.dropPerBoss > 0 ? Math.floor(S.dropPerBoss) : 0;
   if (!n) return;
@@ -3309,6 +3458,8 @@ Battle.prototype.checksum = function () {
       h = ck.fnvInt(h, (e.skillCd || 0) * 7 + (e.cast ? e.cast.ticks * 13 + e.cast.kind.length : -1) + (e.castFlash || 0) * 3);
       h = ck.fnvInt(h, (e.htTicks || 0) * 5 + (e.htRegenTicks || 0) + (e.revived ? 1 : 0) + (e.summoned ? 2 : 0) + 7);
       h = ck.fnvInt(h, (e.walkTick || 0) * 7 + (e.ox || 0) * 3 + (e.oy || 0) * 5 + (e.type === 'qibing' ? 17 : 0));
+      // 2026-12-28 WD-179：魅惑转化 + 跨格状态
+      h = ck.fnvInt(h, (e.converted ? 3 : 0) + (e.cross ? e.cross.t * 17 + e.cross.total * 7 + e.cross.joinDist + e.cross.sx + e.cross.sy + e.cross.tx + e.cross.ty : 0));
       if (e.hitBy && e.hitBy.length) { var hbs = 0; for (var hbi = 0; hbi < e.hitBy.length; hbi++) hbs += e.hitBy[hbi] * (hbi + 1); h = ck.fnvInt(h, hbs + 17); }
     }
     for (i = 0; i < (B.fireZones ? B.fireZones.length : 0); i++) {
@@ -3336,6 +3487,10 @@ Battle.prototype.getReplay = function () {
   return {
     v: this.cfg.version, seed: this.seed, mapId: this.map.id, minLevel: this.minLevel,
     controllers: this.controllers, loadouts: this.loadout, skills: this.skills, replayMeta: this.replayMeta,
+    // 2026-12-29 WD-184：带上后台配置快照，后台启停改写发牌/掉落/boss 池时回放仍能确定性重演
+    admin: this.admin,
+    // 2026-12-29 WD-185：带上双方阵容快照（名字字池/征兵池随阵容变化，回放必须同源）
+    roster: this.roster,
     cmds: this.log.slice(), result: this.result
   };
 };

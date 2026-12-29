@@ -1,47 +1,51 @@
 'use strict';
-// 局外技能（每局结束后技能抽奖）：主动 2 栏、被动 5 栏。
-// 纯数据：不读时间、不调随机数、不碰平台接口。数值为工作默认，登记在 docs/02-需求/36。
-// 主动技能在战斗中由玩家点右上角技能钮释放（按 cd 帧冷却）；被动技能整局生效。
-var SLOTS = { active: 2, passive: 5 };
-var MAX_LEVEL = 3;
+// 新版玩家技能（2026-12-29 用户裁决）：
+//   · 主动 2 槽 + 被动 3 槽；每局结束二选一（随机技能池抽奖 / 3 选 1 购买），只能选一种；
+//   · 从原版调研清单里去掉御敌千里、墨汁、双刀；升职令改为新版概率；新增攻速战格、攻击战格两个被动；
+//   · 原版未公开数值的部分在 docs/02-需求/80 登记为工作默认，数值集中改这里。
+// 纯数据：不读时间、不调随机数、不碰平台接口。
+var SLOTS = { active: 2, passive: 3 };
+var MAX_LEVEL = 3;       // 引擎内技能等级上限（供平衡模拟/规则单测）；D4 B 玩家实战固定 1 级由 meta 存档层与 game 入口强制
 var DRAW = {
-  count: 3,           // 每次抽 3 个候选，玩家任选 1 个
-  cost: 20,           // 花刀币抽一次
-  sharePerDay: 1,     // 每天分享抽奖次数上限
-  adPerDay: 3,        // 每天看广告抽奖次数上限
-  pendingCap: 9       // 最多攒几次未用的抽奖（每完成一局 +1）
+  count: 3,              // 三选一商店每次给 3 个候选
+  shopPrice: 30,         // 三选一购买默认价格（有原版价格的按原版折半）
+  adFreeChancePct: 40,   // 三选一商店每次有 40% 概率出现 1 个“看广告免费拿”
+  pendingCap: 1          // 每局最多持有 1 次补给机会（购买与抽奖共用）
 };
 
-// 主动技能：kind 决定 core/battle.js 里 castActive 的分支；base 是 1 级效果，step 是每升 1 级的增量；cd 单位帧（50ms）。
-var ACTIVE_ORDER = ['feijian', 'leiting', 'jiliang', 'yuanjun', 'bingfeng', 'gubing', 'tieshan', 'qudi'];
+// 主动技能：kind 对应 core/board.js 的 castActive 分支；base/step 是 1 级/每级增量；cd 单位帧（50ms）。
+var ACTIVE_ORDER = ['gongsufu', 'shenbingfu', 'maobi', 'lianbingfu', 'baozi', 'yantai', 'lajitong', 'dilei', 'xianjing', 'baimabingfu'];
 var ACTIVE = {
-  feijian:  { name: '万剑归宗', kind: 'allDamage',   base: 30,   step: 15,   cd: 600, desc: '万剑齐落，对场上所有敌人造成 30 点伤害（每级 +15）' },
-  leiting:  { name: '雷霆一击', kind: 'frontDamage', base: 45,   step: 20,   cd: 500, count: 3, desc: '雷劈最靠前的 3 个敌人，每个 45 点伤害（每级 +20）' },
-  jiliang:  { name: '粮草先行', kind: 'gold',        base: 30,   step: 20,   cd: 700, desc: '立刻获得 30 个馒头（每级 +20）' },
-  yuanjun:  { name: '天降援军', kind: 'reinforce',   base: 2,    step: 1,    cd: 800, desc: '在己方空格召唤 2 个 1 级小兵（每级 +1）' },
-  bingfeng: { name: '冰封千里', kind: 'freeze',      base: 80,   step: 40,   cd: 800, desc: '冻结场上所有敌人 80 帧（每级 +40）' },
-  gubing:   { name: '擂鼓助威', kind: 'haste',       base: 25,   step: 10,   cd: 700, ticks: 200, desc: '全军攻速提升 25%，持续 10 秒（每级 +10%）' },
-  tieshan:  { name: '固守待援', kind: 'heal',        base: 2,    step: 1,    cd: 900, desc: '阿斗回复 2 颗心（每级 +1，最多 10 颗）' },
-  qudi:     { name: '一夫当关', kind: 'knock',       base: 1500, step: 500,  cd: 700, desc: '把场上所有敌人击退 1.5 格（每级 +0.5 格）' }
+  gongsufu:     { name: '攻速符',     price: 40, kind: 'hasteOne',  base: 40, step: 10, cd: 1000, desc: '自动强化己方当前等级最高的单位：攻速 +40%（本场对局有效）' },
+  shenbingfu:   { name: '神兵符',     kind: 'upgrade',    base: 1,  step: 0,  cd: 900, desc: '己方等级最低的单位升 1 级（小兵/武将都可）' },
+  maobi:        { name: '毛笔',       kind: 'rewrite',    base: 1,  step: 0,  cd: 1100, desc: '随机改写场上一张名字字（可重新拼成武将）' },
+  lianbingfu:   { name: '练兵符',     kind: 'train',      base: 1,  step: 0,  cd: 700, desc: '随机 1 个己方单位：50% 升 1 级、50% 降 1 级（最低 1 级）' },
+  baozi:        { name: '包子',       price: 25, kind: 'luckyHeal', base: 1, step: 0, cd: 900, desc: '55% 给阿斗 +1 条命，45% 扣 1 条命' },
+  yantai:       { name: '砚台',       kind: 'slowAll',    base: 30, step: 10, cd: 900, ticks: 200, desc: '泼墨：全场敌人移速降低 30%，持续 10 秒' },
+  lajitong:     { name: '垃圾桶',     kind: 'recycle',    base: 8,  step: 4,  cd: 600, desc: '回收己方等级最低的小兵，换 8 个馒头' },
+  dilei:        { name: '地雷',       kind: 'frontDamage', base: 35, step: 15, cd: 500, count: 1, desc: '地雷炸最靠前的 1 个敌人，造成 35 伤害' },
+  xianjing:     { name: '陷阱',       kind: 'trap',       base: 30, step: 15, cd: 700, count: 3, desc: '陷阱困住最靠前的 3 个敌人 1.5 秒' },
+  baimabingfu:  { name: '白马兵符',   kind: 'upgradeQi',  base: 1,  step: 0,  cd: 900, desc: '优先让己方 1 个骑兵升 1 级（没有骑兵时改为其他小兵）' }
 };
 
-// 被动技能：stat 对应 core/battle.js 里 mods 的字段；per 是每级增量。
-var PASSIVE_ORDER = ['qiangbing', 'jiansu', 'jiedian', 'zhunbei', 'nongzhuang', 'shenxing', 'lianjin', 'kuangbao', 'jubao', 'shouxin', 'zhenfa', 'huichun'];
+// 被动技能：base 是 1 级值，step 是每升 1 级的增量；enemyStat/enemyBase/enemyStep 是同时给对方的效果。
+var PASSIVE_ORDER = ['luoyangchan', 'nongmin', 'jinchanchan', 'zhaoxianbang', 'mojinxiaowei', 'qitoubingjin', 'gongsufuquant', 'yuni', 'yunshi', 'jiangyaofu', 'xumingdan', 'dabuwan', 'shengzhiling', 'gongsuzhange', 'gongjizhange'];
 var PASSIVE = {
-  qiangbing:   { name: '强兵',   stat: 'dmgPct',         per: 10, desc: '全军伤害 +10%（每级 +10%）' },
-  jiansu:      { name: '疾攻',   stat: 'cdPct',          per: 8,  desc: '全军攻速提升 8%（每级 +8%）' },
-  jiedian:     { name: '节俭',   stat: 'summonCut',      per: 2,  desc: '征兵费用 -2 馒头（每级 -2，最低 4）' },
-  zhunbei:     { name: '屯粮',   stat: 'startGold',      per: 10, desc: '开局多 10 个馒头（每级 +10）' },
-  // 2026-12-21 农民暂不做（见 economy.js farmerOpen），农庄依赖农民产出，先标 off 退出抽奖池。
-  nongzhuang:  { name: '农庄',   stat: 'farmerPct',      per: 25, off: true, desc: '农民产馒头加快 25%（每级 +25%）' },
-  shenxing:    { name: '神行',   stat: 'rangePct',       per: 10, desc: '全军射程 +10%（每级 +10%）' },
-  lianjin:     { name: '连击',   stat: 'skillEveryCut',  per: 1,  desc: '武将武器技能触发少 1 次攻击（每级 -1，最低 2 次）' },
-  kuangbao:    { name: '狂暴',   stat: 'heroDmgPct',     per: 12, desc: '武将伤害 +12%（每级 +12%）' },
-  jubao:       { name: '聚宝',   stat: 'killBonus',      per: 1,  desc: '击杀敌人多掉 1 个馒头（每级 +1）' },
-  shouxin:     { name: '守心',   stat: 'hitBonus',       per: 3,  desc: '阿斗被碰时多补 3 个馒头（每级 +3）' },
-  // 2026-12-21 v0.6.10：原版开局空营空盘，阵法改为"前 N 次征兵免费"（不破坏开局空营空盘）。
-  zhenfa:      { name: '阵法',   stat: 'freeSummons',    per: 1,  desc: '开局前 N 次征兵不花馒头（N=等级）' },
-  huichun:     { name: '回春',   stat: 'healPer5',       per: 1,  desc: '每 5 波阿斗回复 1 颗心（每级 +1）' }
+  luoyangchan:  { name: '洛阳铲',       stat: 'shovelLv',     base: 1,  step: 1,  desc: '每 60 秒自动获得 1 把铲子' },
+  nongmin:      { name: '农民',         stat: 'farmerLv',     base: 1,  step: 1,  desc: '自动产馒头：每 5 秒 +1 个馒头' },
+  jinchanchan:  { name: '金铲铲',       stat: 'goldShovelLv', base: 1,  step: 1,  desc: '每次用铲子开荒地额外 +2 个馒头' },
+  zhaoxianbang: { name: '招贤榜',       stat: 'zhaoxianLv',   base: 1,  step: 1,  desc: '征兵营抽到名字字的权重翻倍' },
+  mojinxiaowei: { name: '摸金校尉',     stat: 'digGoldLv',    base: 1,  step: 1,  desc: '每次铲地额外获得 1～10 个馒头' },
+  qitoubingjin: { name: '齐头并进',     price: 45, stat: 'cdPct', base: 50, step: 10, enemyStat: 'enemyCdPct', enemyBase: 30, enemyStep: 6, desc: '我方全体攻速 +50%，敌方全体攻速 +30%' },
+  gongsufuquant:{ name: '攻速符（全体）', price: 30, stat: 'cdPct', base: 10, step: 4, enemyStat: 'enemyCdPct', enemyBase: 10, enemyStep: 4, desc: '双方全体攻速 +10%' },
+  yuni:         { name: '淤泥',         stat: 'enemySlowPct', base: 10, step: 5,  desc: '敌方全体移速 -10%' },
+  yunshi:       { name: '陨石',         stat: 'meteorLv',     base: 1,  step: 1,  desc: '敌人接近阿斗时自动落陨石：秒杀普通敌兵，对敌将造成 15% 最大生命伤害（冷却 15 秒）' },
+  jiangyaofu:   { name: '降妖符',       stat: 'subdueBossLv', base: 1,  step: 1,  desc: '敌将登场时最大生命 -15%' },
+  xumingdan:    { name: '续命丹',       price: 25, stat: 'selfHearts', base: 5, step: 1, enemyStat: 'enemyHearts', enemyBase: 3, enemyStep: 0, desc: '我方阿斗 +5 条命，敌方阿斗 +3 条命' },
+  dabuwan:      { name: '大补丸',       price: 20, stat: 'selfHearts', base: 3, step: 1, desc: '我方阿斗 +3 条命' },
+  shengzhiling: { name: '升职令',       stat: 'promoteLv',    base: 1,  step: 1,  desc: '征兵营小兵 15% 概率直接 2 级、5% 概率直接 3 级' },
+  gongsuzhange: { name: '攻速战格',     stat: 'cellSpeedLv',  base: 1,  step: 1,  desc: '开局随机 1 个白格为攻速战格：格上单位每参与击杀 +1% 攻速' },
+  gongjizhange: { name: '攻击战格',     stat: 'cellAtkLv',    base: 1,  step: 1,  desc: '开局随机 1 个白格为攻击战格：格上单位每参与击杀 +1% 攻击力' }
 };
 
 var ALL_ORDER = [];
@@ -56,6 +60,21 @@ function typeOf(id) {
   if (PASSIVE[id]) return 'passive';
   return '';
 }
+function priceOf(id) {
+  var d = ACTIVE[id] || PASSIVE[id];
+  return d && d.price ? d.price : DRAW.shopPrice;
+}
+// 2026-12-29 神秘商人品质标签：有原版资料/截图的按资料，其余为工作默认（待核实）。
+var RARITY = {
+  gongsufu: '史诗', shenbingfu: '传说', maobi: '传说', lianbingfu: '卓越', baozi: '卓越',
+  yantai: '卓越', lajitong: '稀有', dilei: '卓越', xianjing: '稀有', baimabingfu: '传说',
+  luoyangchan: '史诗', nongmin: '史诗', jinchanchan: '史诗', zhaoxianbang: '史诗', mojinxiaowei: '卓越',
+  qitoubingjin: '史诗', gongsufuquant: '卓越', yuni: '稀有', yunshi: '史诗', jiangyaofu: '卓越',
+  xumingdan: '稀有', dabuwan: '稀有', shengzhiling: '卓越', gongsuzhange: '卓越', gongjizhange: '卓越'
+};
+function rarityOf(id) {
+  return RARITY[id] || '卓越';
+}
 
 module.exports = {
   SLOTS: SLOTS,
@@ -66,5 +85,7 @@ module.exports = {
   ACTIVE_ORDER: ACTIVE_ORDER,
   PASSIVE_ORDER: PASSIVE_ORDER,
   ALL_ORDER: ALL_ORDER,
-  typeOf: typeOf
+  typeOf: typeOf,
+  priceOf: priceOf,
+  rarityOf: rarityOf
 };

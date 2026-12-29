@@ -15,20 +15,22 @@ var META_ECON = {
   waveCoins: 0,        // 已按新规则取消波次奖励（保留字段为 0，避免旧引用出错）
   waveCoinCap: 0,
   firstHeroCoins: 0,   // 已取消"首次召唤武将送刀币"
-  skillDrawCost: 20,   // 技能抽奖：花 20 刀币抽一次
-  skillDrawCap: 9,     // 未用抽奖最多攒 9 次
-  duelCoins: 10        // 好友约战胜者同样 10 刀币（由 winCoins 结算）
+  skillDrawCost: 20,   // 旧字段保留兼容（现行规则：每局补给机会内看广告抽 1 次，不花刀币抽）
+  skillDrawCap: 9,     // 旧字段保留兼容
+  duelCoins: 10,       // 好友约战胜者同样 10 刀币（由 winCoins 结算）
+  staminaAdAdd: 5,     // D7 A：看广告补体力每次 +5
+  staminaAdDailyMax: 3,// D7 A：广告补体力每日最多 3 次（白名单免播广告也计次数）
+  staminaStoreMax: 30  // 体力存储上限 30：0 点回满到至少 10，签到/广告/购买多出的体力可暂存到 30
 };
 META_ECON.staminaCost = META_ECON.matchStaminaCost;
 META_ECON.staminaMax = META_ECON.maxStamina;
 
-// 匹配规则（2026-12-19）：校尉及以上进入真人匹配通道；5 秒没匹配到就落到同图同段位镜像。
-// 2026-12-28 审查 E2：短提示里不写 AI/镜像等来源标签，但帮助/公告必须明确说明“对手由系统生成电脑镜像”，
-// 不暗示真人；当前原型没有服务端匹配池，5 秒等待后一定落到本地镜像。
+// 匹配规则：校尉及以上进入外部匹配通道；等待超时或低段直接由本地生成对手。
+// 2026-12-29 D6 用户裁决：所有玩家可见文案统一写「匹配实力相近的对手」，不写「电脑/镜像/没有真人」。
 var META_MATCH = {
   realMinRankIndex: 5,   // 校尉在 RANKS 里的下标
-  waitMs: 5000,          // 真人匹配最长等待
-  revealMs: 1700         // 匹配到之后展示双方横幅的时间
+  waitMs: 5000,          // 外部匹配最长等待
+  revealMs: 3000         // 展示双方横幅时长：低段直入、等待超时、外部回调三路统一（工作默认 3 秒）
 };
 
 var QUALITY_ORDER = ['white', 'green', 'blue', 'purple', 'gold'];
@@ -80,7 +82,26 @@ var RANKS = [
   { name: '大将军' }
 ];
 var STARS_PER_RANK = RANK_RULES.levelsPerRank * RANK_RULES.starsPerLevel;   // 15
-var MAX_STARS = RANKS.length * STARS_PER_RANK - 1;                         // 179：大将军 5-3 星
+var MAX_STARS = RANKS.length * STARS_PER_RANK - 1;                         // 179：段位刻度上限（大将军 5-3）
+var MAX_STAR_VALUE = 999999;                                               // D6 A：玩家星数存储硬顶（防溢出，不设 179 封顶）
+
+// 每日签到（D8 + 用户「每日登录活动应该保留」裁决）：
+//   每日领 +10 体力、按连续天数发刀币；抽奖池 50% 3 碎片 / 25% 6 碎片 / 25% 15 刀币，连 2 次未中碎片第 3 次必中 6 碎片；
+//   累计每满 3 天送 1 件蓝品武器（吸收原版第 3 天武器里程碑，轮换无专属主限制的三把蓝武）；今日领完可广告双倍 1 次。
+var SIGNIN = {
+  staminaDaily: 10,
+  coinsByDay: [20, 30, 40, 40, 50, 60, 80],
+  shardChances: [
+    { shards: 3, weight: 50 },
+    { shards: 6, weight: 25 },
+    { coins: 15, weight: 25 }
+  ],
+  pityMisses: 2,
+  pityShards: 6,
+  milestoneEvery: 3,
+  milestoneWeapons: ['guding', 'huxiao', 'tietai'],
+  doubleAdDailyMax: 1
+};
 RANKS.forEach(function (r, i) {
   r.index = i;
   r.minStars = i * STARS_PER_RANK;
@@ -115,6 +136,8 @@ module.exports = {
   RANK_RULES: RANK_RULES,
   STARS_PER_RANK: STARS_PER_RANK,
   MAX_STARS: MAX_STARS,
+  MAX_STAR_VALUE: MAX_STAR_VALUE,
+  SIGNIN: SIGNIN,
   RANKS: RANKS,
   PROVINCES: PROVINCES,
   SETTINGS: SETTINGS,

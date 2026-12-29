@@ -6,7 +6,61 @@ function WechatPlatform() {
   this._screen = null;
   this._info = null;
   this._resize = null;
+  this._ad = null;
+  this._adPending = null;
+  this.adReady = false;
+  this._initRewardedAd();
 }
+
+// 2026-12-29：接入微信激励视频广告（基础库 >= 2.0.4，小游戏端全局单例）。
+// 官方要求：onClose 回调里必须判断 res && res.isEnded，只有完整看完才发奖励；
+// 中途退出、加载失败、拉取失败都不能发奖励。广告位 id 在 config/ads.js 里配置，留空则保持关闭。
+WechatPlatform.prototype._initRewardedAd = function () {
+  var self = this, cfg, id;
+  try { cfg = require('../config/ads.js'); } catch (e) { cfg = null; }
+  id = cfg && cfg.REWARDED_VIDEO_UNIT_ID ? String(cfg.REWARDED_VIDEO_UNIT_ID) : '';
+  if (!id || typeof wx === 'undefined' || typeof wx.createRewardedVideoAd !== 'function') return;
+  try {
+    this._ad = wx.createRewardedVideoAd({ adUnitId: id });
+    this._ad.onClose(function (res) {
+      var cb = self._adPending;
+      self._adPending = null;
+      // 基础库 >= 2.1.0 用 res.isEnded；极老基础库 res 为 undefined 时按官方兼容写法视为看完。
+      if (cb) cb(!!((res && res.isEnded) || res === undefined));
+    });
+    this._ad.onError(function () {
+      var cb = self._adPending;
+      self._adPending = null;
+      if (cb) cb(false);
+    });
+    this.adReady = true;
+  } catch (e2) {
+    this._ad = null;
+    this.adReady = false;
+  }
+};
+
+WechatPlatform.prototype.showAd = function (cb) {
+  var self = this, p;
+  if (!this.adReady || !this._ad) { if (cb) cb(false); return; }
+  if (this._adPending) { if (cb) cb(false); return; }
+  this._adPending = cb || function () {};
+  try { p = this._ad.show(); } catch (e) { this._adPending = null; if (cb) cb(false); return; }
+  if (p && typeof p.catch === 'function') {
+    p.catch(function () {
+      // 首次 show 失败通常需要先 load() 再展示；仍失败则回调 false，绝不发奖励。
+      var lp;
+      try { lp = self._ad.load(); } catch (e2) { var c0 = self._adPending; self._adPending = null; if (c0) c0(false); return; }
+      if (lp && typeof lp.then === 'function') {
+        lp.then(function () { return self._ad.show(); }).catch(function () {
+          var c = self._adPending; self._adPending = null; if (c) c(false);
+        });
+      } else {
+        var c1 = self._adPending; self._adPending = null; if (c1) c1(false);
+      }
+    });
+  }
+};
 
 WechatPlatform.prototype.createCanvas = function () {
   if (!this._screen) {
@@ -77,6 +131,41 @@ WechatPlatform.prototype.getMapRotationConfig = function () {
   try { return wx.getStorageSync('zyad_map_rotation') || null; } catch (e) { return null; }
 };
 
+// 2026-12-29 WD-183：后台管理系统配置（启用/禁用、活动、免广告用户、运营开关），
+// 2026-12-29 WD-184：优先读本地缓存（由 pullAdminConfig 从服务端写入），保证离线也能开局。
+WechatPlatform.prototype.getAdminConfig = function () {
+  try { return wx.getStorageSync('zyad_admin_config') || null; } catch (e) { return null; }
+};
+
+// 2026-12-29 WD-184：从后台配置服务端拉取并落盘到 zyad_admin_config，
+// game.js 每秒轮询的 syncAdmin 会自动读到新配置，规则层不用改。
+// 服务器地址优先取 wx storage 的 zyad_server_url（开发者工具调试可临时覆盖），否则取 config/server.js。
+WechatPlatform.prototype.pullAdminConfig = function (cb) {
+  var base = '', url;
+  try { base = wx.getStorageSync('zyad_server_url') || ''; } catch (e) { base = ''; }
+  if (!base) {
+    try { base = require('../config/server.js').ADMIN_SERVER_URL || ''; } catch (e2) { base = ''; }
+  }
+  base = String(base || '').replace(/\/+$/, '');
+  if (!base || typeof wx.request !== 'function') { if (cb) cb(false); return; }
+  url = base + '/api/admin-config';
+  try {
+    wx.request({
+      url: url,
+      method: 'GET',
+      timeout: 8000,
+      success: function (res) {
+        var d = res && res.data;
+        if (res && res.statusCode === 200 && d && d.ok && d.config) {
+          try { wx.setStorageSync('zyad_admin_config', JSON.stringify(d.config)); } catch (e) {}
+          if (cb) cb(true);
+        } else if (cb) cb(false);
+      },
+      fail: function () { if (cb) cb(false); }
+    });
+  } catch (e3) { if (cb) cb(false); }
+};
+
 WechatPlatform.prototype.vibrate = function () {
   try { wx.vibrateShort({ type: 'light' }); } catch (e) { /* 不支持就算了 */ }
 };
@@ -116,13 +205,6 @@ WechatPlatform.prototype.getLaunchQuery = function () {
 WechatPlatform.prototype.findRealMatch = function (opts, cb) {
   var ms = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0;
   setTimeout(function () { cb(null); }, ms);
-};
-
-// 激励视频占位：当前原型未接广告位，直接回调成功；adReady=false 时界面不显示任何广告入口。
-// 2026-12-28 审查 E3：真正接入微信激励视频后，再把 adReady 置 true 并替换 showAd。
-WechatPlatform.prototype.adReady = false;
-WechatPlatform.prototype.showAd = function (cb) {
-  if (cb) cb(true);
 };
 
 WechatPlatform.prototype.copyText = function (text) {

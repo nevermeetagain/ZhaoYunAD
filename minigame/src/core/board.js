@@ -7,6 +7,7 @@
 // 两字名横着占 2 格、竖着占 2 格，三字名占 3 格（视频里"马超"横跨两格）。
 // 棋盘自己不推进时间，时间由 battle.js 驱动。这里只改数据、发事件，不画任何东西。
 var Rng = require('./rng.js').Rng;
+var adminMod = require('../admin.js');
 
 var KIND_CODE = { troop: 1, char: 2, hero: 3, farmer: 4 };
 var CARD_CODE = { troop: 1, char: 2, shovel: 3 };
@@ -48,11 +49,15 @@ function clearDebuffs(u) {
 // 技能特效落点（毫格）：8 列中点（x=4000）、我方半场中点（y=7500）、对手半场中点（y=2500）。
 var COLS_CENTER = 4000, ROWS_CENTER_MY = 7500, ROWS_CENTER_OPP = 2500;
 
-function Board(idx, map, cfg) {
+function Board(idx, map, cfg, admin, roster) {
   var n = map.cols * map.rows, i;
   this.idx = idx;
   this.map = map;
   this.cfg = cfg;
+  // 2026-12-29 WD-183：后台管理的启用/禁用配置（用于发牌池过滤；不传时全部启用）
+  this.admin = admin || null;
+  // 2026-12-29 WD-185：这一方的阵容（武将池/上阵兵种，纯规则数据，影响名字字池与征兵池；不传时全量）
+  this.roster = roster || null;
   this.gold = cfg.eco.startGold;
   this.summons = 0;
   this.hearts = cfg.eco.hearts;
@@ -90,12 +95,19 @@ function Board(idx, map, cfg) {
   this.unlocked = {};      // 历史存档字段（2026-12-28 起 19 将全部默认解锁，不再有隐藏武将）
   this.trainLeft = cfg.eco.lianbingCharges;  // 练兵次数
   this.autoPlaced = 0;     // 开局自动布了几个
-  // 局外技能（2026-12-19）：主动最多 2 个（各自冷却），被动最多 5 个（整局生效，汇总到 mods）。
+  // 局外技能（2026-12-29 新版）：主动最多 2 个（各自冷却），被动最多 3 个（整局生效，汇总到 mods）。
   this.activeSkills = [];
   this.passives = [];
-  this.mods = { dmgPct: 0, cdPct: 0, summonCut: 0, startGold: 0, farmerPct: 0, rangePct: 0, skillEveryCut: 0, heroDmgPct: 0, killBonus: 0, hitBonus: 0, autoPlace: 0, freeSummons: 0, healPer5: 0 };
+  this.mods = { dmgPct: 0, cdPct: 0, summonCut: 0, startGold: 0, farmerPct: 0, rangePct: 0, skillEveryCut: 0, heroDmgPct: 0, killBonus: 0, hitBonus: 0, autoPlace: 0, freeSummons: 0, healPer5: 0,
+    shovelLv: 0, farmerLv: 0, goldShovelLv: 0, zhaoxianLv: 0, digGoldLv: 0, enemyCdPct: 0, enemySlowPct: 0, meteorLv: 0, subdueBossLv: 0,
+    selfHearts: 0, enemyHearts: 0, promoteLv: 0, cellSpeedLv: 0, cellAtkLv: 0 };
   this.hasteTicks = 0;
   this.hastePct = 0;
+  this.buffCells = {};       // 格子 → 'spd' / 'atk'（2026-12-29 新版被动战格）
+  this.maxHearts = cfg.eco.maxHearts;
+  this.passiveShovelT = 0;
+  this.passiveBunT = 0;
+  this.meteorCd = 0;
   this.thunderUsed = false; // 2026-12-24 张飞 Lv5 雷蛇：每方每局仅触发一次
   // 2026-12-27 敌方守关将技能带来的本方状态（全部按帧计数，确定性）：
   //   locked       被「锁格」封住的格子：cell -> { ticks, src }（src 是施法敌将 id，击杀它立刻解锁）
@@ -115,9 +127,14 @@ function Board(idx, map, cfg) {
 
 // 把 {active:[{id,level}|null..], passive:[...]} 装到这一方。只认配置表里存在的技能。
 Board.prototype.initSkills = function (cfg, load) {
-  var S = cfg.skills, mods = this.mods, i, k, it, def, lv;
+  var S = cfg.skills, mods = this.mods, i, k, it, def, lv, cand, self = this, wantSpd, wantAtk, c;
   this.activeSkills = [];
   this.passives = [];
+  this.buffCells = {};
+  this.maxHearts = this.cfg.eco.maxHearts;
+  this.passiveShovelT = 0;
+  this.passiveBunT = 0;
+  this.meteorCd = 0;
   this.hasteTicks = 0;
   this.hastePct = 0;
   for (k in mods) mods[k] = 0;
@@ -125,17 +142,51 @@ Board.prototype.initSkills = function (cfg, load) {
   for (i = 0; i < S.SLOTS.active; i++) {
     it = load.active ? load.active[i] : null;
     if (it && S.ACTIVE[it.id]) {
-      lv = Math.max(1, Math.min(S.MAX_LEVEL, it.level || 1));
+      lv = Math.floor(Number(it.level) || 1);
+      if (lv < 1) lv = 1;
+      if (lv > S.MAX_LEVEL) lv = S.MAX_LEVEL;   // D4 B 玩家恒 1 级由 meta/game 层保证；引擎保留等级供模拟与测试
       this.activeSkills.push({ id: it.id, level: lv, cd: 0 });
     } else this.activeSkills.push(null);
   }
   for (i = 0; i < S.SLOTS.passive; i++) {
     it = load.passive ? load.passive[i] : null;
     if (it && S.PASSIVE[it.id]) {
-      lv = Math.max(1, Math.min(S.MAX_LEVEL, it.level || 1));
+      lv = Math.floor(Number(it.level) || 1);
+      if (lv < 1) lv = 1;
+      if (lv > S.MAX_LEVEL) lv = S.MAX_LEVEL;   // D4 B 玩家恒 1 级由 meta/game 层保证；引擎保留等级供模拟与测试
       def = S.PASSIVE[it.id];
       this.passives.push({ id: it.id, level: lv });
-      if (mods[def.stat] !== undefined) mods[def.stat] += def.per * lv;
+      // 2026-12-29 新版：所有被动统一用 base + step*(等级-1)，不再只乘 per。
+      if (def.stat && mods[def.stat] !== undefined) {
+        mods[def.stat] += (def.base || 0) + (def.step || 0) * (lv - 1);
+      }
+      if (def.enemyStat && mods[def.enemyStat] !== undefined) {
+        mods[def.enemyStat] += (def.enemyBase || 0) + (def.enemyStep || 0) * (lv - 1);
+      }
+    }
+  }
+  if (mods.selfHearts > 0) {
+    this.maxHearts = this.cfg.eco.maxHearts + mods.selfHearts;
+    this.hearts = Math.min(this.maxHearts, this.hearts + mods.selfHearts);
+  }
+  // 攻速战格 / 攻击战格：从开局 6 个默认白格中随机挑空格（用本局随机流，保证重放一致）。
+  wantSpd = mods.cellSpeedLv > 0;
+  wantAtk = mods.cellAtkLv > 0;
+  if (wantSpd || wantAtk) {
+    cand = [];
+    for (i = 0; i < this.cells.length; i++) {
+      if (this.mine(i) && this.cells[i] === 3) cand.push(i);
+    }
+    if (!cand.length) {
+      for (i = 0; i < this.cells.length; i++) if (this.mine(i) && this.cells[i] === 2) cand.push(i);
+    }
+    if (wantSpd && cand.length) {
+      c = cand.splice(this.rng ? this.rng.int(cand.length) : 0, 1)[0];
+      this.buffCells[c] = 'spd';
+    }
+    if (wantAtk && cand.length) {
+      c = cand.splice(this.rng ? this.rng.int(cand.length) : 0, 1)[0];
+      this.buffCells[c] = 'atk';
     }
   }
   this.gold += mods.startGold;
@@ -149,7 +200,7 @@ Board.prototype.castActive = function (battle, slot) {
   var S = this.cfg.skills, def = S.ACTIVE[a.id];
   if (!def) return 'none';
   var val = def.base + def.step * (a.level - 1), kind = def.kind;
-  var alive = [], i, e, pts = [], list, free, c, T = this.troopPool();
+  var alive = [], i, e, u, cand, pts = [], list, free, c, T = this.troopPool(), k, hd, curCh;
   for (i = 0; i < this.enemies.length; i++) {
     e = this.enemies[i];
     if (e.hp > 0 && !e.gone) alive.push(e);
@@ -183,8 +234,128 @@ Board.prototype.castActive = function (battle, slot) {
     this.hasteTicks = def.ticks;
     this.hastePct = val;
   } else if (kind === 'heal') {
-    if (this.hearts >= this.cfg.eco.maxHearts) return 'none';
-    this.hearts = Math.min(this.cfg.eco.maxHearts, this.hearts + val);
+    if (this.hearts >= this.maxHearts) return 'none';
+    this.hearts = Math.min(this.maxHearts, this.hearts + val);
+  } else if (kind === 'hasteOne') {
+    // 2026-12-29 新版攻速符：自动给己方等级最高的单位（武将优先于同等级小兵）永久加攻速。
+    list = [];
+    for (i = 0; i < this.units.length; i++) {
+      if (this.units[i].kind === 'troop' || this.units[i].kind === 'hero' || this.units[i].kind === 'farmer') list.push(this.units[i]);
+    }
+    if (!list.length) return 'none';
+    list.sort(function (x, y) {
+      if (y.level !== x.level) return y.level - x.level;
+      if ((x.kind === 'hero' ? 1 : 0) !== (y.kind === 'hero' ? 1 : 0)) return (y.kind === 'hero' ? 1 : 0) - (x.kind === 'hero' ? 1 : 0);
+      return x.id - y.id;
+    });
+    list[0].skillSpdPct = (list[0].skillSpdPct || 0) + val;
+    pts.push([COLS_CENTER, this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP]);
+  } else if (kind === 'upgrade') {
+    // 神兵符：自动给等级最低且未满级的己方单位升 1 级。
+    list = [];
+    for (i = 0; i < this.units.length; i++) {
+      u = this.units[i];
+      if ((u.kind === 'troop' || u.kind === 'hero' || u.kind === 'farmer') && u.level < this.cfg.eco.maxLevel && !u.seal) list.push(u);
+    }
+    if (!list.length) return 'none';
+    list.sort(function (x, y) { return x.level === y.level ? x.id - y.id : x.level - y.level; });
+    list[0].level += 1;
+    clearDebuffs(list[0]);
+    battle.emit({ t: 'train', b: this.idx, c: list[0].cell, level: list[0].level });
+    pts.push([COLS_CENTER, this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP]);
+  } else if (kind === 'upgradeQi') {
+    // 白马兵符（工作默认）：优先升骑兵，没有可升骑兵时升其他小兵。
+    list = [];
+    for (i = 0; i < this.units.length; i++) {
+      u = this.units[i];
+      if (u.kind === 'troop' && u.level < this.cfg.eco.maxLevel && !u.seal) list.push(u);
+    }
+    if (!list.length) return 'none';
+    list.sort(function (x, y) {
+      if ((x.type === 'qi' ? 1 : 0) !== (y.type === 'qi' ? 1 : 0)) return (y.type === 'qi' ? 1 : 0) - (x.type === 'qi' ? 1 : 0);
+      if (x.level !== y.level) return x.level - y.level;
+      return x.id - y.id;
+    });
+    list[0].level += 1;
+    clearDebuffs(list[0]);
+    battle.emit({ t: 'train', b: this.idx, c: list[0].cell, level: list[0].level });
+    pts.push([COLS_CENTER, this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP]);
+  } else if (kind === 'rewrite') {
+    // 毛笔：随机找一张名字字（场上或征兵栏），改成另一个字并尝试重新拼将。
+    cand = [];
+    for (i = 0; i < this.bench.length; i++) if (this.bench[i] && this.bench[i].kind === 'char') cand.push({ where: 'bench', h: i });
+    for (i = 0; i < this.units.length; i++) if (this.units[i].kind === 'char') cand.push({ where: 'board', u: this.units[i] });
+    if (!cand.length) return 'none';
+    c = cand[this.rng.int(cand.length)];
+    curCh = c.where === 'bench' ? this.bench[c.h].ch : c.u.ch;
+    list = this.charPool();
+    free = [];
+    for (i = 0; i < list.length; i++) {
+      hd = this.cfg.units.HEROES[list[i]];
+      if (!hd) continue;
+      for (k = 0; k < hd.chars.length; k++) {
+        if (hd.chars[k] !== curCh && free.indexOf(hd.chars[k]) < 0) free.push(hd.chars[k]);
+      }
+    }
+    if (!free.length) return 'none';
+    var newCh = free[this.rng.int(free.length)];
+    if (c.where === 'bench') this.bench[c.h].ch = newCh;
+    else {
+      c.u.ch = newCh;
+      this.tryFormHero(battle, c.u.cell);
+    }
+    pts.push([COLS_CENTER, this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP]);
+  } else if (kind === 'train') {
+    // 练兵符：随机挑己方 1 个单位，50% 升 1 级、50% 降 1 级（最低 1 级，最高 maxLevel）。
+    list = [];
+    for (i = 0; i < this.units.length; i++) {
+      u = this.units[i];
+      if ((u.kind === 'troop' || u.kind === 'hero' || u.kind === 'farmer') && !u.seal && (u.level > 1 || u.level < this.cfg.eco.maxLevel)) list.push(u);
+    }
+    if (!list.length) return 'none';
+    u = list[this.rng.int(list.length)];
+    if (this.rng.int(100) < 50) {
+      if (u.level < this.cfg.eco.maxLevel) { u.level += 1; clearDebuffs(u); }
+      else if (u.level > 1) u.level -= 1;
+    } else {
+      if (u.level > 1) u.level -= 1;
+      else if (u.level < this.cfg.eco.maxLevel) { u.level += 1; clearDebuffs(u); }
+    }
+    battle.emit({ t: 'train', b: this.idx, c: u.cell, level: u.level });
+    pts.push([COLS_CENTER, this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP]);
+  } else if (kind === 'luckyHeal') {
+    // 包子：55% 回 1 条命，45% 扣 1 条命；可能把自己扣到 0。
+    if (this.rng.int(100) < 55) this.hearts = Math.min(this.maxHearts, this.hearts + val);
+    else this.hearts = Math.max(0, this.hearts - val);
+  } else if (kind === 'slowAll') {
+    if (!alive.length) return 'none';
+    for (i = 0; i < alive.length; i++) {
+      e = alive[i];
+      e.slowTicks = Math.max(e.slowTicks || 0, def.ticks || 100);
+      e.slowPct = Math.max(e.slowPct || 0, val);
+      pts.push([e.x, e.y]);
+    }
+  } else if (kind === 'recycle') {
+    // 垃圾桶：回收等级最低的己方小兵换馒头。
+    list = [];
+    for (i = 0; i < this.units.length; i++) if (this.units[i].kind === 'troop') list.push(this.units[i]);
+    if (!list.length) return 'none';
+    list.sort(function (x, y) { return x.level === y.level ? x.id - y.id : x.level - y.level; });
+    this.gold += val;
+    this.removeUnit(list[0]);
+    pts.push([COLS_CENTER, this.idx === 0 ? ROWS_CENTER_MY : ROWS_CENTER_OPP]);
+  } else if (kind === 'trap') {
+    if (!alive.length) return 'none';
+    list = alive.slice();
+    list.sort(function (x, y) { return y.dist === x.dist ? x.id - y.id : y.dist - x.dist; });
+    c = 0;
+    for (i = 0; i < list.length && i < def.count; i++) {
+      e = list[i];
+      if (val > e.stun) e.stun = val;
+      pts.push([e.x, e.y]);
+      c++;
+    }
+    if (!c) return 'none';
   } else if (kind === 'knock') {
     if (!alive.length) return 'none';
     c = 0;
@@ -301,6 +472,20 @@ function cardCode(cfg, it) {
   return 10 + TROOP_CODE[it.type];
 }
 
+// 2026-12-29 新版战格：小兵落到攻速/攻击战格上时记下战格类型；之后每参与击杀 1 个敌人叠 1 层。
+// 工作默认：加成只算站在战格上的这段时间；离开战格就清空（重新站回来从 0 层开始）。
+Board.prototype.applyCellBuff = function (u) {
+  var t;
+  if (!u || u.kind !== 'troop') return;
+  t = this.buffCells && this.buffCells[u.cell] ? this.buffCells[u.cell] : '';
+  if (t) {
+    if (u.cellBuff !== t) { u.cellBuff = t; u.cellBuffStacks = 0; }
+  } else if (u.cellBuff) {
+    u.cellBuff = '';
+    u.cellBuffStacks = 0;
+  }
+};
+
 Board.prototype.addUnit = function (u) {
   var cells, i, cols = this.map.cols;
   u.id = this.nextUnitId++;
@@ -325,6 +510,7 @@ Board.prototype.addUnit = function (u) {
   cells = unitCells(u, cols);
   for (i = 0; i < cells.length; i++) this.cellUnit[cells[i]] = u;
   this.whiten(cells);
+  this.applyCellBuff(u);
   return u;
 };
 
@@ -352,19 +538,28 @@ Board.prototype.hasHero = function (id) {
   return false;
 };
 
-// 这一方可以抽到哪些名字字。2026-12-28 审查 B1：19 将全部默认解锁，不再有隐藏武将分支。
+// 这一方可以抽到哪些名字字。2026-12-29 WD-185：名字字池 = 玩家武将池（阵容面板配置，12..15 名）；
+// 没传 roster 时回落全部武将（旧对局/测试结果不变）；后台禁用优先于池，且至少保留 1 名，避免无法发牌。
 Board.prototype.charPool = function () {
-  return this.cfg.units.HERO_ORDER.slice();
+  var base = this.roster && this.roster.heroes && this.roster.heroes.length ? this.roster.heroes : this.cfg.units.HERO_ORDER;
+  return this.admin ? adminMod.filterOrder(base, this.admin.heroes) : base.slice();
 };
 
-// 征兵/增援的兵种池。2026-12-28 审查 C5：取消“对手侧剔除弩兵”的不对称，
-// 双方（包括 sim 的电脑方和真实对局对手）都使用完整的 7 兵种池（WD-N13 旧限制作废）。
+// 征兵/增援的兵种池。2026-12-29 WD-185：兵种池 = 玩家上阵的 4 种兵（阵容面板配置）；
+// 没传 roster 时回落全部兵种（旧对局/测试结果不变）；后台禁用优先于池。
 Board.prototype.troopPool = function () {
-  return this.cfg.units.TROOP_ORDER;
+  var base = this.roster && this.roster.troops && this.roster.troops.length ? this.roster.troops : this.cfg.units.TROOP_ORDER;
+  return this.admin ? adminMod.filterOrder(base, this.admin.troops) : base.slice();
 };
 Board.prototype.rollTroopCard = function () {
-  var pool = this.troopPool();
-  return { kind: 'troop', type: pool[this.rng.int(pool.length)], level: 1 };
+  var pool = this.troopPool(), card = { kind: 'troop', type: pool[this.rng.int(pool.length)], level: 1 };
+  // 2026-12-29 新版升职令：征兵营小兵 15% 直接 2 级、5% 直接 3 级（每升 1 级 +5%/+3%）。
+  if (this.mods && this.mods.promoteLv > 0) {
+    var lv = this.mods.promoteLv, p2 = 15 + 5 * (lv - 1), p3 = 5 + 3 * (lv - 1), r = this.rng.int(100);
+    if (r < p3) card.level = 3;
+    else if (r < p3 + p2) card.level = 2;
+  }
+  return card;
 };
 
 // 场上和征兵栏里"落单的"名字字：找不到搭档的是哪几个（每个字一张）。
@@ -417,9 +612,13 @@ Board.prototype.rollCharCard = function () {
 };
 
 Board.prototype.rollCard = function () {
-  var w = this.cfg.eco.rollWeights, total = w.troop + w.char + w.shovel, r = this.rng.int(total);
+  var w = this.cfg.eco.rollWeights, wChar = w.char, total, r;
+  // 2026-12-29 新版招贤榜：名字字权重翻倍（每级再增加 1 倍）。
+  if (this.mods && this.mods.zhaoxianLv > 0) wChar = Math.floor(w.char * (1 + this.mods.zhaoxianLv));
+  total = w.troop + wChar + w.shovel;
+  r = this.rng.int(total);
   if (r < w.troop) return this.rollTroopCard();
-  if (r < w.troop + w.char) return this.rollCharCard();
+  if (r < w.troop + wChar) return this.rollCharCard();
   return { kind: 'shovel', level: 1 };
 };
 
@@ -450,10 +649,16 @@ Board.prototype.dealStart = function (battle) {
 
 // ---------- 预判（只读）----------
 Board.prototype.clone = function () {
-  var b = new Board(this.idx, this.map, this.cfg), i, u, c, k, fc;
+  var b = new Board(this.idx, this.map, this.cfg, this.admin, this.roster), i, u, c, k, fc;
   b.gold = this.gold;
   b.summons = this.summons;
   b.hearts = this.hearts;
+  b.maxHearts = this.maxHearts;
+  b.buffCells = {};
+  for (k in this.buffCells) b.buffCells[k] = this.buffCells[k];
+  b.passiveShovelT = this.passiveShovelT || 0;
+  b.passiveBunT = this.passiveBunT || 0;
+  b.meteorCd = this.meteorCd || 0;
   b.dead = this.dead;
   b.kills = this.kills;
   b.dealt = this.dealt || 0;
@@ -714,6 +919,17 @@ Board.prototype.swapWithBench = function (battle, h, c) {
 Board.prototype.dig = function (battle, c) {
   if (!this.mine(c) || this.cells[c] !== 1) return 'cell';
   this.cells[c] = 2;
+  // 2026-12-29 新版被动：金铲铲每挖 1 格额外 +2*lv 馒头；摸金校尉每次铲地额外 1~10 + 2*(lv-1) 馒头。
+  var bonus = 0, lv;
+  if (this.mods && this.mods.goldShovelLv > 0) bonus += 2 * this.mods.goldShovelLv;
+  if (this.mods && this.mods.digGoldLv > 0) {
+    lv = this.mods.digGoldLv;
+    bonus += this.rng.int(10) + 1 + 2 * (lv - 1);
+  }
+  if (bonus > 0) {
+    this.gold += bonus;
+    battle.emit({ t: 'bun', b: this.idx, c: c, n: bonus, passive: true });
+  }
   battle.emit({ t: 'shovel', b: this.idx, c: c });
   return 'ok';
 };
@@ -722,7 +938,12 @@ Board.prototype.dig = function (battle, c) {
 // 栏里装不下的，用本方 rng 从己方荒地里随机挑一格直接挖开。整条链路只用 this.rng，
 // 同一 seed 重放结果完全一致（不依赖时间或系统随机源）。返回实际处理的把数。
 Board.prototype.grantAdShovels = function (battle, n) {
-  var i, c, waste, done = 0, shovelCard = { kind: 'shovel', level: 1 };
+  return this.grantShovels(battle, n, true);
+};
+
+// 2026-12-29 新版洛阳铲：每 60 秒自动给 1 把铲子；和广告铲子共用发放逻辑（广告来源会单独发动画事件）。
+Board.prototype.grantShovels = function (battle, n, fromAd) {
+  var i, c, waste, done = 0;
   for (i = 0; i < this.bench.length && done < n; i++) {
     if (!this.bench[i]) { this.bench[i] = { kind: 'shovel', level: 1 }; done++; }
   }
@@ -733,7 +954,7 @@ Board.prototype.grantAdShovels = function (battle, n) {
     this.dig(battle, c);
     done++;
   }
-  battle.emit({ t: 'adShovel', b: this.idx, n: done });
+  if (fromAd) battle.emit({ t: 'adShovel', b: this.idx, n: done });
   return done;
 };
 
@@ -813,6 +1034,7 @@ Board.prototype.moveOne = function (battle, f, c) {
     this.cellUnit[c] = u;
     u.cell = c;
     this.whiten([c]);
+    this.applyCellBuff(u);
     battle.emit({ t: 'move', b: this.idx, f: f, c: c });
     if (u.kind === 'char') this.tryFormHero(battle, c);
     return 'ok';
@@ -833,6 +1055,8 @@ Board.prototype.moveOne = function (battle, f, c) {
   this.cellUnit[f] = cur; cur.cell = f;
   this.cellUnit[c] = u; u.cell = c;
   this.whiten([c]);
+  this.applyCellBuff(cur);
+  this.applyCellBuff(u);
   battle.emit({ t: 'move', b: this.idx, f: f, c: c, swap: true });
   if (u.kind === 'char') this.tryFormHero(battle, c);
   if (cur.kind === 'char') this.tryFormHero(battle, f);

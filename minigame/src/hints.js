@@ -80,12 +80,17 @@ function rangeRays(battle, pick) {
   return (item && item.kind === 'troop' && item.type === 'nu') ? 1 : 0;
 }
 
-// 这个字能和哪些字拼成名字（给征兵栏的提示小字用）
-function partnersOf(ch) {
-  var names = cfg.units.NAMES, out = [], name, i;
+// 这个字能和哪些字拼成名字（给征兵栏的提示小字用）；admin 传入时跳过后台禁用的武将；
+// roster 传入时跳过不在武将池里的武将（2026-12-29 WD-185：池外武将本局抽不到，提示不该提）。
+function partnersOf(ch, admin, roster) {
+  var names = cfg.units.NAMES, out = [], name, i, hid;
+  var adminMod = admin ? require('./admin.js') : null;
   for (name in names) {
     i = name.indexOf(ch);
     if (i < 0) continue;
+    hid = names[name];
+    if (adminMod && hid && !adminMod.heroOn(admin, hid)) continue;
+    if (roster && hid && roster.indexOf(hid) < 0) continue;
     if (i > 0) out.push(name.charAt(i - 1));
     if (i < name.length - 1) out.push(name.charAt(i + 1));
   }

@@ -52,9 +52,12 @@ var BOSS_MORPH = { dao: 'gong', gong: 'dao', qiang: 'mao', mao: 'qiang', chui: '
 //   yaji 改名「降级变形」（变兵种 + 降 1 级）；huoqong 按要求固定「攻速 -50% 持续 3 秒」（不随地图档位放大）。
 // 2026-12-28 WD-176：每个技能加 hint（守关将登场提示里的一句话效果说明，玩家没点名细节，按当前有效规则写成工作默认）；
 //   BOSS_CAST.hintMs=3000：提示出现后 3 秒自动关闭（只读展示，不改规则）。
+// 2026-12-28 WD-179（用户原话）：魅惑命中后原地变成带粉心的敌兵，穿越格子径直走向貂蝉身后再沿路径进攻；
+//   joinBehind = 落点距貂蝉身后的毫格（1000 = 1 格）；crossSpeed = 跨格飞行速度（毫格/帧，20 帧/秒，80 = 每秒 1.6 格，工作默认待确认）。
 var BOSS_SKILLS = {
   meihuo:    { name: '魅惑',     cd: 80,  warn: 40, lag: 16, targets: 1, maxTargets: 1, speed: 20, hpPct: 200, maxTargetLevel: 2,
-               hint: '桃心命中一名最弱小的我方小兵，把它变成敌人的兵（血更厚，从入口走出）' },
+               joinBehind: 1000, crossSpeed: 80,
+               hint: '桃心命中一名最弱小的我方小兵，原地变成带粉心的敌兵，穿过棋盘到貂蝉身后再沿路径进攻' },
   shibing:   { name: '噬兵回血', cd: 60,  warn: 20, lag: 13, targets: 1, maxTargets: 1, healPct: 8,
                hint: '卷走并吞掉一名我方小兵，同时回复敌将自身生命' },
   hunluan:   { name: '混乱',     cd: 70,  warn: 20, lag: 12, dur: 60,  targets: 1, maxTargets: 2,
@@ -64,9 +67,9 @@ var BOSS_SKILLS = {
   fengyin:   { name: '封印',     cd: 105, warn: 20, lag: 15, targets: 1, maxTargets: 1, maxSealed: 1,
                hint: '符纸永久封住一名我方小兵，使其无法出手（拖回兵营才解除）' },
   suoge:     { name: '锁格',     cd: 80,  warn: 20, lag: 14, dur: 120, targets: 1, maxTargets: 3, capLow: 2,
-               hint: '铁链锁住棋盘上的空格数秒，期间不能在那些格子放兵或合成' },
+               hint: '把我方空白格直接变成不可用格数秒，期间不能在那些格子放兵或合成' },
   fuhuo:     { name: '招魂',     cd: 60,  warn: 20, lag: 13, targets: 1, maxTargets: 1, hpPct: 150, speedPct: 150, char: '尸', perWave: 2,
-               hint: '把本波阵亡的亡魂复活成「尸」字，血量更厚、移动更快' },
+               hint: '把本波阵亡的小兵从原地复活成「尸」字，血量更厚、移动更快' },
   huangtian: { name: '黄天',     cd: 80,  warn: 20, dur: 100, speedPct: 12, regenPct: 0.8,
                hint: '数秒内敌方小兵移速加快，敌将每秒回复生命' },
   jiangyu:   { name: '降雨',     cd: 85,  warn: 20, dur: 120, spdPct: 12,

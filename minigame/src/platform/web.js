@@ -5,6 +5,11 @@
 function WebPlatform() {
   this._screen = null;
   this._resize = null;
+  // 桌面预览默认 adReady=false（不假发广告奖励）；网址加 #ad=1 时模拟“看完激励视频”，
+  // 让本地预览也能走通随机抽奖转盘/看广告免费等真实广告成功后的同一条流程。
+  var hash = '';
+  try { hash = typeof window !== 'undefined' && window.location ? String(window.location.hash || '') : ''; } catch (e) { hash = ''; }
+  this.adReady = /(?:^|[#&])ad=1(?:&|$)/.test(hash);
 }
 
 WebPlatform.prototype.createCanvas = function () {
@@ -95,6 +100,34 @@ WebPlatform.prototype.getMapRotationConfig = function () {
   try { return window.localStorage.getItem('zyad_map_rotation'); } catch (e) { return null; }
 };
 
+// 2026-12-29 WD-183：后台管理系统配置（启用/禁用、活动、免广告用户、运营开关），
+// 2026-12-29 WD-184：优先读本地缓存（由 pullAdminConfig 从服务端写入），离线也能开局。
+WebPlatform.prototype.getAdminConfig = function () {
+  try { return window.localStorage.getItem('zyad_admin_config'); } catch (e) { return null; }
+};
+
+// 2026-12-29 WD-184：和微信端一致，从后台配置服务端拉取配置并写入本地存储。
+WebPlatform.prototype.pullAdminConfig = function (cb) {
+  var base = '';
+  try { base = window.localStorage.getItem('zyad_server_url') || ''; } catch (e) { base = ''; }
+  if (!base) {
+    try { base = require('../config/server.js').ADMIN_SERVER_URL || ''; } catch (e2) { base = ''; }
+  }
+  base = String(base || '').replace(/\/+$/, '');
+  if (!base || typeof fetch !== 'function') { if (cb) cb(false); return; }
+  try {
+    fetch(base + '/api/admin-config', { method: 'GET', cache: 'no-store' }).then(function (r) {
+      if (!r || !r.ok) throw new Error('HTTP ' + (r && r.status));
+      return r.json();
+    }).then(function (d) {
+      if (d && d.ok && d.config) {
+        try { window.localStorage.setItem('zyad_admin_config', JSON.stringify(d.config)); } catch (e) {}
+        if (cb) cb(true);
+      } else if (cb) cb(false);
+    }).catch(function () { if (cb) cb(false); });
+  } catch (e3) { if (cb) cb(false); }
+};
+
 WebPlatform.prototype.vibrate = function () { /* 网页没有震动 */ };
 WebPlatform.prototype.setupShare = function () { /* 网页没有分享 */ };
 // 网页版把"分享"做成复制带约战参数的链接，方便本地自测好友约战流程。
@@ -133,8 +166,8 @@ WebPlatform.prototype.findRealMatch = function (opts, cb) {
   var ms = opts && opts.timeoutMs > 0 ? opts.timeoutMs : 0;
   setTimeout(function () { cb(null); }, ms);
 };
-// 激励视频占位：当前原型未接广告位，直接回调成功；adReady=false 时界面不显示任何广告入口。
-// 2026-12-28 审查 E3：以后真正接广告 SDK 后，再把这个开关置 true 并替换 showAd 实现。
+// 激励视频占位：桌面预览只有 #ad=1 才把 adReady 置 true 并直接回调成功（模拟看完广告）；
+// 默认 adReady=false 时界面不显示任何广告入口，避免本地假发奖励。微信端走 wechat.js 的真实激励视频。
 WebPlatform.prototype.adReady = false;
 WebPlatform.prototype.showAd = function (cb) { if (cb) cb(true); };
 WebPlatform.prototype.copyText = function (text) {

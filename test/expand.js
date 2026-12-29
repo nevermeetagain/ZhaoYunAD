@@ -147,7 +147,7 @@ test('连续 500 次随机合法操作后占用一致', function () {
   assert.ok(true);
 });
 
-test('2026-12-26 v3：19 名武将人人有主动技能，都能在战斗中触发', function () {
+test('2026-12-29 D1：20 名武将人人有主动技能，都能在战斗中触发', function () {
   var withSkill = 0;
   cfg.units.HERO_ORDER.forEach(function (id) {
     var hs = cfg.units.HERO_SKILLS[id];
@@ -172,7 +172,7 @@ test('2026-12-26 v3：19 名武将人人有主动技能，都能在战斗中触�
     b.emit = orig;
     assert.ok(fired > 0, id + ' 的主动技能一次都没触发');
   });
-  assert.strictEqual(withSkill, 19, '19 名武将都有主动技能');
+  assert.strictEqual(withSkill, 20, '20 名武将都有主动技能');
 });
 
 test('波次越高，敌人整体血量越高', function () {

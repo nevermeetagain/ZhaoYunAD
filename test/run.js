@@ -80,7 +80,7 @@ var REC = { emit: function (ev) { events.push(ev); } };
 
 // ---------- 配置 ----------
 test('配置自检：19 名武将、武器、兵种、地图完整', function () {
-  assert.strictEqual(cfg.units.HERO_ORDER.length, 19, '应当是 19 名武将（2026-12-26 用户裁决：马忠正式进名单）');
+  assert.strictEqual(cfg.units.HERO_ORDER.length, 20, '应当是 20 名武将（D1 A：马忠保留 + 张翼回归基础 12）');
   var ids = {}, i, id, h, w;
   for (i = 0; i < cfg.units.HERO_ORDER.length; i++) {
     id = cfg.units.HERO_ORDER[i];
@@ -359,12 +359,14 @@ test('名字字竖着按顺序也能合成武将（竖着占两格）', function
   consistent(B);
 });
 
-test('2026-12-23 新设计名单（2026-12-26 加入马忠共 19 将）：等级上限 5/4/3、武器类别与默认武器', function () {
+test('2026-12-29 D1 名单（马忠 + 张翼共 20 将）：等级上限 5/4/3、武器类别与默认武器', function () {
   var H = cfg.units.HEROES, W = cfg.units.WEAPONS, S = cfg.units.HERO_SKILLS;
   var golds = ['liubei', 'guanyu', 'zhangfei', 'machao', 'huangzhong', 'zhaoyun', 'lvbu', 'dianwei'];
   var purples = ['zhangliao', 'lvmeng', 'lidian', 'huanggai'];
-  var blues = ['zhangbao', 'zhanghe', 'guanping', 'guanxing', 'masu', 'huangzu', 'mazhong'];
-  assert.strictEqual(cfg.units.HERO_ORDER.length, 19);
+  var blues = ['zhangbao', 'zhanghe', 'guanping', 'guanxing', 'masu', 'zhangyi', 'huangzu', 'mazhong'];
+  assert.strictEqual(cfg.units.HERO_ORDER.length, 20);
+  assert.strictEqual(H.zhangyi.weapon, 'longyuan', '张翼默认武器龙渊剑');
+  assert.strictEqual(W[H.zhangyi.weapon].cls, 'jian', '张翼用剑');
   assert.strictEqual(cfg.units.heroMaxLevel.gold, 5);
   assert.strictEqual(cfg.units.heroMaxLevel.purple, 4);
   assert.strictEqual(cfg.units.heroMaxLevel.blue, 3);
@@ -1485,15 +1487,15 @@ test('adShovel 命令固定只发 2 把铲子，忽略伪造的 n', function () 
 });
 
 // ---------- 2026-12-21 v0.6.10 审计修复：阵法不破坏开局空营 ----------
-test('阵法改为前 N 次征兵免费：开局仍空营空盘，前 2 次不扣馒头，第 3 次恢复原价', function () {
+test('前 N 次征兵免费机制：开局仍空营空盘，前 2 次不扣馒头，第 3 次恢复原价', function () {
   var b = new Battle(cfg, {
-    seed: 25, mapId: cfg.MAP_ORDER[0], controllers: [null, null],
-    skills: [{ active: [], passive: [{ id: 'zhenfa', level: 2 }] }, null]
+    seed: 25, mapId: cfg.MAP_ORDER[0], controllers: [null, null]
   });
   var B = b.boards[0];
-  assert.strictEqual(B.units.length, 0, '阵法不得在开局放兵');
-  assert.strictEqual(B.bench.filter(Boolean).length, 0, '阵法不得在开局发卡（必须空营）');
-  assert.strictEqual(B.mods.freeSummons, 2, '2 级阵法应记前 2 次征兵免费');
+  B.mods.freeSummons = 2;
+  assert.strictEqual(B.units.length, 0, '免费征兵不得在开局放兵');
+  assert.strictEqual(B.bench.filter(Boolean).length, 0, '免费征兵不得在开局发卡（必须空营）');
+  assert.strictEqual(B.mods.freeSummons, 2, '应记前 2 次征兵免费');
   assert.strictEqual(B.summonCost(), 0, '第 1 次征兵应免费');
   assert.strictEqual(B.doSummon(b), 'ok');
   assert.strictEqual(B.gold, 20, '第 1 次免费征兵不扣馒头');
@@ -3477,7 +3479,457 @@ test('2026-12-28 WD-178：同波敌兵留队列间距（慢速兵/后期/守关�
   assert.ok(gapBoss > gapB);
 });
 
+test('2026-12-28 WD-179：魅惑原地化作带粉心敌兵、穿越格子走向貂蝉身后再沿路径进攻；招魂从阵亡处变尸继续走', function () {
+  var b = noWaves(plain(99, 'julu')), B = b.boards[0], cells, u, e, conv, ev, i, cx, cy, jd, total, wpts, snap, ex, ey, ed, corpse, guard;
+  B.wave = 1;
+  clearUnits(B);
+  B.enemies = [];
+  cells = freeCells(B);
+  // ---- 魅惑：命中即原地变敌兵，跨格走向貂蝉身后 ----
+  u = troopAt(B, 'gong', 2, cells[0]);
+  cx = (u.cell % B.map.cols) * 1000 + 500;
+  cy = Math.floor(u.cell / B.map.cols) * 1000 + 500;
+  e = bossWith(b, B, 'meihuo', 0, 99999);
+  e.dist = 3000;
+  b.placeEnemy(B, e);
+  total = B.map.pathLen[0];
+  b.events.length = 0;
+  assert.ok(castBoss(b, B, e));
+  ev = b.events.filter(function (x) { return x.t === 'enemySkill'; })[0];
+  conv = B.enemies.filter(function (en) { return en.type === 'converted'; })[0];
+  assert.ok(conv, '命中后应生成转化敌兵');
+  assert.strictEqual(B.units.indexOf(u), -1, '原小兵被转化移除');
+  assert.strictEqual(conv.x, cx, '敌兵就在原小兵格心 x 出现（不再从入口出现）');
+  assert.strictEqual(conv.y, cy, '敌兵就在原小兵格心 y 出现');
+  assert.strictEqual(ev.pts[0][0], cx, '命中特效落点仍在原小兵处');
+  assert.strictEqual(ev.pts[0][1], cy);
+  assert.ok(conv.cross && conv.cross.total > 0, '带跨格状态（穿越棋盘）');
+  jd = Math.max(0, e.dist - cfg.enemies.BOSS_SKILLS.meihuo.joinBehind);
+  assert.strictEqual(conv.dist, jd, '目标落点 = 貂蝉身后 1 格的路径距离');
+  assert.strictEqual(conv.cross.joinDist, jd);
+  assert.ok(total > jd, '落点在路径范围内');
+  // 跨格期间：坐标逐帧变化、dist 不变、不会提前走到阿斗扣心
+  var hearts0 = B.hearts, moved = false, prevX = conv.x, prevY = conv.y;
+  for (i = 0; conv.cross && i < 1000; i++) {
+    b.updateCross(B, conv);
+    if (conv.x !== prevX || conv.y !== prevY) moved = true;
+    assert.strictEqual(conv.dist, jd, '跨格途中路径距离保持落点');
+    assert.strictEqual(B.hearts, hearts0, '跨格途中不会走到阿斗');
+    prevX = conv.x; prevY = conv.y;
+  }
+  assert.ok(moved, '跨格途中坐标应逐帧移动');
+  assert.strictEqual(conv.cross, null, '到达貂蝉身后后结束跨格');
+  assert.strictEqual(conv.dist, jd, '踏上路径后 dist 对齐路径');
+  // 走到路径上后：作为普通敌人继续沿路径进攻
+  var d0 = conv.dist;
+  b.moveEnemy(B, conv);
+  assert.ok(conv.dist > d0, '踏上路径后继续沿路径推进');
+  conv.dist = total - 5;
+  b.placeEnemy(B, conv);
+  b.moveEnemy(B, conv);
+  assert.ok(B.hearts < hearts0, '作为敌人走到斗会扣心');
+
+  // ---- 招魂：从阵亡处直接变成尸体并继续沿路径走 ----
+  clearUnits(B); B.enemies = []; B.waveDead = []; B.waveRevives = 0;
+  var en = b.spawnEnemy(B, { boss: false, type: 'zei', char: '贼', name: '', level: 2, hp: 100, maxHp: 100,
+                             speed: 26, hearts: 1, reward: 1, dist: 0 });
+  en.dist = 4200;
+  b.placeEnemy(B, en);
+  ex = en.x; ey = en.y; ed = en.dist;
+  b.hit(B, en, 99999, null);
+  snap = B.waveDead[B.waveDead.length - 1];
+  assert.strictEqual(snap.dist, ed, '死亡快照记录阵亡时的路径距离');
+  assert.strictEqual(snap.x, ex);
+  assert.strictEqual(snap.y, ey);
+  e = bossWith(b, B, 'fuhuo', 0, 99999);
+  b.events.length = 0;
+  assert.ok(startCast(b, B, e));
+  ev = b.events.filter(function (x) { return x.t === 'enemySkillWarn'; })[0];
+  assert.ok(ev && ev.pts[0][0] === ex && ev.pts[0][1] === ey, '招魂预警标在亡魂阵亡处');
+  assert.ok(finishCast(b, B, e));
+  ev = b.events.filter(function (x) { return x.t === 'enemySkill'; })[0];
+  corpse = B.enemies.filter(function (x) { return x.revived; })[0];
+  assert.ok(corpse && corpse.char === '尸', '招魂生成「尸」字尸体');
+  assert.strictEqual(corpse.dist, ed, '尸体出现在原单位阵亡处（不再回到入口）');
+  assert.strictEqual(corpse.x, ex, '尸体 x 对齐阵亡处');
+  assert.strictEqual(corpse.y, ey, '尸体 y 对齐阵亡处');
+  assert.ok(ev && ev.pts[0][0] === corpse.x && ev.pts[0][1] === corpse.y, '招魂命中特效落在阵亡处');
+  guard = corpse.dist;
+  b.moveEnemy(B, corpse);
+  assert.ok(corpse.dist > guard, '变成尸体后继续沿路径进攻');
+});
+
+test('2026-12-29 WD-183：后台管理配置——资料库启用/禁用、活动时间、免广告用户真实生效', function () {
+  var A = require('../minigame/src/admin.js');
+  var hero = cfg.units.HERO_ORDER[0], troop = cfg.units.TROOP_ORDER[0],
+    ac = cfg.skills.ACTIVE_ORDER[0], pa = cfg.skills.PASSIVE_ORDER[0],
+    wp = cfg.units.WEAPON_ORDER[0], mapId = cfg.MAP_ORDER[0];
+  var bMapId = null, bBoss = null, mi, mm;
+  for (mi = 0; mi < cfg.MAP_ORDER.length; mi++) {
+    mm = cfg.MAPS[cfg.MAP_ORDER[mi]];
+    if (mm.bosses && mm.bosses.length) { bMapId = cfg.MAP_ORDER[mi]; bBoss = mm.bosses[0]; break; }
+  }
+  assert.ok(bMapId && bBoss, '应当存在带守关将的地图');
+  var raw = {
+    heroes: {}, troops: {}, activeSkills: {}, passiveSkills: {}, weapons: {}, maps: {}, enemyHeroes: {}, enemyTroops: {},
+    activities: [
+      { id: 'a_on', name: '进行中活动', desc: '测试', enabled: true, startAt: 1000, endAt: 5000 },
+      { id: 'a_off', name: '已停用活动', enabled: false },
+      { id: 'a_future', name: '未开始活动', enabled: true, startAt: 9000, endAt: 10000 }
+    ],
+    adFreeUsers: ['u_me', ' u_friend ', 'u_me'],
+    adFreeGlobal: false, freeStamina: true, noticeExtra: '测试公告'
+  };
+  raw.heroes[hero] = false; raw.troops[troop] = false; raw.activeSkills[ac] = false; raw.passiveSkills[pa] = false;
+  raw.weapons[wp] = false; raw.maps[mapId] = false; raw.enemyHeroes[bBoss] = false; raw.enemyTroops['zu'] = false;
+  var admin = A.normalize(raw);
+  assert.strictEqual(admin.adFreeUsers.length, 2, '白名单去重并去空格');
+  assert.ok(A.adFreeFor(admin, 'u_me') && A.adFreeFor(admin, 'u_friend') && !A.adFreeFor(admin, 'u_other'), '白名单命中规则');
+  assert.ok(!A.heroOn(admin, hero) && !A.troopOn(admin, troop) && !A.weaponOn(admin, wp), '启停表读取');
+  assert.ok(!A.skillOn(admin, ac) && !A.skillOn(admin, pa), '主动/被动技能禁用');
+  assert.strictEqual(A.activeActivities(admin, 2000).length, 1, '活动时间窗内只出现进行中活动');
+  assert.strictEqual(A.activeActivities(admin, 2000)[0].id, 'a_on');
+  assert.strictEqual(A.activeActivities(admin, 6000).length, 0, '窗口外活动不生效');
+  assert.strictEqual(A.activeActivities(admin, 9500)[0].id, 'a_future', '未开始活动到点生效');
+  assert.strictEqual(A.mapRotationCfg(admin).enabled[mapId], false, '地图禁用写入轮换配置');
+  // 对局：配置传进 Battle 后各池被过滤
+  var b = new Battle(cfg, { seed: 7, mapId: bMapId, controllers: [null, null], admin: raw,
+    skills: [{ active: [{ id: ac, lv: 1 }], passive: [{ id: pa, lv: 1 }] }, { active: [], passive: [] }] });
+  var B = b.boards[0];
+  assert.strictEqual(B.charPool().indexOf(hero), -1, '禁用的玩家武将不在名字发牌池');
+  assert.strictEqual(B.troopPool().indexOf(troop), -1, '禁用的玩家兵种不在征兵/增援池');
+  assert.strictEqual(b.enemyOrder.indexOf('zu'), -1, '禁用的进攻方兵种不再刷新');
+  assert.strictEqual(b.bossList.filter(function (x) { return x.name === bBoss; }).length, 0, '禁用的进攻方武将不再出场');
+  assert.ok(b.skills[0].active.every(function (x) { return !x; }), '禁用的主动技能不带入对局');
+  assert.ok(b.skills[0].passive.every(function (x) { return !x; }), '禁用的被动技能不带入对局');
+  assert.strictEqual(A.filterWeapons(admin).indexOf(wp), -1, '禁用的武器不进掉落池');
+  // 兜底：全部禁用同一池时至少保留 1 项（防止无法发牌/出怪）
+  var allOff = {}, k;
+  for (k = 0; k < cfg.units.TROOP_ORDER.length; k++) allOff[cfg.units.TROOP_ORDER[k]] = false;
+  assert.strictEqual(A.filterTroops(A.normalize({ troops: allOff })).length, 1, '兵种全禁时自动保留 1 种');
+  var eh = {};
+  for (k = 0; k < mm.bosses.length; k++) eh[mm.bosses[k]] = false;
+  assert.strictEqual(A.bossListForMap(mm, A.normalize({ enemyHeroes: eh })).length, 0, '守关将全禁时返回空（守关波退化普通波）');
+});
+
+// ---------- 2026-12-29 新版玩家技能：2 主动 + 3 被动、每局二选一、P-14、攻速/攻击战格 ----------
+function skillBattle(active, passive, seed) {
+  return new Battle(cfg, {
+    seed: seed || 31, mapId: cfg.MAP_ORDER[0], controllers: [null, null],
+    skills: [{ active: active || [], passive: passive || [] }, null]
+  });
+}
+function freeWhiteCell(B) {
+  var i;
+  for (i = 0; i < B.cells.length; i++) if (B.mine(i) && B.cells[i] === 3 && !B.cellUnit[i]) return i;
+  return -1;
+}
+
+test('2026-12-29 新版技能配置：主动 10 个 / 被动 15 个、2+3 槽、去掉御敌千里/墨汁/双刀、新增两战格', function () {
+  var S = cfg.skills, names = [], i, k, p, kinds = {}, okStat = {};
+  assert.deepStrictEqual(S.SLOTS, { active: 2, passive: 3 }, '新版 2 主动 + 3 被动');
+  assert.strictEqual(S.MAX_LEVEL, 3, '技能最高 3 级');
+  assert.strictEqual(S.ACTIVE_ORDER.length, 10, '主动 10 个');
+  assert.strictEqual(S.PASSIVE_ORDER.length, 15, '被动 15 个');
+  for (i = 0; i < S.ACTIVE_ORDER.length; i++) {
+    p = S.ACTIVE[S.ACTIVE_ORDER[i]];
+    names.push(p.name);
+    kinds[p.kind] = 1;
+    assert.ok(S.priceOf(S.ACTIVE_ORDER[i]) > 0 && p.cd > 0, '主动技能要有价格和冷却：' + p.name);
+    assert.strictEqual(S.typeOf(S.ACTIVE_ORDER[i]), 'active');
+  }
+  for (i = 0; i < S.PASSIVE_ORDER.length; i++) {
+    p = S.PASSIVE[S.PASSIVE_ORDER[i]];
+    names.push(p.name);
+    assert.ok(S.priceOf(S.PASSIVE_ORDER[i]) > 0, '被动技能要有价格：' + p.name);
+    assert.strictEqual(S.typeOf(S.PASSIVE_ORDER[i]), 'passive');
+    if (p.stat) okStat[p.stat] = 1;
+    if (p.enemyStat) okStat[p.enemyStat] = 1;
+  }
+  ['御敌千里', '墨汁', '双刀'].forEach(function (bad) {
+    assert.strictEqual(names.indexOf(bad), -1, '新版不要：' + bad);
+  });
+  ['升职令', '攻速战格', '攻击战格', '攻速符', '攻速符（全体）'].forEach(function (nm) {
+    assert.ok(names.indexOf(nm) >= 0, '新版应包含：' + nm);
+  });
+  assert.ok(S.ACTIVE[ 'maobi' ] && S.ACTIVE.maobi.kind === 'rewrite', '毛笔在主动里');
+  assert.ok(S.PASSIVE.shengzhiling && S.PASSIVE.gongsuzhange && S.PASSIVE.gongjizhange, '升职令/攻速战格/攻击战格都在被动里');
+  ['hasteOne', 'upgrade', 'rewrite', 'train', 'luckyHeal', 'slowAll', 'recycle', 'frontDamage', 'trap', 'upgradeQi'].forEach(function (kd) {
+    assert.ok(kinds[kd], '主动 kind 缺分支：' + kd);
+  });
+  var b = skillBattle([], [{ id: 'gongsuzhange', level: 1 }]);
+  ['shovelLv', 'farmerLv', 'goldShovelLv', 'zhaoxianLv', 'digGoldLv', 'enemyCdPct', 'enemySlowPct', 'meteorLv', 'subdueBossLv',
+    'selfHearts', 'enemyHearts', 'promoteLv', 'cellSpeedLv', 'cellAtkLv', 'cdPct'].forEach(function (st) {
+    assert.strictEqual(typeof b.boards[0].mods[st], 'number', 'mods 缺字段：' + st);
+  });
+});
+
+test('2026-12-29 P-14 升职令：征兵营小兵 1 级 15% 直接 2 级 / 5% 直接 3 级；2 级 20%/8%（确定性抽样）', function () {
+  var b = skillBattle([], [{ id: 'shengzhiling', level: 1 }], 77), B = b.boards[0], n = 6000, c2 = 0, c3 = 0, i, card;
+  assert.strictEqual(B.mods.promoteLv, 1);
+  B.rng = new Rng(20261229);
+  for (i = 0; i < n; i++) {
+    card = B.rollTroopCard();
+    if (card.level === 2) c2++;
+    else if (card.level === 3) c3++;
+    else assert.strictEqual(card.level, 1, '升职令只能出 1/2/3 级');
+  }
+  assert.ok(c2 / n > 0.12 && c2 / n < 0.18, '2 级概率应接近 15%，实际 ' + (c2 / n * 100).toFixed(1) + '%');
+  assert.ok(c3 / n > 0.03 && c3 / n < 0.07, '3 级概率应接近 5%，实际 ' + (c3 / n * 100).toFixed(1) + '%');
+  // 每升 1 级 +5% / +3%
+  var b2 = skillBattle([], [{ id: 'shengzhiling', level: 2 }], 78), B2 = b2.boards[0];
+  assert.strictEqual(B2.mods.promoteLv, 2);
+  B2.rng = new Rng(20261230);
+  c2 = 0; c3 = 0;
+  for (i = 0; i < n; i++) {
+    card = B2.rollTroopCard();
+    if (card.level === 2) c2++;
+    else if (card.level === 3) c3++;
+  }
+  assert.ok(c2 / n > 0.17 && c2 / n < 0.23, '2 级升职令应接近 20%，实际 ' + (c2 / n * 100).toFixed(1) + '%');
+  assert.ok(c3 / n > 0.06 && c3 / n < 0.10, '2 级升职令应接近 8%，实际 ' + (c3 / n * 100).toFixed(1) + '%');
+  // 没有升职令时全部 1 级
+  var b0 = skillBattle([], [], 79), B0 = b0.boards[0];
+  for (i = 0; i < 200; i++) assert.strictEqual(B0.rollTroopCard().level, 1, '没升职令时小兵都是 1 级');
+});
+
+test('2026-12-29 新版战格：6 个默认白格中随机出攻速/攻击战格；小兵站上去参与击杀每杀 +1 层、离格清零', function () {
+  var b = skillBattle([], [{ id: 'gongsuzhange', level: 1 }, { id: 'gongjizhange', level: 2 }], 88), B = b.boards[0];
+  var white = 0, i;
+  // 初始白格数（地图配置里的默认白格）
+  for (i = 0; i < B.cells.length; i++) if (B.mine(i) && B.cells[i] === 3) white++;
+  assert.strictEqual(white, 6, '每方默认 6 个白格');
+  var keys = Object.keys(B.buffCells);
+  assert.strictEqual(keys.length, 2, '攻速、攻击两个战格各占 1 格');
+  var spd = -1, atk = -1;
+  keys.forEach(function (k) {
+    var c = +k;
+    assert.ok(B.mine(c) && B.cells[c] === 3, '战格必须在己方白格里');
+    if (B.buffCells[c] === 'spd') spd = c; else if (B.buffCells[c] === 'atk') atk = c;
+  });
+  assert.ok(spd >= 0 && atk >= 0 && spd !== atk, '两个战格不能落在同一格');
+  // 同种子重演一致
+  var b2 = skillBattle([], [{ id: 'gongsuzhange', level: 1 }, { id: 'gongjizhange', level: 2 }], 88);
+  assert.deepStrictEqual(b2.boards[0].buffCells, B.buffCells, '同种子战格位置相同');
+  // 攻速战格：小兵站上去击杀一个敌人 +1 层，攻速提高；离开清零
+  var u = B.addUnit({ kind: 'troop', type: 'dao', level: 1, cell: spd });
+  assert.strictEqual(u.cellBuff, 'spd', '放到攻速战格应记下 buff');
+  assert.strictEqual(u.cellBuffStacks, 0);
+  var before = unitStats(cfg, u, B.mods);
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  var e = B.enemies[0];
+  e.hp = 5; e.maxHp = 5;
+  b.hit(B, e, 10, u);
+  assert.strictEqual(u.cellBuffStacks, 1, '参与击杀 1 个敌人叠 1 层');
+  u.cellBuffStacks = 60; // 放大到能穿过取整看出差别：60 层 = +60% 攻速
+  var after = unitStats(cfg, u, B.mods);
+  assert.ok(after.cd < before.cd, '攻速战格叠层后攻击间隔应缩短');
+  var empty = freeWhiteCell(B);
+  B.moveOne(b, spd, empty);
+  assert.strictEqual(u.cellBuff, '', '离开战格清掉攻击战格加成');
+  assert.strictEqual(u.cellBuffStacks, 0, '离开战格层数清零');
+  // 攻击战格：小兵站上去击杀一个敌人 +1 层，攻击力提高（2 级战格每层 2%）
+  var u2 = B.addUnit({ kind: 'troop', type: 'dao', level: 1, cell: atk });
+  assert.strictEqual(u2.cellBuff, 'atk', '放到攻击战格应记下 buff');
+  var atkBefore = unitStats(cfg, u2, B.mods);
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  var e2 = B.enemies[B.enemies.length - 1];
+  e2.hp = 5; e2.maxHp = 5;
+  b.hit(B, e2, 10, u2);
+  assert.strictEqual(u2.cellBuffStacks, 1, '攻击战格参与击杀也叠 1 层');
+  u2.cellBuffStacks = 200; // 放大到能穿过取整看出差别
+  var atkAfter = unitStats(cfg, u2, B.mods);
+  assert.ok(atkAfter.dmg > atkBefore.dmg, '攻击战格叠层后攻击力应提高');
+});
+
+test('2026-12-29 新版 10 个主动技能都能释放并产生对应效果', function () {
+  var A = cfg.skills.ACTIVE_ORDER, i, id, b, B, u, u2, e, r, cell, cell2, def, h, oldCh, chars;
+  function fresh(id) {
+    var bb = skillBattle([{ id: id, level: 1 }], [], 96);
+    bb.boards.forEach(function (x) { x.spawnLeft = 0; x.bossLeft = 0; x.nextWaveTick = 1e9; });
+    return bb;
+  }
+  function enemy(bb, B, hp) {
+    bb.spawnEnemy(B, bb.rollEnemy(B, false));
+    var ee = B.enemies[B.enemies.length - 1];
+    ee.hp = hp || 1000; ee.maxHp = hp || 1000;
+    return ee;
+  }
+  assert.strictEqual(A.length, 10);
+  for (i = 0; i < A.length; i++) {
+    id = A[i]; def = cfg.skills.ACTIVE[id]; b = fresh(id); B = b.boards[0]; cell = freeWhiteCell(B);
+    if (id === 'gongsufu') {
+      u = B.addUnit({ kind: 'troop', type: 'dao', level: 1, cell: cell });
+      r = B.castActive(b, 0);
+      assert.strictEqual(r, 'ok', id + ' 应释放成功');
+      assert.strictEqual(u.skillSpdPct, 40, '攻速符给最强单位 +40% 攻速');
+    } else if (id === 'shenbingfu') {
+      u = B.addUnit({ kind: 'troop', type: 'dao', level: 1, cell: cell });
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.strictEqual(u.level, 2, '神兵符让 1 个 1 级小兵升到 2 级');
+    } else if (id === 'maobi') {
+      h = cfg.units.HEROES[B.charPool()[0]];
+      oldCh = h.chars[0];
+      B.bench[0] = { kind: 'char', ch: oldCh, level: 1 };
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.notStrictEqual(B.bench[0].ch, oldCh, '毛笔把征兵栏的字改成另一个字');
+      chars = [];
+      B.charPool().forEach(function (hid) {
+        cfg.units.HEROES[hid].chars.forEach(function (c) { if (chars.indexOf(c) < 0) chars.push(c); });
+      });
+      assert.ok(chars.indexOf(B.bench[0].ch) >= 0, '改出来的必须是武将用字');
+    } else if (id === 'lianbingfu') {
+      u = B.addUnit({ kind: 'troop', type: 'dao', level: 2, cell: cell });
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.ok(u.level === 1 || u.level === 3, '练兵符让目标升 1 级或降 1 级');
+    } else if (id === 'baozi') {
+      B.hearts = 3;
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.ok(B.hearts === 2 || B.hearts === 4, '包子 55% +1 命 / 45% -1 命');
+    } else if (id === 'yantai') {
+      e = enemy(b, B, 1000);
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.ok(e.slowTicks > 0 && e.slowPct >= 30, '砚台让全场敌人减速');
+    } else if (id === 'lajitong') {
+      u = B.addUnit({ kind: 'troop', type: 'dao', level: 1, cell: cell });
+      B.gold = 20;
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.strictEqual(B.units.indexOf(u), -1, '垃圾桶回收 1 个小兵');
+      assert.strictEqual(B.gold, 28, '垃圾桶回收 1 级小兵 +8 馒头');
+    } else if (id === 'dilei') {
+      e = enemy(b, B, 1000);
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.ok(e.hp < 1000, '地雷对最靠前敌人造成伤害');
+    } else if (id === 'xianjing') {
+      var j, dists = [300, 900, 500, 700], es = [];
+      for (j = 0; j < 4; j++) {
+        e = enemy(b, B, 1000);
+        e.dist = dists[j];
+        es.push(e);
+      }
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.ok(es[1].stun > 0 && es[3].stun > 0 && es[2].stun > 0, '陷阱冻住最靠前的 3 个敌人');
+      assert.ok(!(es[0].stun > 0), '最远的第 4 个敌人不受影响');
+    } else if (id === 'baimabingfu') {
+      u = B.addUnit({ kind: 'troop', type: 'dao', level: 1, cell: cell });
+      cell2 = freeWhiteCell(B);
+      u2 = B.addUnit({ kind: 'troop', type: 'qi', level: 1, cell: cell2 });
+      assert.strictEqual(B.castActive(b, 0), 'ok');
+      assert.strictEqual(u2.level, 2, '白马兵符优先升骑兵');
+      assert.strictEqual(u.level, 1, '有骑兵时先不升刀兵');
+    } else assert.fail('未覆盖的新主动：' + id);
+    assert.strictEqual(B.activeSkills[0].cd, def.cd, id + ' 释放后进入冷却');
+    assert.strictEqual(B.castActive(b, 0), 'cd', id + ' 冷却中不能连放');
+  }
+});
+
+test('2026-12-29 新版被动：续命丹/大补丸/齐头并进/农民/洛阳铲/铲地被动/招贤榜/淤泥/陨石/降妖符', function () {
+  var baseMax = cfg.eco.maxHearts, baseHearts = cfg.eco.hearts, i, b, B, eb, gold0, ok, e;
+  // 续命丹 + 大补丸 + 齐头并进
+  b = skillBattle([], [{ id: 'xumingdan', level: 1 }, { id: 'dabuwan', level: 1 }, { id: 'qitoubingjin', level: 1 }], 101);
+  B = b.boards[0]; eb = b.boards[1];
+  assert.strictEqual(B.maxHearts, baseMax + 8, '我方上限 = 基础 + 5 + 3');
+  assert.strictEqual(B.hearts, baseHearts + 8, '我方命数 = 基础 + 5 + 3');
+  assert.strictEqual(eb.maxHearts, baseMax + 3, '续命丹给对方阿斗 +3 条命（同时抬上限）');
+  assert.strictEqual(eb.hearts, baseHearts + 3);
+  assert.strictEqual(B.mods.cdPct, 50, '齐头并进我方攻速 +50%');
+  assert.strictEqual(eb.mods.cdPct, 30, '齐头并进对方攻速 +30%');
+  // 农民：按间隔自动产 1 馒头（工作默认）；3 级更快
+  b = skillBattle([], [{ id: 'nongmin', level: 1 }], 102); B = b.boards[0];
+  gold0 = B.gold;
+  for (i = 0; i < 99; i++) b.updatePassiveSkills(B);
+  assert.strictEqual(B.gold, gold0, '农民 1 级 100 帧内还没产馒头');
+  b.updatePassiveSkills(B);
+  assert.strictEqual(B.gold, gold0 + 1, '农民 1 级 100 帧 +1 馒头');
+  b = skillBattle([], [{ id: 'nongmin', level: 3 }], 103); B = b.boards[0];
+  gold0 = B.gold;
+  for (i = 0; i < 120; i++) b.updatePassiveSkills(B);
+  assert.strictEqual(B.gold, gold0 + 3, '农民 3 级 40 帧 1 个，120 帧 +3');
+  // 洛阳铲：每 60 秒给 1 把铲子
+  b = skillBattle([], [{ id: 'luoyangchan', level: 1 }], 104); B = b.boards[0];
+  for (i = 0; i < 1200; i++) b.updatePassiveSkills(B);
+  ok = B.bench.filter(function (x) { return x && x.kind === 'shovel'; }).length;
+  assert.strictEqual(ok, 1, '洛阳铲 60 秒后给 1 把铲子');
+  // 金铲铲 + 摸金校尉：铲地额外馒头
+  b = skillBattle([], [{ id: 'jinchanchan', level: 1 }, { id: 'mojinxiaowei', level: 1 }], 105); B = b.boards[0];
+  var wastes = B.wasteCells();
+  assert.ok(wastes.length > 0, '地图应有可挖荒地');
+  gold0 = B.gold;
+  assert.strictEqual(B.dig(b, wastes[0]), 'ok');
+  var gain = B.gold - gold0;
+  assert.ok(gain >= 3 && gain <= 12, '金铲铲 +2 与摸金校尉 1~10，合计 3~12，实际 ' + gain);
+  // 招贤榜：名字字权重翻倍
+  b = skillBattle([], [], 106); B = b.boards[0];
+  var bz = skillBattle([], [{ id: 'zhaoxianbang', level: 1 }], 106), Bz = bz.boards[0];
+  B.rng = new Rng(555); Bz.rng = new Rng(555);
+  var c0 = 0, c1 = 0, card;
+  for (i = 0; i < 3000; i++) {
+    if (B.rollCard().kind === 'char') c0++;
+    if (Bz.rollCard().kind === 'char') c1++;
+  }
+  assert.ok(c1 > c0 * 1.25, '招贤榜后名字字明显变多：' + c0 + ' → ' + c1);
+  // 淤泥：敌方移动变慢
+  b = skillBattle([], [], 107); B = b.boards[0];
+  var by = skillBattle([], [{ id: 'yuni', level: 1 }], 107), By = by.boards[0];
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  by.spawnEnemy(By, by.rollEnemy(By, false));
+  var e0 = B.enemies[0], e1 = By.enemies[0];
+  e0.dist = 0; e1.dist = 0;
+  b.moveEnemy(B, e0); by.moveEnemy(By, e1);
+  assert.ok(e0.dist > 0 && e1.dist > 0, '敌人应当向前走');
+  assert.ok(e1.dist < e0.dist, '淤泥让敌人走得更慢：' + e1.dist + ' < ' + e0.dist);
+  // 陨石：靠近终点自动触发；普通怪秒杀、敌将扣 15% 最大生命，冷却 300 帧
+  b = skillBattle([], [{ id: 'yunshi', level: 1 }], 108); B = b.boards[0];
+  b.spawnEnemy(B, b.rollEnemy(B, false));
+  e = B.enemies[0];
+  e.dist = b.map.pathLen[B.idx] - 1100;
+  e.hp = 500; e.maxHp = 500;
+  b.updatePassiveSkills(B);
+  assert.ok(e.hp <= 0, '陨石秒杀靠近阿斗的普通敌人');
+  assert.strictEqual(B.meteorCd, 300, '陨石触发后 15 秒冷却');
+  // 陨石对 Boss 按最大生命百分比
+  b = skillBattle([], [{ id: 'yunshi', level: 1 }], 109); B = b.boards[0];
+  e = bossWith(b, B, 'huangtian', 0, 1000);
+  B.enemies.forEach(function (x) { if (x !== e) { x.hp = 0; x.gone = true; } });
+  e.dist = b.map.pathLen[B.idx] - 1100;
+  B.meteorCd = 0;
+  b.updatePassiveSkills(B);
+  assert.strictEqual(e.maxHp, 1000, 'Boss 最大生命不被降妖符改，只吃陨石伤害');
+  assert.strictEqual(e.hp, 850, '1 级陨石对敌将造成 15% 最大生命伤害');
+  // 降妖符：守关将登场最大生命降低 15%/级
+  b = skillBattle([], [{ id: 'jiangyaofu', level: 1 }], 110); B = b.boards[0];
+  e = bossWith(b, B, 'huangtian', 0, 1000);
+  assert.strictEqual(e.maxHp, 850, '1 级降妖符让守关将最大生命 -15%');
+  assert.strictEqual(e.hp, 850, '守关将按降低后的最大生命满血登场');
+});
+
 // ---------- 运行 ----------
+// ---------- 2026-12-29 WD-185 段位解锁与阵容：名字字池 = 武将池、征兵池 = 上阵 4 兵种 ----------
+test('阵容进对局：名字字池=武将池、征兵池=上阵 4 兵种；未传 roster 回落全量；后台禁用优先于池', function () {
+  var roster = {
+    troops: ['dao', 'gong', 'qiang', 'chui'],
+    heroes: ['liubei', 'guanyu', 'zhangfei', 'machao', 'huangzhong', 'zhaoyun', 'huanggai', 'zhangbao', 'guanping', 'guanxing', 'masu', 'huangzu']
+  };
+  var b = new Battle(cfg, { seed: 9, mapId: cfg.MAP_ORDER[0], roster: [roster, null] });
+  var B0 = b.boards[0], B1 = b.boards[1];
+  assert.strictEqual(B0.charPool().length, 12, '名字字池 = 玩家武将池 12 名');
+  assert.strictEqual(B0.charPool().indexOf('lvbu'), -1, '池外的吕布不出现在名字字');
+  assert.strictEqual(B0.troopPool().length, 4, '征兵池 = 上阵 4 兵种');
+  assert.strictEqual(B0.troopPool().indexOf('nu'), -1, '未上阵的弩兵不进征兵池');
+  assert.strictEqual(B1.charPool().length, cfg.units.HERO_ORDER.length, '对手没传 roster → 全量（旧行为）');
+  assert.strictEqual(B1.troopPool().length, cfg.units.TROOP_ORDER.length, '对手征兵池全量');
+  // 后台禁用优先于池
+  var admin = { heroes: { guanyu: false }, troops: { gong: false } };
+  var b2 = new Battle(cfg, { seed: 9, mapId: cfg.MAP_ORDER[0], roster: [roster, null], admin: admin });
+  assert.strictEqual(b2.boards[0].charPool().indexOf('guanyu'), -1, '后台禁用优先于池');
+  assert.strictEqual(b2.boards[0].troopPool().indexOf('gong'), -1);
+  // 回放快照带上 roster，重放用同一阵容仍确定性
+  var rp = b2.getReplay();
+  assert.ok(rp.roster && rp.roster[0].heroes.length === 12, '回放记录双方阵容');
+  var bt2 = runReplay(rp);
+  assert.strictEqual(bt2.boards[0].charPool().join(','), b2.boards[0].charPool().join(','), '重放用同一阵容');
+});
+
 var only = process.argv.indexOf('--case') >= 0 ? parseInt(process.argv[process.argv.indexOf('--case') + 1], 10) : -1;
 if (only >= 0) {
   cases[only][1]();
@@ -3485,6 +3937,7 @@ if (only >= 0) {
 }
 var failed = 0, i, msg, cut;
 console.log('规则测试 ' + cases.length + ' 条');
+
 cases.forEach(function (c, k) {
   var r = cp.spawnSync(process.execPath, [__filename, '--case', String(k)], { encoding: 'utf8', timeout: CASE_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
   if (r.error && r.error.code === 'ETIMEDOUT') {

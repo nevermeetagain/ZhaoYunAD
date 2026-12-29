@@ -176,9 +176,9 @@ module.exports = {
     guanxing:   { shape: 'ironSpear',    motion: 'v3Reach',     total: 700, hitAt: 340 }, // 2026-12-26 v3「出手必达」：默认点钢枪，直刺 340ms 命中
     masu:       { shape: 'kuojian',      motion: 'v3Reach',     total: 700, hitAt: 400 }, // 2026-12-26 v3「出手必达」：回卷直刺，400ms（帧 8）命中（外观按装备龙渊剑的 look）
     huangzu:    { shape: 'bawangBow',    motion: 'bow',         total: 650, hitAt: 480 }, // 2026-12-26 v3：拉弓射箭，480ms（帧 10）命中
-    mazhong:    { shape: 'gong',          motion: 'bow',         total: 650, hitAt: 480 } // 2026-12-26 v3：马忠（默认诸葛连弩），射箭时序同黄祖
-    // 2026-12-28 审查 A1：张翼不在现版 19 将名单（原版 12 将参考保留在 docs 67/68/75），
-    // 之前遗留的演示分镜 zhangyi 已清掉；剑系 zySlash 分镜由刘备继续使用。
+    mazhong:    { shape: 'gong',          motion: 'bow',         total: 650, hitAt: 480 }, // 2026-12-26 v3：马忠（默认诸葛连弩），射箭时序同黄祖
+    // 2026-12-29 D1 A：张翼回归 20 将，普攻复用原版剑系 zySlash（实际外观按装备武器 look 覆盖，默认龙渊剑=阔剑）
+    zhangyi:    { shape: 'kuojian',       motion: 'zySlash',     total: 560, hitAt: 300 }
   },
   // 笔画/武器配色
   colors: {
@@ -211,7 +211,7 @@ module.exports = {
 (function () {
   var cls = { liubei: 'jian', guanyu: 'dao', zhangfei: 'mao', machao: 'qiang', huangzhong: 'gong', zhaoyun: 'qiang', lvbu: 'mao', dianwei: 'chui',
     zhangliao: 'qiang', lvmeng: 'jian', lidian: 'qiang', huanggai: 'jian', zhangbao: 'qiang', zhanghe: 'qiang', guanping: 'qiang',
-    guanxing: 'qiang', masu: 'jian', huangzu: 'gong', mazhong: 'gong' };
+    guanxing: 'qiang', masu: 'jian', zhangyi: 'jian', huangzu: 'gong', mazhong: 'gong' };
   var pose = { lvbu: 'sweep', dianwei: 'smash', zhangliao: 'thrust', lvmeng: 'slash', lidian: 'thrust', huanggai: 'slash', zhangbao: 'thrust',
     zhanghe: 'thrust', guanping: 'thrust', guanxing: 'thrust', masu: 'coil' };
   var ha = module.exports.heroAtk, id;

@@ -266,7 +266,7 @@ var LEGACY_WEAPONS = { zhanghe_q: 'lihua', guanping_q: 'gouliang', guanxing_q: '
 //   3 级：张苞(枪)、张郃(枪)、关平(枪)、关兴(枪)、马谡(剑)、黄祖(弓)、马忠(弓)
 var HERO_ORDER = ['liubei', 'guanyu', 'zhangfei', 'machao', 'huangzhong', 'zhaoyun', 'lvbu', 'dianwei',
                   'zhangliao', 'lvmeng', 'lidian', 'huanggai',
-                  'zhangbao', 'zhanghe', 'guanping', 'guanxing', 'masu', 'huangzu', 'mazhong'];
+                  'zhangbao', 'zhanghe', 'guanping', 'guanxing', 'masu', 'zhangyi', 'huangzu', 'mazhong'];
 var HEROES = {
   // 5 级武将
   liubei:     { name: '刘备', chars: ['刘', '备'], quality: 'gold',   weapon: 'xuanyuan', attack: 'area', splash: 1000 },
@@ -290,6 +290,9 @@ var HEROES = {
   guanping:   { name: '关平', chars: ['关', '平'], quality: 'blue',   weapon: 'gouliang', attack: 'area', splash: 1000 },
   guanxing:   { name: '关兴', chars: ['关', '兴'], quality: 'blue',   weapon: 'diangang', attack: 'single' },
   masu:       { name: '马谡', chars: ['马', '谡'], quality: 'blue',   weapon: 'longyuan', attack: 'single' },
+  // 2026-12-29 D1 A：张翼回归基础 12 将。原版紫将 3 级封顶（本工程 quality:'blue' 即 3 级紫将档），
+  // 默认龙渊剑（longyuan，原版七里剑映射，无专属主），不进 V3_HEROES（沿用五虎/刘备的 15 帧基准 + levelMul 成长）。
+  zhangyi:    { name: '张翼', chars: ['张', '翼'], quality: 'blue',   weapon: 'longyuan', attack: 'single' },
   huangzu:    { name: '黄祖', chars: ['黄', '祖'], quality: 'blue',   weapon: 'bawang' },
   mazhong:    { name: '马忠', chars: ['马', '忠'], quality: 'blue',   weapon: 'zhuge' }
 };
@@ -340,6 +343,8 @@ var HERO_SKILLS = {
   // 马谡·攻心：每 5 次。主目标沿路径倒退 1.2 格（360ms 起 20 帧走完），仍不造成伤害；
   // 2026-12-27 优化（WD-143）：被攻心者 3 秒内受伤 +20%（复用李典的易伤状态），强化功能定位
   masu:       { every: 5, kind: 'gongxin',      cells: 1200, ticks: 20, vuln: 20, vulnTicks: 60 },
+  // 张翼·跳斩：每 6 击触发，本次主目标 200% + 周围 50% 溅射并击退 0.3 格（300 毫格），随后 2 次普攻继续跳斩溅射
+  zhangyi:    { every: 6, kind: 'leapslash',    mult: 2, turns: 3, knock: 300 },
   // 黄祖·箭雨：每 5 次。射程内最前 4 名敌人（380/440/500/560ms）各 120% 攻击力
   huangzu:    { every: 5, kind: 'jianyu',       pct: 120, count: 4 },
   // 马忠·连珠箭：每 5 次。主目标连射四箭（300/400/500/600ms）各 90% 攻击力；最后一箭后减速 20% 持续 1 秒
@@ -350,7 +355,7 @@ var HERO_SKILLS = {
 var HERO_SKILL_NAMES = {
   liubei: '仁德', guanyu: '单骑', zhangfei: '怒吼', machao: '漫天长矛', huangzhong: '对天散射', zhaoyun: '七进七出',
   lvbu: '无双连招', dianwei: '天降铁锤', zhangliao: '铁骑冲锋', lvmeng: '白衣渡江', lidian: '长驱直入', huanggai: '苦肉火计',
-  zhangbao: '燕人三连刺', zhanghe: '巧变回马枪', guanping: '破军震地', guanxing: '虎啸锁喉', masu: '攻心', huangzu: '箭雨', mazhong: '连珠箭'
+  zhangbao: '燕人三连刺', zhanghe: '巧变回马枪', guanping: '破军震地', guanxing: '虎啸锁喉', masu: '攻心', zhangyi: '跳斩', huangzu: '箭雨', mazhong: '连珠箭'
 };
 
 // 主动技能的一句话规则说明（只用在局外"武将详情"面板；E08：对局画面里不显示规则文字）。
@@ -372,6 +377,7 @@ var HERO_SKILL_DESC = {
   guanping: '主目标与周围 1.5 格内敌人各受 110% 攻击力，并震退 0.5 格',
   guanxing: '主目标受 200% 攻击力并眩晕 0.6 秒',
   masu: '主目标沿路径倒退 1.2 格，并使其 3 秒内受伤 +20%；不造成伤害',
+  zhangyi: '首次主目标受 200% 伤害，本次与接下来 2 次普攻对周围 1 格造成 50% 溅射并击退 0.3 格',
   huangzu: '射程内最前 4 名敌人各受 120% 攻击力',
   mazhong: '主目标连射四箭，每箭 90% 攻击力；之后减速 20% 持续 1 秒'
 };
@@ -555,6 +561,7 @@ var HERO_WEAPON_DESC = {
   guanping: '首次攻击某敌人时 20% 概率钩倒：眩晕 1 秒（将/Boss 0.5 秒）',
   guanxing: '每击杀 1 名敌人攻速 +50%，持续 2 秒（不叠加）',
   masu: '每 10 次攻击随机触发君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30%，持续 2 秒）',
+  zhangyi: '每 10 次攻击随机触发君子剑（目标及周围 1 格各 100% 攻击力）或小人剑（目标 200% 攻击力并减速 30%，持续 2 秒）',
   huangzu: '每次攻击 50% 概率弹射：对 1.5 格内最靠前的另一名敌人造成 70% 攻击力',
   mazhong: '每 10 次射击连射 10 支火箭：优先分给最靠前的敌人（每名最多 3 支），每支 60% 攻击力并灼烧 2 秒'
 };

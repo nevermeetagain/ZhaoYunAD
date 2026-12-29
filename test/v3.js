@@ -168,7 +168,10 @@ test('武器说明按武将过滤：张郃拿梨花枪不出现李典专属，�
 
 test('v3 配置：马忠进名单、默认诸葛连弩；3 级将没有专属武器，可在同类换装', function () {
   var U = cfg.units, H = U.HEROES, W = U.WEAPONS;
-  assert.strictEqual(U.HERO_ORDER.indexOf('mazhong'), 18, '马忠排在名单最后');
+  assert.strictEqual(U.HERO_ORDER.indexOf('mazhong'), 19, '马忠仍排在名单最后（张翼回归后共 20 将）');
+  assert.strictEqual(U.HERO_ORDER.length, 20);
+  assert.strictEqual(H.zhangyi.quality, 'blue', '张翼为 3 级将（blue 档）');
+  assert.ok(!W.longyuan.owner && U.heroAcceptsWeapon('zhangyi', 'longyuan') && U.heroAcceptsWeapon('zhangyi', 'dugu'), '张翼无专属武器可同类换剑');
   assert.ok(U.NAMES['马忠'] === 'mazhong' && !H.mazhong.hidden, '马忠正式进名单，不再是隐藏将');
   assert.strictEqual(H.mazhong.weapon, 'zhuge');
   assert.strictEqual(H.mazhong.quality, 'blue');

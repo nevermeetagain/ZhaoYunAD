@@ -763,14 +763,14 @@ function mkHeroAnim(id, extra) {
   });
 }
 
-test('逐将普攻配置：19 将与 HERO_ORDER 一一对应、动作合法，外形缺口可由装备 look 覆盖', function () {
+test('逐将普攻配置：20 将与 HERO_ORDER 一一对应、动作合法，外形缺口可由装备 look 覆盖', function () {
   var ids = cfg.units.HERO_ORDER, shapes = {}, motions = ['leapSlash', 'swordQi', 'spinSweep', 'zhanbaThrust', 'rapidThrust', 'spinBeam', 'coilThrust', 'spearPierce', 'bow',
     'v3Reach', 'extendSweep', 'hookThrust', 'bladeSlash', 'spearThrust', 'spearThrow', 'zySlash'];
-  assert.strictEqual(ids.length, 19);
-  // 2026-12-28 审查 A1：清理张翼残留演示分镜，逐将普攻配置与 19 将一一对应
-  assert.strictEqual(Object.keys(animCfg.heroAtk).length, 19);
-  assert.strictEqual(ids.indexOf('zhangyi'), -1, '张翼不在现版 19 将名单，也不再有残留分镜');
-  assert.strictEqual(animCfg.heroAtk.zhangyi, undefined, 'anim.js 不应残留 zhangyi 演示分镜');
+  assert.strictEqual(ids.length, 20);
+  // 2026-12-29 D1：张翼正式回归基础 12 与 HERO_ORDER，逐将普攻配置与 20 将一一对应
+  assert.strictEqual(Object.keys(animCfg.heroAtk).length, 20);
+  assert.ok(ids.indexOf('zhangyi') >= 0, '张翼在现版 20 将名单');
+  assert.ok(animCfg.heroAtk.zhangyi && animCfg.heroAtk.zhangyi.cls === 'jian', '张翼逐将普攻配置存在且剑系');
   ids.forEach(function (id) {
     var ha = animCfg.heroAtk[id], tl = geom.timelineOf('ha_' + id);
     assert.ok(ha, id + ' 缺逐将普攻配置');

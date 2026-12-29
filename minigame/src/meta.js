@@ -7,23 +7,27 @@
 //   段位：士兵→伍长→什长→百户→千户→校尉→都尉→指挥使→总兵→都统→将军→大将军；
 //         每段 5 级、每级 3 星；赢一局 +1 星，输不扣星。显示「伍长 5-3」= 5 级 3 星。
 //   经济：新玩家 0 刀币；体力上限 10，每天 0 点回满，每局扣 1；胜 +10 刀币，负 +0。
-//   技能：每局结束 +1 次免费技能抽奖（最多攒 9 次）；也能花 20 刀币 / 分享(每天1次) / 看广告(每天3次)抽；
-//         每次随机 3 个候选，玩家选 1 个；主动槽 2 个、被动槽 5 个；重复抽到同名技能就升 1 级（最高 3 级）。
-//   匹配：校尉及以上进入匹配（平台层钩子；当前原型无服务端，5 秒超时必落同图同段位电脑镜像），短提示不写来源标签，帮助/公告明示电脑镜像。
+//   技能（2026-12-29 D4 B / D5 裁决）：技能固定 1 级、每天 0 点清空；每局最多持有 1 次补给机会（不叠加），
+//         商店购买与转盘抽奖共用这一次机会：商店 3 候选与抽奖抽中结果分仓缓存，切界面不清；
+//         商店空槽点价格直接买、满槽先预览选槽（未成交不扣钱，取消购买/退出界面保留机会）；
+//         抽奖必须先看完广告（白名单除外），抽中后确认装槽或「取消不替换」（消耗本次机会、不扣刀币）。
+//         今日已获得的技能进 skillBag，不再进入商店/转盘候选；玩家可从背包自由装槽/对调/卸下。
+//   匹配：校尉及以上进入外部匹配通道，其余或超时由本地生成对手；玩家可见文案统一「匹配实力相近的对手」（D6）。
 //   好友约战：分享携带「约战码」，好友用同一地图、同一种子、镜像段位应战（无服务端，异步约战）。
 var C = require('./config/meta.js');
 var S = require('./config/skills.js');
 var U = require('./config/units.js');
+var UNL = require('./config/unlocks.js');   // 2026-12-29 WD-185：段位解锁表（技能/兵种/武将/地图 + 池容量）
 var TAL = require('./config/talents.js');
 var EN = require('./config/enemies.js');
+var adminMod = require('./admin.js');
 var MAP_CFG = require('./config/maps.js');
 var MAPS = MAP_CFG.MAPS, MAP_ORDER = MAP_CFG.MAP_ORDER;
 
-var SAVE_VERSION = 4;
+var SAVE_VERSION = 6;   // v6：技能背包 skillBag、商店/抽奖双候选仓、签到/武将碎片/体力广告计数；必须与 save.js VERSION 同步
 var DAY_MS = 24 * 60 * 60 * 1000;
 var MAX_COINS = 999999999;
 var MAX_TS = 8640000000000000;
-var BASE_HEROES = U.HERO_ORDER.length;   // 2026-12-28 审查 B1：19 名武将全部默认解锁，不再有隐藏武将
 var MAX_DUELS = 12;
 
 var hasOwn = Object.prototype.hasOwnProperty;
@@ -109,10 +113,10 @@ function qualityRank(q) {
 function autoEquipFor(p, instanceId) {
   var inst = p.weapons[instanceId], hero = inst ? weaponOwner(inst.d) : '';
   var cur, curInst, heroId;
-  if (!hero || !p.heroUnlocked[hero]) return '';
+  if (!hero || !canUseHero(p, hero)) return '';
   for (var i = 0; i < U.HERO_ORDER.length; i++) {
     heroId = U.HERO_ORDER[i];
-    if (U.HEROES[heroId].weapon !== inst.d || !p.heroUnlocked[heroId]) continue;
+    if (U.HEROES[heroId].weapon !== inst.d || !canUseHero(p, heroId)) continue;
     cur = p.equipped[heroId];
     curInst = cur ? p.weapons[cur] : null;
     if (!curInst || qualityRank(curInst.q) < qualityRank(inst.q)) {
@@ -123,17 +127,63 @@ function autoEquipFor(p, instanceId) {
   return '';
 }
 
-// 保证每个解锁的武将都有一把武器可装（新档送白色专属武器）。
+// ---------- 段位解锁与实战资格（2026-12-29 D1/D2/D3/D8） ----------
+// heroUnlocked = 图鉴荣誉收录（星数曾达标或碎片解锁过就保留，不随后台临时调高门槛被收回）；
+// canUseHero / canUseTroop = 实战资格（当前星数达标，或马忠这类已用碎片兑换；后台 unlockOverrides 门槛即时生效）。
+function starsUnlockHero(id, stars, admin) {
+  if (!U.HEROES[id]) return false;
+  var t = adminMod.unlockStarsFor(admin, 'heroes', id, UNL.heroes);
+  if (t === undefined) return false;
+  var s = (typeof stars === 'number' && isFinite(stars)) ? stars : 0;
+  return s >= t;
+}
+function starsUnlockTroop(id, stars, admin) {
+  if (!U.TROOPS[id]) return false;
+  var t = adminMod.unlockStarsFor(admin, 'troops', id, UNL.troops);
+  if (t === undefined) return false;
+  var s = (typeof stars === 'number' && isFinite(stars)) ? stars : 0;
+  return s >= t;
+}
+function starsUnlockSkill(id, stars, admin) {
+  if (!S.typeOf(id)) return false;
+  var t = adminMod.unlockStarsFor(admin, 'skills', id, UNL.skills);
+  if (t === undefined) return false;
+  var s = (typeof stars === 'number' && isFinite(stars)) ? stars : 0;
+  return s >= t;
+}
+function starsUnlockMap(id, stars, admin) {
+  if (!MAPS[id]) return false;
+  var t = adminMod.unlockStarsFor(admin, 'maps', id, UNL.maps);
+  if (t === undefined) return false;
+  var s = (typeof stars === 'number' && isFinite(stars)) ? stars : 0;
+  return s >= t;
+}
+function canUseHero(p, id, admin) {
+  if (!p || !U.HEROES[id]) return false;
+  if (starsUnlockHero(id, p.stars, admin)) return true;
+  return !!(isObject(p.heroShardUnlock) && p.heroShardUnlock[id] === true);
+}
+function canUseTroop(p, id, admin) {
+  if (!p || !U.TROOPS[id]) return false;
+  return starsUnlockTroop(id, p.stars, admin);
+}
+
+// 保证每个实战可用武将都有一把武器可装（白武器按模板发）。
 function instanceFor(p, d, heroId) {
   var k, used = {}, h;
   for (h in p.equipped) if (h !== heroId) used[p.equipped[h]] = 1;
   for (k in p.weapons) if (p.weapons[k].d === d && !used[k]) return k;
   return makeInstance(p, d, 'white').id;
 }
+
 function ensureBasics(p) {
+  if (!isObject(p.heroUnlocked)) p.heroUnlocked = {};
+  if (!isObject(p.heroShardUnlock)) p.heroShardUnlock = {};
+  if (!isObject(p.equipped)) p.equipped = {};
   var i, id, h;
-  for (i = 0; i < BASE_HEROES; i++) {
+  for (i = 0; i < U.HERO_ORDER.length; i++) {
     id = U.HERO_ORDER[i];
+    if (!canUseHero(p, id)) continue;
     h = U.HEROES[id];
     p.heroUnlocked[id] = true;
     if (p.equipped[id] && p.weapons[p.equipped[id]]) continue;
@@ -141,7 +191,181 @@ function ensureBasics(p) {
   }
 }
 
-// ---------- 技能槽 ----------
+// 默认/推荐武将池：兵种取可用前 4（TROOP_ORDER：刀弓枪锤恒定前 4）；武将按 rosterPriority 取可用前 15（0 星为基础 12）。
+function defaultRoster(p, admin) {
+  var troops = [], heroes = [], i, id, seen = {};
+  var prio = UNL.rosterPriority || U.HERO_ORDER;
+  for (i = 0; i < U.TROOP_ORDER.length && troops.length < UNL.limits.rosterTroops; i++) {
+    id = U.TROOP_ORDER[i];
+    if (canUseTroop(p, id, admin)) { troops.push(id); seen[id] = 1; }
+  }
+  if (troops.length < UNL.limits.rosterTroops) {
+    for (i = 0; i < U.TROOP_ORDER.length && troops.length < UNL.limits.rosterTroops; i++) {
+      id = U.TROOP_ORDER[i];
+      if (!seen[id] && canUseTroop(p, id)) { troops.push(id); seen[id] = 1; }
+    }
+  }
+  seen = {};
+  for (i = 0; i < prio.length && heroes.length < UNL.limits.rosterHeroesMax; i++) {
+    id = prio[i];
+    if (!seen[id] && canUseHero(p, id, admin)) { heroes.push(id); seen[id] = 1; }
+  }
+  for (i = 0; i < U.HERO_ORDER.length && heroes.length < UNL.limits.rosterHeroesMax; i++) {
+    id = U.HERO_ORDER[i];
+    if (!seen[id] && canUseHero(p, id, admin)) { heroes.push(id); seen[id] = 1; }
+  }
+  // 极端后台门槛兜底：不因后台临时调高门槛把池子缩到 12 人以下（不回写存档，开局另有净化）
+  if (heroes.length < UNL.limits.rosterHeroesMin) {
+    for (i = 0; i < prio.length && heroes.length < UNL.limits.rosterHeroesMin; i++) {
+      id = prio[i];
+      if (!seen[id] && U.HEROES[id] && canUseHero(p, id)) { heroes.push(id); seen[id] = 1; }
+    }
+  }
+  return { troops: troops, heroes: heroes };
+}
+
+// 归一化玩家阵容（不带临时 admin 门槛，避免后台热配改写存档阵容）：
+// 保留玩家原顺序与池内选择；只过滤实战不可用与重复；不足 12 才从默认/可用候补补齐；新解锁绝不自动塞入。
+function normalizeRoster(p, raw) {
+  var def = defaultRoster(p), troops = [], heroes = [], i, id, seenT = {}, seenH = {};
+  var r = isObject(raw) && isObject(raw.roster) ? raw.roster : null;
+  if (r && r.troops && r.troops.length) {
+    for (i = 0; i < r.troops.length && troops.length < UNL.limits.rosterTroops; i++) {
+      id = r.troops[i];
+      if (typeof id !== 'string' || !U.TROOPS[id] || seenT[id] || !canUseTroop(p, id)) continue;
+      seenT[id] = 1; troops.push(id);
+    }
+  }
+  for (i = 0; i < def.troops.length && troops.length < UNL.limits.rosterTroops; i++) {
+    id = def.troops[i];
+    if (!seenT[id]) { seenT[id] = 1; troops.push(id); }
+  }
+  if (r && r.heroes && r.heroes.length) {
+    for (i = 0; i < r.heroes.length && heroes.length < UNL.limits.rosterHeroesMax; i++) {
+      id = r.heroes[i];
+      if (typeof id !== 'string' || !U.HEROES[id] || seenH[id] || !canUseHero(p, id)) continue;
+      seenH[id] = 1; heroes.push(id);
+    }
+  } else {
+    for (i = 0; i < def.heroes.length; i++) {
+      id = def.heroes[i];
+      if (!seenH[id]) { seenH[id] = 1; heroes.push(id); }
+    }
+  }
+  if (heroes.length < UNL.limits.rosterHeroesMin) {
+    for (i = 0; i < def.heroes.length && heroes.length < UNL.limits.rosterHeroesMin; i++) {
+      id = def.heroes[i];
+      if (!seenH[id]) { seenH[id] = 1; heroes.push(id); }
+    }
+    for (i = 0; i < U.HERO_ORDER.length && heroes.length < UNL.limits.rosterHeroesMin; i++) {
+      id = U.HERO_ORDER[i];
+      if (!seenH[id] && canUseHero(p, id)) { seenH[id] = 1; heroes.push(id); }
+    }
+  }
+  return { troops: troops, heroes: heroes };
+}
+
+// 段位/资格刷新：只更新图鉴荣誉与白武器并返回新解锁列表，不自动改玩家字池。
+function refreshStarUnlocks(p, admin) {
+  var out = [], i, id;
+  if (!isObject(p.heroUnlocked)) p.heroUnlocked = {};
+  for (i = 0; i < U.HERO_ORDER.length; i++) {
+    id = U.HERO_ORDER[i];
+    if (!canUseHero(p, id, admin)) continue;
+    if (p.heroUnlocked[id] && p.equipped[id]) continue;
+    var wasNew = !p.heroUnlocked[id];
+    p.heroUnlocked[id] = true;
+    if (!p.equipped[id]) p.equipped[id] = instanceFor(p, U.HEROES[id].weapon, id);
+    if (wasNew) out.push(id);
+  }
+  return out;
+}
+
+function unlockDiff(p, starsBefore, admin) {
+  var out = { heroes: [], skills: [], troops: [], maps: [] }, i, id;
+  for (i = 0; i < U.HERO_ORDER.length; i++) {
+    id = U.HERO_ORDER[i];
+    if (!starsUnlockHero(id, starsBefore, admin) && starsUnlockHero(id, p.stars, admin)) out.heroes.push(id);
+  }
+  for (i = 0; i < S.ALL_ORDER.length; i++) {
+    id = S.ALL_ORDER[i];
+    if (!starsUnlockSkill(id, starsBefore, admin) && starsUnlockSkill(id, p.stars, admin)) out.skills.push(id);
+  }
+  for (i = 0; i < U.TROOP_ORDER.length; i++) {
+    id = U.TROOP_ORDER[i];
+    if (!starsUnlockTroop(id, starsBefore, admin) && starsUnlockTroop(id, p.stars, admin)) out.troops.push(id);
+  }
+  for (i = 0; i < MAP_ORDER.length; i++) {
+    id = MAP_ORDER[i];
+    if (!starsUnlockMap(id, starsBefore, admin) && starsUnlockMap(id, p.stars, admin)) out.maps.push(id);
+  }
+  return out;
+}
+
+function rosterCfg(p) {
+  var r = isObject(p.roster) ? p.roster : defaultRoster(p);
+  return { troops: r.troops.slice(), heroes: r.heroes.slice() };
+}
+function setRosterTroops(p, ids) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  var arr = [], i, id;
+  if (!ids || !ids.length) return { ok: false, error: 'bad_list' };
+  for (i = 0; i < ids.length && arr.length < UNL.limits.rosterTroops; i++) {
+    id = ids[i];
+    if (typeof id !== 'string' || !U.TROOPS[id]) continue;
+    if (!canUseTroop(p, id)) return { ok: false, error: 'locked_troop', id: id };
+    if (arr.indexOf(id) >= 0) continue;
+    arr.push(id);
+  }
+  if (arr.length !== UNL.limits.rosterTroops) return { ok: false, error: 'bad_count', need: UNL.limits.rosterTroops };
+  p.roster = { troops: arr, heroes: (isObject(p.roster) && p.roster.heroes ? p.roster.heroes.slice() : defaultRoster(p).heroes) };
+  return { ok: true, troops: arr.slice() };
+}
+function rosterAddHero(p, id, admin) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (typeof id !== 'string' || !U.HEROES[id]) return { ok: false, error: 'bad_hero' };
+  if (!canUseHero(p, id, admin)) return { ok: false, error: 'locked_hero' };
+  if (!isObject(p.roster) || !p.roster.heroes) p.roster = defaultRoster(p);
+  var arr = p.roster.heroes.slice();
+  if (arr.indexOf(id) >= 0) return { ok: true, heroes: arr, already: true };
+  if (arr.length >= UNL.limits.rosterHeroesMax) return { ok: false, error: 'pool_full', max: UNL.limits.rosterHeroesMax };
+  arr.push(id);
+  p.roster = { troops: p.roster.troops.slice(), heroes: arr };
+  return { ok: true, heroes: arr.slice() };
+}
+function rosterReplaceHero(p, oldId, newId, admin) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (typeof oldId !== 'string' || typeof newId !== 'string' || !U.HEROES[newId]) return { ok: false, error: 'bad_hero' };
+  if (!canUseHero(p, newId, admin)) return { ok: false, error: 'locked_hero' };
+  var arr = (isObject(p.roster) && p.roster.heroes ? p.roster.heroes : defaultRoster(p).heroes).slice();
+  var i = arr.indexOf(oldId);
+  if (i < 0) return { ok: false, error: 'not_in_pool' };
+  if (arr.indexOf(newId) >= 0) return { ok: false, error: 'already_in_pool' };
+  arr[i] = newId;
+  p.roster = { troops: p.roster.troops.slice(), heroes: arr };
+  return { ok: true, heroes: arr.slice() };
+}
+// D3 A：允许玩家把池内武将撤出到候补，最少保留 12 人（防 2~3 将刷字漏洞，同时把池子自主权还给玩家）。
+function rosterRemoveHero(p, id) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  var cur = (isObject(p.roster) && p.roster.heroes ? p.roster.heroes : defaultRoster(p).heroes).slice();
+  var idx = cur.indexOf(id);
+  if (idx < 0) return { ok: false, error: 'not_in_pool' };
+  if (cur.length <= UNL.limits.rosterHeroesMin) return { ok: false, error: 'min_pool', min: UNL.limits.rosterHeroesMin };
+  cur.splice(idx, 1);
+  p.roster = { troops: p.roster.troops.slice(), heroes: cur };
+  return { ok: true, heroes: cur.slice(), removed: id };
+}
+function applyRecommendedRoster(p, admin) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  var rec = defaultRoster(p, admin);
+  var troops = (isObject(p.roster) && p.roster.troops && p.roster.troops.length === UNL.limits.rosterTroops)
+    ? p.roster.troops.slice() : rec.troops.slice();
+  p.roster = { troops: troops, heroes: rec.heroes.slice() };
+  return { ok: true, troops: troops.slice(), heroes: rec.heroes.slice() };
+}
+
+// ---------- 技能槽（按下标保留空位；D4 B 固定 1 级） ----------
 function emptySkillArray(slots) {
   var a = [], i;
   for (i = 0; i < slots; i++) a.push(null);
@@ -149,16 +373,15 @@ function emptySkillArray(slots) {
 }
 function normalizeSkillList(raw, type, slots) {
   var out = emptySkillArray(slots), table = type === 'active' ? S.ACTIVE : S.PASSIVE;
-  var i, k = 0, it, id, lv, used = {};
+  var i, it, id, used = {};
   if (raw && raw.length) {
-    for (i = 0; i < raw.length && k < slots; i++) {
+    for (i = 0; i < raw.length && i < slots; i++) {
       it = raw[i];
       if (!isObject(it)) continue;
       id = typeof it.id === 'string' ? it.id : '';
       if (!table[id] || used[id]) continue;
-      lv = intVal(it.level, 1, 1, S.MAX_LEVEL);
       used[id] = true;
-      out[k++] = { id: id, level: lv };
+      out[i] = { id: id, level: 1 };   // 不再 out[k++] 压缩：卸下中间槽后 persist 也不前移
     }
   }
   return out;
@@ -166,16 +389,39 @@ function normalizeSkillList(raw, type, slots) {
 function freshSkills() {
   return { active: emptySkillArray(S.SLOTS.active), passive: emptySkillArray(S.SLOTS.passive) };
 }
-function normalizeSkillOffer(raw) {
-  if (!isObject(raw) || !raw.ids || raw.ids.length !== S.DRAW.count) return null;
-  var ids = [], used = {}, i, id;
+// 技能候选快照归一化。2026-12-29 WD-185：抽奖 = 随机 8 个候选 + 抽中下标 pick；
+// 商店 = 3 个候选 + 可选免广告下标。旧档（抽奖 1 个候选）也兼容，pick 缺省取 0。
+function normalizeSkillOffer(raw, forcedMode) {
+  var maxLen = forcedMode === 'shop' ? UNL.limits.shopCandidates : UNL.limits.drawCandidates;
+  if (!isObject(raw) || !raw.ids || !raw.ids.length || raw.ids.length > maxLen) return null;
+  var ids = [], prices = [], used = {}, i, id, mode, adFree = -1;
   for (i = 0; i < raw.ids.length; i++) {
     id = typeof raw.ids[i] === 'string' ? raw.ids[i] : '';
     if (!S.typeOf(id) || used[id]) return null;
     used[id] = true;
     ids.push(id);
+    prices.push(intVal(raw.prices && raw.prices[i], S.priceOf(id), 0, 9999));
   }
-  return { ids: ids, source: safeId(raw.source, 12) || 'free' };
+  mode = forcedMode || (raw.mode === 'draw' || raw.mode === 'shop' ? raw.mode : (ids.length === 1 ? 'draw' : 'shop'));
+  if (mode === 'shop' && raw.adFree !== undefined && raw.adFree !== null) {
+    adFree = intVal(raw.adFree, -1, -1, ids.length - 1);
+  }
+  var pick = mode === 'draw' ? intVal(raw.pick, 0, 0, ids.length - 1) : -1;
+  return {
+    ids: ids, mode: mode, source: mode === 'draw' ? 'draw' : 'shop', pick: pick,
+    prices: mode === 'draw' ? [] : prices, adFree: mode === 'shop' ? adFree : -1,
+    adFreePaid: mode === 'shop' && adFree >= 0 && boolVal(raw.adFreePaid, false)
+  };
+}
+function copyOffer(o) {
+  if (!o) return null;
+  return {
+    ids: o.ids.slice(), mode: o.mode, source: o.source, pick: o.pick !== undefined ? o.pick : -1,
+    prices: (o.prices || []).slice(), adFree: o.adFree, adFreePaid: o.adFreePaid === true
+  };
+}
+function freshSignin() {
+  return { date: '', streak: 0, total: 0, missStreak: 0, doubleDate: '', lastCoins: 0, lastShards: 0, lastStamina: 0 };
 }
 function copySkills(sk) {
   var out = { active: [], passive: [] }, keys = ['active', 'passive'], i, j, a;
@@ -212,19 +458,29 @@ function freshProfile(now) {
     shards: {},                                // 未合成的武器碎片：{ 武器id: 1..9 }
     minLevel: EN.WAVES.levelBase,              // 敌方波次最小等级：胜 +1、负 -1（1..WAVES.levelMax）
     skills: freshSkills(),
+    skillsDay: dateKey(now),                   // 技能道具仅当天有效，跨天 0 点重置
     talents: {},
-    skillDraws: 0,
+    skillReward: { open: false, mode: '' },
     drawSeq: 0,
-    skillOffer: null,
-    skillDaily: { date: dateKey(now), share: 0, ad: 0 },
+    skillOffer: null,          // 旧字段兼容镜像，新流程读 skillShopOffer / skillDrawResult
+    skillBag: [],              // D4 B：今日已获得的技能 id（含已上阵），跨天清空
+    skillShopOffer: null,      // 商店 3 候选缓存（与抽中结果分仓，切 tab 不互洗）
+    skillDrawResult: null,     // 转盘抽中待确认结果
+    heroShard: 0,              // 武将碎片（每日签到抽取，用于马忠等兑换）
+    heroShardUnlock: {},       // 通过碎片解锁实战资格的武将（保留 120 星双轨）
+    signin: freshSignin(),
+    staminaAd: { date: '', count: 0 },
+    lastDailyMap: null,        // { date, mapId } 同日缓存，避免同日升段跳图
     duels: [],
     salary: { date: '', claimed: false },
     matchRewards: {},
     newWeapons: [],
     settings: copy(C.SETTINGS),
-    stats: { matches: 0, wins: 0, kills: 0, summons: 0, heroes: 0, drops: 0, bestWave: 0 }
+    stats: { matches: 0, wins: 0, kills: 0, summons: 0, heroes: 0, drops: 0, bestWave: 0 },
+    roster: null   // 2026-12-29 WD-185：玩家阵容（兵种 4 + 武将池 12..15），ensureBasics 后填默认
   };
   ensureBasics(p);
+  p.roster = defaultRoster(p);
   return p;
 }
 
@@ -326,7 +582,7 @@ function normalizeEquipped(p, raw) {
       used[instId] = 1;
       continue;
     }
-    if (!U.HEROES[targetId] || !p.heroUnlocked[targetId]) continue;
+    if (!U.HEROES[targetId] || !canUseHero(p, targetId)) continue;
     // 2026-12-26：3 级将没有专属武器，同类（枪/剑/弓）都能装；其余武将仍只能用自己的专属（见 units.heroAcceptsWeapon）
     if (!U.heroAcceptsWeapon(targetId, p.weapons[instId].d)) continue;
     p.equipped[targetId] = instId;
@@ -416,13 +672,42 @@ function resolveMapRotation(adminCfg) {
 }
 
 // 每日地图轮换：启停/顺序由后台配置决定（默认 12 张依次轮换），按本地日历日序号取模。
+// 2026-12-29 WD-185：轮换池再按玩家段位过滤（低段位看不到高段位图）；全部不可用/全停用时回落默认图。
 // 本地 0 点后日期序号 +1，自动换到下一张；轮换表去重且长度 >= 2 时，相邻两天一定不同。
-function dailyMapId(now, adminCfg) {
-  var list = resolveMapRotation(adminCfg);
+function dailyMapId(now, adminCfg, stars, admin) {
+  var list = resolveMapRotation(adminCfg), out = [], i, id;
+  for (i = 0; i < list.length; i++) {
+    id = list[i];
+    if (starsUnlockMap(id, stars, admin)) out.push(id);
+  }
+  if (!out.length) out = list.slice(0, 1);
   var d = new Date(resolveNow(now));
   var day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
-  var n = list.length;
-  return list[((day % n) + n) % n];
+  var n = out.length;
+  return out[((day % n) + n) % n];
+}
+// 按玩家档案取今日地图：同日已缓存且仍在「后台启用 ∩ 星数解锁」池内就固定不变（同日升段不跳图）；
+// 跨天或缓存失效才重选，并尽量避开上一张地图。返回 mapId，并把结果写回 p.lastDailyMap（调用方 persist）。
+function dailyMapForProfile(p, now, adminCfg, admin) {
+  now = resolveNow(now);
+  var today = dateKey(now), yesterday = dateKey(now - DAY_MS);
+  var list = resolveMapRotation(adminCfg), pool = [], i, id;
+  for (i = 0; i < list.length; i++) {
+    id = list[i];
+    if (starsUnlockMap(id, p && p.stars, admin)) pool.push(id);
+  }
+  if (!pool.length) pool = list.slice(0, 1);
+  var last = p && isObject(p.lastDailyMap) ? p.lastDailyMap : null;
+  if (last && last.date === today && pool.indexOf(last.mapId) >= 0) return last.mapId;
+  var excludeId = last && (last.date === yesterday || last.date < today) ? last.mapId : '';
+  var cand = [], chosen;
+  for (i = 0; i < pool.length; i++) if (pool[i] !== excludeId) cand.push(pool[i]);
+  if (!cand.length) cand = pool.slice();
+  var d = new Date(now);
+  var day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+  chosen = cand[((day % cand.length) + cand.length) % cand.length];
+  if (p) p.lastDailyMap = { date: today, mapId: chosen };
+  return chosen;
 }
 
 function normalizeDuels(p, raw) {
@@ -435,7 +720,7 @@ function normalizeDuels(p, raw) {
     out = {
       kind: r.kind === 'result' ? 'result' : 'invite',
       uid: safeId(String(r.uid || ''), 20),
-      stars: intVal(r.stars, 0, 0, C.MAX_STARS),
+      stars: intVal(r.stars, 0, 0, C.MAX_STAR_VALUE),
       mapId: MAPS[r.mapId] ? String(r.mapId) : C.MAPS_DEFAULT_ID,
       seed: intVal(r.seed, 1, 1, 4294967295),
       win: intVal(r.win, -1, -1, 1),
@@ -452,7 +737,7 @@ function normalize(raw, now) {
   raw = isObject(raw) ? raw : {};
   var p = freshProfile(now), k, id, today = dateKey(now);
   p.coins = intVal(raw.coins, p.coins, 0, MAX_COINS);
-  p.stars = intVal(raw.stars, 0, 0, C.MAX_STARS);
+  p.stars = intVal(raw.stars, 0, 0, C.MAX_STAR_VALUE);
   p.talents = normalizeTalents(raw.talents, p.stars);
   p.plays = intVal(raw.plays, 0, 0, MAX_COINS);
   p.wins = intVal(raw.wins, 0, 0, MAX_COINS);
@@ -467,23 +752,32 @@ function normalize(raw, now) {
   var staleFuture = p.timeHigh > now + 7 * DAY_MS;
   if (staleFuture) { p.timeHigh = now; p.lastAt = now; }
 
-  // 体力：每天 0 点（本地日期变化）自动回满；时间回拨不补体力。
-  p.energy = intVal(raw.energy, C.META_ECON.initialStamina, 0, C.META_ECON.maxStamina);
+  // 体力：每天 0 点（本地日期变化）回满到至少 maxStamina(10)，签到/广告/购买多出的体力可暂存到 storeMax(30)；时间回拨不补体力。
+  p.energy = intVal(raw.energy, C.META_ECON.initialStamina, 0, C.META_ECON.staminaStoreMax);
   var rawDate = typeof raw.energyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.energyDate) ? raw.energyDate : '';
   if (!rawDate) rawDate = dateKey(intVal(raw.energyAt, now, 0, MAX_TS)) || today;
   p.energyDate = rawDate;
   var rollback = now < p.timeHigh;
   if (!rollback && today !== p.energyDate) {
-    p.energy = C.META_ECON.maxStamina;
+    p.energy = Math.min(C.META_ECON.staminaStoreMax, Math.max(p.energy, C.META_ECON.maxStamina));
     p.energyDate = today;
   }
   p.energyAt = staleFuture ? now : intVal(raw.energyAt, p.timeHigh, 0, MAX_TS);
   if (rollback) p.energyAt = now;
   if (!rollback) { p.timeHigh = Math.max(p.timeHigh, now); p.lastAt = now; } else { p.energyAt = now; p.lastAt = now; }
 
-  // 武将解锁记录（2026-12-28 审查 B1：19 将默认全部解锁，仍保留旧存档兼容）
+  // 武将图鉴荣誉（heroUnlocked）与碎片实战资格（heroShardUnlock）分离（D2 A）：
+  // 旧档 heroUnlocked 保留为图鉴荣誉，不直接等于实战资格；实战资格由 canUseHero 按星数/碎片判定。
+  p.heroShard = intVal(raw.heroShard, 0, 0, 999999);
+  p.heroShardUnlock = {};
+  if (isObject(raw.heroShardUnlock)) {
+    for (id in raw.heroShardUnlock) if (U.HEROES[id] && raw.heroShardUnlock[id] === true) p.heroShardUnlock[id] = true;
+  }
   p.heroUnlocked = {};
-  for (k = 0; k < BASE_HEROES; k++) p.heroUnlocked[U.HERO_ORDER[k]] = true;
+  for (k = 0; k < U.HERO_ORDER.length; k++) {
+    id = U.HERO_ORDER[k];
+    if (starsUnlockHero(id, p.stars) || p.heroShardUnlock[id]) p.heroUnlocked[id] = true;
+  }
   if (isObject(raw.heroUnlocked)) {
     for (id in raw.heroUnlocked) if (U.HEROES[id] && raw.heroUnlocked[id]) p.heroUnlocked[id] = true;
   }
@@ -493,22 +787,86 @@ function normalize(raw, now) {
   ensureBasics(p);
   normalizeEquipped(p, raw);
   ensureBasics(p);
+  // 2026-12-29 WD-185：玩家阵容（兵种上阵 4、武将池 12..15），新档/坏档回默认
+  p.roster = normalizeRoster(p, raw);
 
-  // 局外技能、抽奖状态
+  // 局外技能、抽奖状态：道具仅当天有效，本地日期跨天（0 点后）清空技能与未领奖励；
+  // 时间回拨不重置（与体力同规则）；旧存档没有 skillsDay 时先把现有技能保留到今天，再按天重置。
+  var rawSkillsDay = typeof raw.skillsDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.skillsDay) ? raw.skillsDay : '';
+  var skillsReset = false;
+  if (!rawSkillsDay) {
+    p.skillsDay = today;
+  } else if (!rollback && today !== rawSkillsDay) {
+    p.skillsDay = today;
+    skillsReset = true;
+  } else {
+    p.skillsDay = rawSkillsDay;
+  }
   p.skills = freshSkills();
-  if (isObject(raw.skills)) {
+  if (!skillsReset && isObject(raw.skills)) {
     p.skills.active = normalizeSkillList(raw.skills.active, 'active', S.SLOTS.active);
     p.skills.passive = normalizeSkillList(raw.skills.passive, 'passive', S.SLOTS.passive);
   }
-  p.skillDraws = intVal(raw.skillDraws, 0, 0, S.DRAW.pendingCap);
-  p.drawSeq = intVal(raw.drawSeq, 0, 0, MAX_COINS);
-  p.skillOffer = normalizeSkillOffer(raw.skillOffer);
-  p.skillDaily = { date: today, share: 0, ad: 0 };
-  if (isObject(raw.skillDaily) && raw.skillDaily.date === today) {
-    p.skillDaily.share = intVal(raw.skillDaily.share, 0, 0, S.DRAW.sharePerDay);
-    p.skillDaily.ad = intVal(raw.skillDaily.ad, 0, 0, S.DRAW.adPerDay);
+  // 当日技能背包：raw.skillBag ∪ 当前已装配技能（防止旧档/直写技能没进背包导致无法卸下或对调）；跨天清空
+  p.skillBag = [];
+  if (!skillsReset) {
+    if (Array.isArray(raw.skillBag)) {
+      for (k = 0; k < raw.skillBag.length && p.skillBag.length < S.ALL_ORDER.length; k++) {
+        id = raw.skillBag[k];
+        if (typeof id === 'string' && S.typeOf(id) && p.skillBag.indexOf(id) < 0) p.skillBag.push(id);
+      }
+    }
+    var skTypes = ['active', 'passive'], ti, si, sid;
+    for (ti = 0; ti < skTypes.length; ti++) {
+      for (si = 0; si < p.skills[skTypes[ti]].length; si++) {
+        sid = p.skills[skTypes[ti]][si] ? p.skills[skTypes[ti]][si].id : '';
+        if (sid && p.skillBag.indexOf(sid) < 0 && p.skillBag.length < S.ALL_ORDER.length) p.skillBag.push(sid);
+      }
+    }
   }
+  p.skillReward = { open: false, mode: '' };
+  if (!skillsReset && isObject(raw.skillReward)) {
+    p.skillReward.open = boolVal(raw.skillReward.open, false);
+    p.skillReward.mode = raw.skillReward.mode === 'draw' || raw.skillReward.mode === 'shop' ? raw.skillReward.mode : '';
+  }
+  p.drawSeq = intVal(raw.drawSeq, 0, 0, MAX_COINS);
+  // 双候选仓分仓持久化（购买机会 open=true 时才保留）；兼容旧档单 skillOffer 一次性迁移
+  p.skillShopOffer = (!skillsReset && p.skillReward.open) ? normalizeSkillOffer(raw.skillShopOffer, 'shop') : null;
+  p.skillDrawResult = (!skillsReset && p.skillReward.open) ? normalizeSkillOffer(raw.skillDrawResult, 'draw') : null;
+  if (!skillsReset && p.skillReward.open && !p.skillShopOffer && !p.skillDrawResult && isObject(raw.skillOffer)) {
+    var legacyOffer = normalizeSkillOffer(raw.skillOffer);
+    if (legacyOffer) {
+      if (legacyOffer.mode === 'draw') p.skillDrawResult = legacyOffer;
+      else p.skillShopOffer = legacyOffer;
+    }
+  }
+  if (!p.skillReward.open) {
+    p.skillShopOffer = null; p.skillDrawResult = null; p.skillReward.mode = '';
+  }
+  p.skillOffer = p.skillDrawResult || p.skillShopOffer || null;
   normalizeDuels(p, raw);
+
+  p.signin = freshSignin();
+  if (isObject(raw.signin)) {
+    p.signin.date = typeof raw.signin.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.signin.date) ? raw.signin.date : '';
+    p.signin.streak = intVal(raw.signin.streak, 0, 0, 999999);
+    p.signin.total = intVal(raw.signin.total, 0, 0, 999999);
+    p.signin.missStreak = intVal(raw.signin.missStreak, 0, 0, C.SIGNIN.pityMisses);
+    p.signin.doubleDate = typeof raw.signin.doubleDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.signin.doubleDate) ? raw.signin.doubleDate : '';
+    p.signin.lastCoins = intVal(raw.signin.lastCoins, 0, 0, 100000);
+    p.signin.lastShards = intVal(raw.signin.lastShards, 0, 0, 100000);
+    p.signin.lastStamina = intVal(raw.signin.lastStamina, 0, 0, C.SIGNIN.staminaDaily);
+  }
+  p.staminaAd = { date: '', count: 0 };
+  if (isObject(raw.staminaAd)) {
+    p.staminaAd.date = typeof raw.staminaAd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.staminaAd.date) ? raw.staminaAd.date : '';
+    p.staminaAd.count = intVal(raw.staminaAd.count, 0, 0, C.META_ECON.staminaAdDailyMax);
+  }
+  p.lastDailyMap = null;
+  if (isObject(raw.lastDailyMap) && typeof raw.lastDailyMap.date === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(raw.lastDailyMap.date) && MAPS[raw.lastDailyMap.mapId]) {
+    p.lastDailyMap = { date: raw.lastDailyMap.date, mapId: raw.lastDailyMap.mapId };
+  }
 
   p.settings = copy(C.SETTINGS);
   if (isObject(raw.settings)) {
@@ -549,57 +907,100 @@ function normalize(raw, now) {
     p.stats.drops = intVal(raw.stats.drops, 0, 0, MAX_COINS);
     p.stats.bestWave = intVal(raw.stats.bestWave, 0, 0, 99999);
   }
-  // 2026-12-28 审查 B1：19 将全部默认解锁，不再有隐藏武将解锁分支（旧存档照常保留 heroUnlocked）。
+  // 2026-12-28 审查 B1 注释更新（2026-12-29 WD-185）：武将解锁改由段位表驱动，旧档兼容分支保留。
   return p;
 }
 
-// ---------- 体力 ----------
+// ---------- 体力（D7 A：0 点回满到至少 10，暂存上限 30；广告 +5 每日限 3 次） ----------
 function effectiveEnergy(p, now) {
-  if (now >= (p.timeHigh || 0) && dateKey(now) !== p.energyDate) return C.META_ECON.maxStamina;
+  if (now >= (p.timeHigh || 0) && dateKey(now) !== p.energyDate) {
+    return Math.min(C.META_ECON.staminaStoreMax, Math.max(intVal(p.energy, 0, 0, C.META_ECON.staminaStoreMax), C.META_ECON.maxStamina));
+  }
   return p.energy;
 }
 function staminaInfo(p, now) {
   now = resolveNow(now);
   var cur = effectiveEnergy(p, now);
   return {
-    cur: cur, max: C.META_ECON.maxStamina, full: cur >= C.META_ECON.maxStamina,
-    nextInMs: cur >= C.META_ECON.maxStamina ? 0 : 0,
-    resetDaily: true
+    cur: cur, max: C.META_ECON.maxStamina, storeMax: C.META_ECON.staminaStoreMax,
+    full: cur >= C.META_ECON.staminaStoreMax, dailyFull: cur >= C.META_ECON.maxStamina,
+    nextInMs: 0, resetDaily: true
   };
 }
 function spendStamina(p, now) {
   now = resolveNow(now);
   if (now < p.timeHigh) return { ok: false, error: 'time_rollback' };
   var today = dateKey(now);
-  if (today !== p.energyDate) { p.energy = C.META_ECON.maxStamina; p.energyDate = today; }
+  if (today !== p.energyDate) {
+    p.energy = Math.min(C.META_ECON.staminaStoreMax, Math.max(intVal(p.energy, 0, 0, C.META_ECON.staminaStoreMax), C.META_ECON.maxStamina));
+    p.energyDate = today;
+  }
   if (p.energy < C.META_ECON.matchStaminaCost) return { ok: false, error: 'insufficient_stamina' };
   p.energy -= C.META_ECON.matchStaminaCost;
   p.lastAt = now;
   p.timeHigh = Math.max(p.timeHigh, now);
   return { ok: true };
 }
+function staminaAdInfo(p, now) {
+  now = resolveNow(now);
+  var today = dateKey(now);
+  var count = (isObject(p.staminaAd) && p.staminaAd.date === today) ? intVal(p.staminaAd.count, 0, 0, C.META_ECON.staminaAdDailyMax) : 0;
+  var cur = effectiveEnergy(p, now);
+  var max = C.META_ECON.staminaAdDailyMax, storeMax = C.META_ECON.staminaStoreMax;
+  var err = '';
+  if (now < (p.timeHigh || 0)) err = 'time_rollback';
+  else if (count >= max) err = 'ad_limit';
+  else if (cur >= storeMax) err = 'stamina_full';
+  return {
+    count: count, max: max, remaining: Math.max(0, max - count), add: C.META_ECON.staminaAdAdd,
+    cur: cur, storeMax: storeMax, canClaim: !err, full: cur >= storeMax, error: err
+  };
+}
+function claimStaminaAd(p, now) {
+  now = resolveNow(now);
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  var today = dateKey(now);
+  if (today !== p.energyDate) {
+    p.energy = Math.min(C.META_ECON.staminaStoreMax, Math.max(intVal(p.energy, 0, 0, C.META_ECON.staminaStoreMax), C.META_ECON.maxStamina));
+    p.energyDate = today;
+  }
+  var info = staminaAdInfo(p, now);
+  if (!info.canClaim) return { ok: false, error: info.error || 'ad_limit' };
+  var add = Math.min(C.META_ECON.staminaAdAdd, C.META_ECON.staminaStoreMax - p.energy);
+  p.energy += add;
+  p.staminaAd = { date: today, count: info.count + 1 };
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return { ok: true, add: add, energy: p.energy, count: info.count + 1, max: info.max };
+}
 
-// ---------- 段位 ----------
-// stars = 累计胜场星数（0..179）。每段 15 星（5 级 × 3 星），显示从 1-1 起步。
-// 例：stars=29 → 伍长 5-3（15+11→5级3星）；再赢一场 stars=30 → 什长 1-1。
+// ---------- 段位（D6 A：星数不设 179 封顶；≥180 星显示「大将军 · ★N」，不泄露对手来源） ----------
 function rankOf(p) {
   var raw = isObject(p) ? p.stars : p;
   raw = typeof raw === 'number' && isFinite(raw) ? Math.floor(raw) : 0;
   if (raw < 0) raw = 0;
-  var max = C.MAX_STARS;
-  var total = raw > max ? max : raw;
+  var max = C.MAX_STAR_VALUE;
+  var topIdx = C.RANKS.length - 1;
+  if (raw > C.MAX_STARS) {
+    var tr = C.RANKS[topIdx];
+    return {
+      name: tr.name, index: topIdx, minStars: tr.minStars, salary: tr.salary,
+      level: C.RANK_RULES.levelsPerRank, star: C.RANK_RULES.starsPerLevel,
+      label: tr.name + ' · ★' + raw, stars: raw, max: max, next: null, topped: true, rankIndex: topIdx
+    };
+  }
+  var total = raw;
   var idx = Math.floor(total / C.STARS_PER_RANK);
-  if (idx >= C.RANKS.length) idx = C.RANKS.length - 1;
+  if (idx >= C.RANKS.length) idx = topIdx;
   var r = C.RANKS[idx], pos = total - r.minStars;
   var level = Math.floor(pos / C.RANK_RULES.starsPerLevel) + 1;
   var star = pos % C.RANK_RULES.starsPerLevel + 1;
-  var topped = raw >= max;
   return {
     name: r.name, index: idx, minStars: r.minStars, salary: r.salary,
     level: level, star: star, label: r.name + ' ' + level + '-' + star,
-    stars: total, max: max,
+    stars: total, max: C.MAX_STARS,
     next: idx + 1 < C.RANKS.length ? C.RANKS[idx + 1] : null,
-    rankIndex: idx
+    topped: false, rankIndex: idx
   };
 }
 function rankLabelFor(stars) { return rankOf(stars).label; }
@@ -619,7 +1020,7 @@ function claimSalary(p, now) {
 }
 
 // ---------- 结算 ----------
-function settleMatch(p, summary, now) {
+function settleMatch(p, summary, now, admin) {
   now = resolveNow(now);
   if (!isObject(p)) return { ok: false, error: 'bad_profile' };
   if (!isObject(summary)) return { ok: false, error: 'bad_summary' };
@@ -628,9 +1029,10 @@ function settleMatch(p, summary, now) {
   if (!isObject(p.matchRewards)) p.matchRewards = {};
   if (has(p.matchRewards, matchId)) {
     var dupLv = intVal(p.minLevel, EN.WAVES.levelBase, 1, EN.WAVES.levelMax);
-    return { ok: true, duplicate: true, matchId: matchId, coins: 0, stars: 0, draws: 0, drops: [], firstHeroes: [],
-      minLevel: dupLv, minLevelBefore: dupLv, minLevelDelta: 0 };
+    return { ok: true, duplicate: true, matchId: matchId, coins: 0, stars: 0, draws: 0, skillReward: 0, drops: [], firstHeroes: [],
+      skillCarryOver: false, minLevel: dupLv, minLevelBefore: dupLv, minLevelDelta: 0 };
   }
+  ensureSkillsDay(p, now);
   var win = summary.win === true || summary.win === 1;
   var wave = intVal(summary.wave, 0, 0, 99999);
   var kills = intVal(summary.kills, 0, 0, MAX_COINS);
@@ -647,7 +1049,7 @@ function settleMatch(p, summary, now) {
   if (wave > p.bestWave) p.bestWave = wave;
   var starGain = win ? 1 : 0;
   var beforeStars = p.stars;
-  p.stars = Math.min(C.MAX_STARS, p.stars + starGain);
+  p.stars = Math.min(C.MAX_STAR_VALUE, p.stars + starGain);
   starGain = p.stars - beforeStars;
   p.stats.matches += 1;
   if (win) p.stats.wins += 1;
@@ -657,22 +1059,21 @@ function settleMatch(p, summary, now) {
   p.stats.heroes += heroes.length;
 
   var totalCoins = win ? C.META_ECON.winCoins : C.META_ECON.lossCoins;
-  var firstHeroes = [], firstCoins = 0, wasLocked;
-  // 图鉴：第一次召唤到的武将解锁并配专属武器（2026-12-28 审查 B1：19 将开局全解锁，无隐藏将分支）。
-  for (i = 0; i < heroes.length; i++) {
-    wasLocked = !p.heroUnlocked[heroes[i]];
-    if (wasLocked) {
-      p.heroUnlocked[heroes[i]] = true;
-      if (!p.equipped[heroes[i]]) p.equipped[heroes[i]] = instanceFor(p, U.HEROES[heroes[i]].weapon, heroes[i]);
-      firstHeroes.push(heroes[i]);
-      firstCoins += C.META_ECON.firstHeroCoins;
-    }
-  }
+  var firstHeroes = [], firstCoins = 0;
+  // D2 A / D3 A：首次召唤不再绕过星数解锁图鉴/实战资格；新达星解锁只发图鉴荣誉与白武器，不自动塞入玩家字池。
+  refreshStarUnlocks(p, admin);
+  var unlocks = unlockDiff(p, beforeStars, admin);
   p.coins = Math.min(MAX_COINS, p.coins + totalCoins + firstCoins);
 
-  // 每完成一局 +1 次技能抽奖（最多攒 9 次）
-  var drawGain = 0;
-  if (p.skillDraws < S.DRAW.pendingCap) { p.skillDraws += 1; drawGain = 1; }
+  // D5：每局最多持有 1 次机会。上局机会未用就结算下一局时结转旧机会与候选仓，不覆盖、不囤第 2 次。
+  var skillCarryOver = !!(isObject(p.skillReward) && p.skillReward.open === true);
+  var drawGain = skillCarryOver ? 0 : 1;
+  if (!skillCarryOver) {
+    p.skillReward = { open: true, mode: '' };
+    p.skillShopOffer = null;
+    p.skillDrawResult = null;
+    p.skillOffer = null;
+  }
 
   // 2026-12-23 v0.6.26 用户第 3 条：敌方波次最小等级，胜利 +1、失败 -1（平局不变），限制 1..WAVES.levelMax。
   // 整把武器不再每局结算赠送：改成战场里由敌将掉碎片、玩家点击拾取、满 10 自动合成（见 addShard）。
@@ -689,135 +1090,336 @@ function settleMatch(p, summary, now) {
   return {
     ok: true, duplicate: false, matchId: matchId, win: win,
     coins: totalCoins + firstCoins, matchCoins: totalCoins, stars: starGain,
-    starsTotal: p.stars, rank: rankOf(p), draws: drawGain, skillDraws: p.skillDraws,
-    drops: [], firstHeroes: firstHeroes,
+    starsTotal: p.stars, rank: rankOf(p), draws: drawGain, skillReward: drawGain,
+    skillCarryOver: skillCarryOver,
+    drops: [], firstHeroes: firstHeroes, unlocks: unlocks,
     minLevel: lvAfter, minLevelBefore: lvBefore, minLevelDelta: lvAfter - lvBefore
   };
 }
 
-// ---------- 技能抽奖 ----------
-function ensureSkillDaily(p, now) {
-  var today = dateKey(now);
-  if (!isObject(p.skillDaily) || p.skillDaily.date !== today) {
-    p.skillDaily = { date: today, share: 0, ad: 0 };
+// ---------- 技能获取与背包（D4 B + D5：固定 1 级、每日 0 点清空、机会共用 1 次、双仓分存） ----------
+function ensureSkillBag(p) {
+  if (!Array.isArray(p.skillBag)) p.skillBag = [];
+  if (isObject(p.skills)) {
+    var types = ['active', 'passive'], ti, si, id, arr;
+    for (ti = 0; ti < types.length; ti++) {
+      arr = p.skills[types[ti]];
+      if (!arr) continue;
+      for (si = 0; si < arr.length; si++) {
+        id = arr[si] ? arr[si].id : '';
+        if (id && S.typeOf(id) && p.skillBag.indexOf(id) < 0 && p.skillBag.length < S.ALL_ORDER.length) p.skillBag.push(id);
+      }
+    }
   }
-  if (p.skillDaily.share === undefined) p.skillDaily.share = 0;
-  if (p.skillDaily.ad === undefined) p.skillDaily.ad = 0;
 }
-function skillState(p, now) {
+function ensureSkillFields(p) {
+  if (!isObject(p.skills)) p.skills = freshSkills();
+  if (!p.skills.active) p.skills.active = emptySkillArray(S.SLOTS.active);
+  if (!p.skills.passive) p.skills.passive = emptySkillArray(S.SLOTS.passive);
+  ensureSkillBag(p);
+  if (p.skillShopOffer === undefined) p.skillShopOffer = null;
+  if (p.skillDrawResult === undefined) p.skillDrawResult = null;
+}
+function ensureSkillsDay(p, now) {
   now = resolveNow(now);
-  ensureSkillDaily(p, now);
+  if (!isObject(p.skills)) p.skills = freshSkills();
+  var today = dateKey(now);
+  if (!p.skillsDay) { p.skillsDay = today; ensureSkillFields(p); return false; }
+  if (p.skillsDay !== today && !(now < (p.timeHigh || 0))) {
+    p.skills = freshSkills();
+    p.skillBag = [];
+    p.skillsDay = today;
+    p.skillReward = { open: false, mode: '' };
+    p.skillShopOffer = null;
+    p.skillDrawResult = null;
+    p.skillOffer = null;
+    return true;
+  }
+  ensureSkillFields(p);
+  return false;
+}
+function ensureSkillReward(p) {
+  if (!isObject(p.skillReward)) p.skillReward = { open: false, mode: '' };
+  p.skillReward.open = p.skillReward.open === true;
+  if (p.skillReward.mode !== 'draw' && p.skillReward.mode !== 'shop') p.skillReward.mode = '';
+  if (!p.skillReward.open) p.skillReward.mode = '';
+}
+
+// 可进候选池：后台启用、未 off、当前星数（含后台门槛覆盖）达标、且不在今日 skillBag（已获得过不再重复出现）。
+function skillPoolFor(p, admin) {
+  var bag = Array.isArray(p.skillBag) ? p.skillBag : [];
+  return S.ALL_ORDER.filter(function (id) {
+    var d = S.ACTIVE[id] || S.PASSIVE[id];
+    if (d && d.off) return false;
+    if (!adminMod.skillOn(admin, id)) return false;
+    if (!starsUnlockSkill(id, p.stars, admin)) return false;
+    if (bag.indexOf(id) >= 0) return false;
+    var type = S.typeOf(id), arr = (p.skills && p.skills[type]) || [], k;
+    for (k = 0; k < arr.length; k++) if (arr[k] && arr[k].id === id) return false;
+    return true;
+  });
+}
+function skillState(p, now, admin) {
+  now = resolveNow(now);
+  ensureSkillsDay(p, now);
+  ensureSkillReward(p);
+  ensureSkillFields(p);
+  if (!p.skillReward.open) { p.skillShopOffer = null; p.skillDrawResult = null; }
+  p.skillOffer = p.skillDrawResult || p.skillShopOffer || null;
   return {
-    skills: copySkills(p.skills || freshSkills()),
-    draws: p.skillDraws || 0,
-    offer: p.skillOffer ? { ids: p.skillOffer.ids.slice(), source: p.skillOffer.source } : null,
-    cost: S.DRAW.cost,
-    shareLeft: Math.max(0, S.DRAW.sharePerDay - p.skillDaily.share),
-    adLeft: Math.max(0, S.DRAW.adPerDay - p.skillDaily.ad),
-    maxLevel: S.MAX_LEVEL,
-    slots: S.SLOTS
+    skills: copySkills(p.skills),
+    bag: p.skillBag.slice(),
+    reward: { open: p.skillReward.open, mode: p.skillReward.mode },
+    offer: copyOffer(p.skillOffer),
+    shopOffer: copyOffer(p.skillShopOffer),
+    drawResult: copyOffer(p.skillDrawResult),
+    draws: p.skillReward.open ? 1 : 0,
+    cost: S.DRAW.shopPrice,
+    maxLevel: 1,
+    slots: S.SLOTS,
+    adFreeChancePct: S.DRAW.adFreeChancePct
   };
 }
-// 开始一次抽奖：source = 'free'(用攒下的次数) | 'coin' | 'share' | 'ad'
-function drawSkill(p, source, now) {
-  now = resolveNow(now);
-  if (now < p.timeHigh) return { ok: false, error: 'time_rollback' };
-  if (!isObject(p.skills)) p.skills = freshSkills();
-  if (p.skillOffer) return { ok: false, error: 'offer_pending' };
-  ensureSkillDaily(p, now);
-  if (source === 'free') {
-    if ((p.skillDraws || 0) <= 0) return { ok: false, error: 'no_draw' };
-    p.skillDraws -= 1;
-  } else if (source === 'coin') {
-    if (p.coins < S.DRAW.cost) return { ok: false, error: 'coins' };
-    p.coins -= S.DRAW.cost;
-  } else if (source === 'share') {
-    if (p.skillDaily.share >= S.DRAW.sharePerDay) return { ok: false, error: 'share_limit' };
-    p.skillDaily.share += 1;
-  } else if (source === 'ad') {
-    if (p.skillDaily.ad >= S.DRAW.adPerDay) return { ok: false, error: 'ad_limit' };
-    p.skillDaily.ad += 1;
-  } else return { ok: false, error: 'bad_source' };
 
-  // 暂未开放（off，如农民未做时的农庄）不进抽奖池，避免抽到死技能。
-  var rng = seeded(p.uid + ':skilldraw:' + p.drawSeq), pool = S.ALL_ORDER.filter(function (id) {
-    var d = S.ACTIVE[id] || S.PASSIVE[id];
-    return !d || !d.off;
-  });
-  var ids = [], i, j, tmp, n = pool.length;
+// 抽奖前置预检（game.js 在播广告前调用，防浪费广告）：不碰任何奖励字段。
+// 允许商店候选已缓存时抽奖；已有未确认抽中结果时不允许重复看广告洗结果。
+function canStartDraw(p, now, admin) {
+  now = resolveNow(now);
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  ensureSkillsDay(p, now);
+  ensureSkillReward(p);
+  if (!p.skillReward.open) return { ok: false, error: 'no_reward' };
+  if (p.skillDrawResult) return { ok: false, error: 'draw_pending' };
+  var pool = skillPoolFor(p, admin);
+  if (!pool.length) return { ok: false, error: 'pool_empty' };
+  return { ok: true, candidates: Math.min(UNL.limits.drawCandidates, pool.length) };
+}
+
+// 看完广告后执行抽奖：只写 skillDrawResult（抽中结果仓），不动商店候选仓、不装槽、不扣刀币、机会仍 open。
+function startDrawSkill(p, now, admin) {
+  var pre = canStartDraw(p, now, admin);
+  if (!pre.ok) return pre;
+  now = resolveNow(now);
+  var pool = skillPoolFor(p, admin);
+  var rng = seeded(p.uid + ':skilldraw:' + (p.drawSeq || 0));
+  var n = Math.min(UNL.limits.drawCandidates, pool.length);
+  var ids = pool.slice(), candidates = [], i, j, tmp;
+  for (i = 0; i < n; i++) {
+    j = i + Math.floor(rng() * (ids.length - i));
+    if (j >= ids.length) j = ids.length - 1;
+    tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp;
+    candidates.push(ids[i]);
+  }
+  var pick = Math.floor(rng() * candidates.length);
+  if (pick < 0) pick = 0;
+  if (pick >= candidates.length) pick = candidates.length - 1;
   p.drawSeq = (p.drawSeq || 0) + 1;
-  for (i = 0; i < S.DRAW.count && i < n; i++) {
+  p.skillDrawResult = { ids: candidates, mode: 'draw', source: 'draw', pick: pick, prices: [], adFree: -1, adFreePaid: false };
+  p.skillReward.mode = 'draw';
+  p.skillOffer = p.skillDrawResult;
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return { ok: true, offer: copyOffer(p.skillDrawResult), coins: p.coins };
+}
+
+// 商店 3 候选：已生成过就直接复用（绝不因切 tab / 重进界面重洗）；与抽中结果仓互不覆盖。
+function openSkillShop(p, now, admin) {
+  now = resolveNow(now);
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  ensureSkillsDay(p, now);
+  ensureSkillReward(p);
+  ensureSkillFields(p);
+  if (!p.skillReward.open) return { ok: false, error: 'no_reward' };
+  if (p.skillShopOffer) {
+    return { ok: true, already: true, offer: copyOffer(p.skillShopOffer), coins: p.coins };
+  }
+  var pool = skillPoolFor(p, admin);
+  if (!pool.length) return { ok: false, error: 'pool_empty' };
+  var rng = seeded(p.uid + ':skillshop:' + (p.drawSeq || 0)), i, j, tmp, n = pool.length;
+  var ids = [], prices = [], adFree = -1;
+  p.drawSeq = (p.drawSeq || 0) + 1;
+  for (i = 0; i < UNL.limits.shopCandidates && i < n; i++) {
     j = i + Math.floor(rng() * (n - i));
     if (j >= n) j = n - 1;
     tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
     ids.push(pool[i]);
+    prices.push(S.priceOf(pool[i]));
   }
-  p.skillOffer = { ids: ids, source: source };
+  if (ids.length && rng() * 100 < S.DRAW.adFreeChancePct) adFree = Math.floor(rng() * ids.length);
+  p.skillShopOffer = { ids: ids, mode: 'shop', source: 'shop', prices: prices, adFree: adFree, adFreePaid: false };
+  if (!p.skillDrawResult) p.skillReward.mode = 'shop';
+  p.skillOffer = p.skillDrawResult || p.skillShopOffer;
   p.lastAt = now;
-  p.timeHigh = Math.max(p.timeHigh, now);
-  return { ok: true, offer: { ids: ids.slice(), source: source }, coins: p.coins, draws: p.skillDraws };
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return { ok: true, offer: copyOffer(p.skillShopOffer), coins: p.coins };
 }
-// 三选一：idx 是候选下标。槽满又没有传 replaceSlot 时返回 {ok:false,error:'slots_full',need:'active'|'passive'}，
-// 调用方让玩家点一个要替换的槽位后再调一次（技能卡保留）。
-function chooseSkill(p, idx, replaceSlot, now) {
+
+// 兼容旧调用保留；新 UI 主流程不提前调用（广告看完直接 chooseSkill({freeByAd:true})，取消购买不浪费免费名额）。
+function markAdFreePaid(p, idx) {
+  var i = intVal(idx, -1, 0, 99), o = p.skillShopOffer || (p.skillOffer && p.skillOffer.mode === 'shop' ? p.skillOffer : null);
+  if (!o || o.mode !== 'shop') return { ok: false, error: 'no_offer' };
+  if (o.adFree < 0 || o.adFree !== i) return { ok: false, error: 'no_ad_free' };
+  o.adFreePaid = true;
+  p.skillShopOffer = o;
+  return { ok: true, offer: o };
+}
+
+// 购买 / 抽中确认装槽（统一事务）：全部校验通过后才扣币/写槽/写背包/清两个候选仓与机会。
+// opts.source: 'shop' | 'draw'（显式指定读哪个候选仓）；opts.freeByAd: 广告回调已成功（或白名单）后的免单凭证。
+function chooseSkill(p, idx, replaceSlot, now, opts) {
   now = resolveNow(now);
-  if (!p.skillOffer) return { ok: false, error: 'no_offer' };
-  var ids = p.skillOffer.ids, i = intVal(idx, -1, 0, 99);
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  ensureSkillsDay(p, now);
+  ensureSkillReward(p);
+  ensureSkillFields(p);
+  if (!p.skillReward.open) return { ok: false, error: 'no_reward' };
+  var source = '';
+  if (opts && (opts.source === 'shop' || opts.source === 'draw')) source = opts.source;
+  else if (p.skillDrawResult && !p.skillShopOffer) source = 'draw';
+  else if (p.skillShopOffer) source = 'shop';
+  else if (p.skillDrawResult) source = 'draw';
+  var offer = source === 'draw' ? p.skillDrawResult : source === 'shop' ? p.skillShopOffer : null;
+  if (!offer) return { ok: false, error: 'no_offer' };
+  var ids = offer.ids, i = intVal(idx, -1, 0, 99);
   if (idx === undefined || idx === null || i < 0 || i >= ids.length) return { ok: false, error: 'bad_index' };
+  if (source === 'draw' && i !== offer.pick) return { ok: false, error: 'not_picked' };
   var id = ids[i], type = S.typeOf(id);
   if (!type) return { ok: false, error: 'bad_skill' };
-  var arr = p.skills && p.skills[type];
-  if (!arr) return { ok: false, error: 'bad_skill' };
-  var k, found = -1;
-  for (k = 0; k < arr.length; k++) if (arr[k] && arr[k].id === id) { found = k; break; }
-  if (found >= 0) {
-    if (arr[found].level >= S.MAX_LEVEL) return { ok: false, error: 'skill_max' };
-    arr[found].level += 1;
-    p.skillOffer = null;
-    p.lastAt = now;
-    return { ok: true, action: 'levelup', type: type, slot: found, id: id, level: arr[found].level };
-  }
-  var empty = -1;
-  for (k = 0; k < arr.length; k++) if (!arr[k]) { empty = k; break; }
-  if (empty < 0) {
-    if (replaceSlot === undefined || replaceSlot === null) return { ok: false, error: 'slots_full', need: type };
+  if (p.skillBag.indexOf(id) >= 0) return { ok: false, error: 'already_owned', id: id };
+  if (!isObject(p.skills)) p.skills = freshSkills();
+  var arr = p.skills[type];
+  if (!arr) { arr = emptySkillArray(S.SLOTS[type]); p.skills[type] = arr; }
+  var k, empty = -1;
+  for (k = 0; k < arr.length; k++) if (!arr[k] && empty < 0) empty = k;
+  var targetSlot = -1, replaced = '', action = 'equipped';
+  if (replaceSlot !== undefined && replaceSlot !== null) {
     var rs = intVal(replaceSlot, -1, 0, 99);
     if (rs < 0 || rs >= arr.length) return { ok: false, error: 'bad_slot' };
-    var oldId = arr[rs] ? arr[rs].id : '';
-    arr[rs] = { id: id, level: 1 };
-    p.skillOffer = null;
-    p.lastAt = now;
-    return { ok: true, action: 'replaced', type: type, slot: rs, id: id, level: 1, replaced: oldId };
+    targetSlot = rs;
+    replaced = arr[rs] ? arr[rs].id : '';
+    action = replaced ? 'replaced' : 'equipped';
+  } else {
+    if (empty < 0) return { ok: false, error: 'slots_full', need: type };
+    targetSlot = empty;
   }
-  arr[empty] = { id: id, level: 1 };
+  var price = 0, freeByAd = false;
+  if (source === 'shop') {
+    freeByAd = (offer.adFree === i && (offer.adFreePaid === true || !!(opts && opts.freeByAd === true)));
+    price = offer.prices && offer.prices[i] !== undefined ? offer.prices[i] : S.priceOf(id);
+    if (freeByAd) price = 0;
+    else if (p.coins < price) return { ok: false, error: 'coins', price: price };
+  }
+  // —— 以下才开始落状态（原子提交）——
+  arr[targetSlot] = { id: id, level: 1 };
+  p.skillBag.push(id);
+  if (price > 0) p.coins -= price;
+  p.skillShopOffer = null;
+  p.skillDrawResult = null;
   p.skillOffer = null;
+  p.skillReward = { open: false, mode: '' };
   p.lastAt = now;
-  return { ok: true, action: 'equipped', type: type, slot: empty, id: id, level: 1 };
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return {
+    ok: true, action: action, type: type, slot: targetSlot, id: id, level: 1, replaced: replaced,
+    paid: price, freeByAd: freeByAd, mode: source, coins: p.coins
+  };
 }
-function skipSkillOffer(p) {
-  if (!p.skillOffer) return { ok: false, error: 'no_offer' };
+
+// 背包技能装槽 / 对调：主被动不可混装；已在同类型其他槽则两槽对调；被顶下或换下的旧技能仍在背包不丢。
+function equipBagSkill(p, id, type, slotIdx, now) {
+  now = resolveNow(now);
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  ensureSkillsDay(p, now);
+  ensureSkillFields(p);
+  if (p.skillBag.indexOf(id) < 0) return { ok: false, error: 'not_in_bag' };
+  if ((type !== 'active' && type !== 'passive') || S.typeOf(id) !== type) return { ok: false, error: 'wrong_slot_type' };
+  var si = intVal(slotIdx, -1, 0, 99);
+  if (si < 0 || si >= S.SLOTS[type]) return { ok: false, error: 'bad_slot' };
+  var arr = p.skills[type], k, existing = -1, replaced = '', action = 'equipped', fromSlot = -1;
+  for (k = 0; k < arr.length; k++) if (arr[k] && arr[k].id === id) { existing = k; break; }
+  if (existing === si) return { ok: true, action: 'noop', type: type, slot: si, id: id, replaced: '' };
+  if (existing >= 0) {
+    replaced = arr[si] ? arr[si].id : '';
+    arr[existing] = replaced ? { id: replaced, level: 1 } : null;
+    arr[si] = { id: id, level: 1 };
+    action = 'swapped'; fromSlot = existing;
+  } else {
+    replaced = arr[si] ? arr[si].id : '';
+    if (replaced) action = 'replaced';
+    arr[si] = { id: id, level: 1 };
+  }
+  if (replaced && p.skillBag.indexOf(replaced) < 0) p.skillBag.push(replaced);
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return { ok: true, action: action, type: type, slot: si, id: id, replaced: replaced, fromSlot: fromSlot };
+}
+
+function unequipSlot(p, type, slotIdx, now) {
+  now = resolveNow(now);
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  ensureSkillsDay(p, now);
+  ensureSkillFields(p);
+  if (type !== 'active' && type !== 'passive') return { ok: false, error: 'bad_slot' };
+  var si = intVal(slotIdx, -1, 0, 99);
+  if (si < 0 || si >= S.SLOTS[type]) return { ok: false, error: 'bad_slot' };
+  var cur = p.skills[type][si];
+  if (!cur) return { ok: false, error: 'slot_empty' };
+  if (p.skillBag.indexOf(cur.id) < 0) p.skillBag.push(cur.id);
+  p.skills[type][si] = null;
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return { ok: true, id: cur.id, type: type, slot: si };
+}
+
+// 「取消不替换」：消耗本次机会、不扣刀币、不动背包/槽位，清空商店与抽奖两个候选仓。
+function skipSkillOffer(p, now) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now !== undefined) {
+    now = resolveNow(now);
+    if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+    ensureSkillsDay(p, now);
+  }
+  ensureSkillReward(p);
+  if (!p.skillReward.open) return { ok: false, error: 'no_offer' };
+  p.skillShopOffer = null;
+  p.skillDrawResult = null;
   p.skillOffer = null;
+  p.skillReward = { open: false, mode: '' };
+  if (now !== undefined) p.lastAt = now;
+  return { ok: true };
+}
+// 兼容旧接口：只清抽中结果仓、保留机会与商店候选（切回抽奖可重新看广告抽）。
+function resetSkillOffer(p, now) {
+  if (!p.skillDrawResult && !(p.skillOffer && p.skillOffer.mode === 'draw')) return { ok: false, error: 'no_offer' };
+  p.skillDrawResult = null;
+  p.skillOffer = p.skillShopOffer || null;
+  ensureSkillReward(p);
+  if (p.skillShopOffer) p.skillReward.mode = 'shop'; else p.skillReward.mode = '';
+  if (now !== undefined) p.lastAt = resolveNow(now);
   return { ok: true };
 }
 function skillInfo(id, level) {
   var type = S.typeOf(id), def = type === 'active' ? S.ACTIVE[id] : type === 'passive' ? S.PASSIVE[id] : null;
   if (!def) return null;
-  return { id: id, name: def.name, desc: def.desc, type: type, level: level || 1, maxLevel: S.MAX_LEVEL };
+  return { id: id, name: def.name, desc: def.desc, type: type, level: 1, maxLevel: 1, price: S.priceOf(id), rarity: S.rarityOf ? S.rarityOf(id) : '卓越' };
 }
 
-// ---------- 好友约战（无服务端：分享携带快照，异步镜像应战） ----------
+// ---------- 好友约战（d2：带 1 级技能槽与 4 兵种 + 12..15 武将自定义阵容；兼容旧 d1） ----------
 function encodeSkillList(arr) {
   var out = [], i, a;
   for (i = 0; i < arr.length; i++) {
     a = arr[i];
-    out.push(a ? a.id + '.' + a.level : '-');
+    out.push(a ? a.id + '.1' : '-');
   }
   return out.join(',');
 }
 function decodeSkillList(text, type, slots) {
   var out = emptySkillArray(slots), table = type === 'active' ? S.ACTIVE : S.PASSIVE;
-  var parts = String(text || '').split(','), i, seg, dot, id, lv, used = {};
-  // 槽位顺序要保留：'-,qiangbing.1,-,-,-' 里的强兵在被动第 2 格，不能压缩到第 1 格
+  var parts = String(text || '').split(','), i, seg, dot, id, used = {};
   for (i = 0; i < parts.length; i++) {
     seg = parts[i];
     if (seg === '-' || seg === '') continue;
@@ -825,27 +1427,37 @@ function decodeSkillList(text, type, slots) {
     dot = seg.lastIndexOf('.');
     if (dot <= 0) return null;
     id = seg.slice(0, dot);
-    lv = intVal(seg.slice(dot + 1), 1, 1, S.MAX_LEVEL);
+    if (intVal(seg.slice(dot + 1), 0, 0, 99) < 1) return null;
     if (!table[id] || used[id]) return null;
     used[id] = true;
-    out[i] = { id: id, level: lv };
+    out[i] = { id: id, level: 1 };
   }
   return out;
 }
-// 发起约战：用我的段位/技能作为好友要挑战的镜像
+function decodeIdList(text, table, minN, maxN) {
+  var parts = String(text || '').split(','), out = [], seen = {}, i, id;
+  if (parts.length < minN || parts.length > maxN) return null;
+  for (i = 0; i < parts.length; i++) {
+    id = parts[i];
+    if (!id || !table[id] || seen[id]) return null;
+    seen[id] = 1; out.push(id);
+  }
+  return out;
+}
 function makeDuelPayload(p, mapId, seed) {
   if (!isObject(p) || !MAPS[mapId]) return '';
   var sk = p.skills || freshSkills();
+  var r = normalizeRoster(p, { roster: p.roster });
   seed = intVal(seed, 1, 1, 4294967295);
-  return ['d1', String(p.uid), String(intVal(p.stars, 0, 0, C.MAX_STARS)), mapId, String(seed),
-    encodeSkillList(sk.active), encodeSkillList(sk.passive)].join('|');
+  return ['d2', String(p.uid), String(intVal(p.stars, 0, 0, C.MAX_STAR_VALUE)), mapId, String(seed),
+    encodeSkillList(sk.active), encodeSkillList(sk.passive), r.troops.join(','), r.heroes.join(',')].join('|');
 }
 function parseDuelPayload(text) {
   try {
-    if (typeof text !== 'string' || text.length < 10 || text.length > 400) return null;
-    var parts = text.split('|');
-    if (parts.length !== 7 || parts[0] !== 'd1') return null;
-    var uid = parts[1], stars = intVal(parts[2], -1, 0, C.MAX_STARS);
+    if (typeof text !== 'string' || text.length < 10 || text.length > 900) return null;
+    var parts = text.split('|'), isOld = parts[0] === 'd1', isNew = parts[0] === 'd2';
+    if ((!isOld || parts.length !== 7) && (!isNew || parts.length !== 9)) return null;
+    var uid = parts[1], stars = intVal(parts[2], -1, 0, C.MAX_STAR_VALUE);
     if (!/^\d{4,20}$/.test(uid) || stars < 0) return null;
     if (!MAPS[parts[3]]) return null;
     var seed = intVal(parts[4], -1, 1, 4294967295);
@@ -853,13 +1465,19 @@ function parseDuelPayload(text) {
     var active = decodeSkillList(parts[5], 'active', S.SLOTS.active);
     var passive = decodeSkillList(parts[6], 'passive', S.SLOTS.passive);
     if (!active || !passive) return null;
-    // 去重：同一个技能不能同时出现在主被动以外的重复里（decode 已按类型去重），再防一次跨位重复
-    return { v: 1, uid: uid, stars: stars, mapId: parts[3], seed: seed, skills: { active: active, passive: passive } };
+    var roster = null;
+    if (isNew) {
+      var ts = decodeIdList(parts[7], U.TROOPS, UNL.limits.rosterTroops, UNL.limits.rosterTroops);
+      var hs = decodeIdList(parts[8], U.HEROES, UNL.limits.rosterHeroesMin, UNL.limits.rosterHeroesMax);
+      if (!ts || !hs) return null;
+      roster = { troops: ts, heroes: hs };
+    }
+    return { v: isNew ? 2 : 1, uid: uid, stars: stars, mapId: parts[3], seed: seed,
+      skills: { active: active, passive: passive }, roster: roster };
   } catch (e) { return null; }
 }
-// 应战结果回传码：r1|uid|stars|mapId|seed|win|wave
 function makeDuelResultPayload(challengerUid, stars, mapId, seed, win, wave) {
-  return ['r1', String(challengerUid), String(intVal(stars, 0, 0, C.MAX_STARS)), MAPS[mapId] ? mapId : C.MAPS_DEFAULT_ID,
+  return ['r1', String(challengerUid), String(intVal(stars, 0, 0, C.MAX_STAR_VALUE)), MAPS[mapId] ? mapId : C.MAPS_DEFAULT_ID,
     String(intVal(seed, 1, 1, 4294967295)), win ? '1' : '0', String(intVal(wave, 0, 0, 99999))].join('|');
 }
 function parseDuelResult(text) {
@@ -871,7 +1489,7 @@ function parseDuelResult(text) {
     var win = parts[5] === '1' ? 1 : parts[5] === '0' ? 0 : -1;
     if (win < 0) return null;
     return {
-      kind: 'result', uid: parts[1], stars: intVal(parts[2], 0, 0, C.MAX_STARS),
+      kind: 'result', uid: parts[1], stars: intVal(parts[2], 0, 0, C.MAX_STAR_VALUE),
       mapId: parts[3], seed: intVal(parts[4], 1, 1, 4294967295), win: win, wave: intVal(parts[6], 0, 0, 99999)
     };
   } catch (e) { return null; }
@@ -882,7 +1500,7 @@ function addDuelRecord(p, rec, now) {
   p.duels.unshift({
     kind: rec.kind === 'result' ? 'result' : 'invite',
     uid: safeId(String(rec.uid || ''), 20),
-    stars: intVal(rec.stars, 0, 0, C.MAX_STARS),
+    stars: intVal(rec.stars, 0, 0, C.MAX_STAR_VALUE),
     mapId: MAPS[rec.mapId] ? rec.mapId : C.MAPS_DEFAULT_ID,
     seed: intVal(rec.seed, 1, 1, 4294967295),
     win: intVal(rec.win, -1, -1, 1),
@@ -891,6 +1509,130 @@ function addDuelRecord(p, rec, now) {
   });
   while (p.duels.length > MAX_DUELS) p.duels.pop();
   return { ok: true, count: p.duels.length };
+}
+
+// ---------- 每日签到与武将碎片（D8：保留每日登录活动，碎片可解锁马忠实战资格） ----------
+function syncEnergyDay(p, now) {
+  var today = dateKey(now);
+  if (today !== p.energyDate) {
+    p.energy = Math.min(C.META_ECON.staminaStoreMax, Math.max(intVal(p.energy, 0, 0, C.META_ECON.staminaStoreMax), C.META_ECON.maxStamina));
+    p.energyDate = today;
+  }
+}
+function signinInfo(p, now) {
+  now = resolveNow(now);
+  var today = dateKey(now), yesterday = dateKey(now - DAY_MS);
+  var s = isObject(p.signin) ? p.signin : freshSignin();
+  var claimed = s.date === today, rollback = now < (p.timeHigh || 0);
+  var nextStreak = claimed ? Math.max(1, s.streak || 1) : (s.date === yesterday && s.streak > 0 ? s.streak + 1 : 1);
+  var arr = C.SIGNIN.coinsByDay;
+  var coins = arr[(nextStreak - 1) % arr.length];
+  var daysToWeapon = C.SIGNIN.milestoneEvery - ((s.total || 0) % C.SIGNIN.milestoneEvery);
+  return {
+    claimed: claimed, canClaim: !claimed && !rollback,
+    streak: s.streak || 0, nextStreak: nextStreak, total: s.total || 0, nextTotal: (s.total || 0) + 1,
+    coins: coins, staminaDaily: C.SIGNIN.staminaDaily,
+    doubleAvailable: claimed && s.doubleDate !== today && !rollback,
+    doubleDate: s.doubleDate || '', daysToWeapon: daysToWeapon,
+    milestoneReady: !claimed && ((s.total || 0) + 1) % C.SIGNIN.milestoneEvery === 0,
+    milestoneEvery: C.SIGNIN.milestoneEvery,
+    missStreak: s.missStreak || 0, pityMisses: C.SIGNIN.pityMisses,
+    lastCoins: s.lastCoins || 0, lastShards: s.lastShards || 0, lastStamina: s.lastStamina || 0,
+    shards: intVal(p.heroShard, 0, 0, 999999), shardCost: UNL.heroShardCost.mazhong || 20
+  };
+}
+function claimSignin(p, now) {
+  now = resolveNow(now);
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  var info = signinInfo(p, now);
+  if (info.claimed) return { ok: false, error: 'already_claimed' };
+  var today = dateKey(now), yesterday = dateKey(now - DAY_MS);
+  var prev = isObject(p.signin) ? p.signin : freshSignin();
+  syncEnergyDay(p, now);
+  var streak = prev.date === yesterday && prev.streak > 0 ? prev.streak + 1 : 1;
+  var total = (prev.total || 0) + 1;
+  var arr = C.SIGNIN.coinsByDay;
+  var baseCoins = arr[(streak - 1) % arr.length];
+  var rng = seeded(p.uid + ':signin:' + today + ':' + total);
+  var shards = 0, bonusCoins = 0, missStreak = prev.missStreak || 0, pity = false;
+  if (missStreak >= C.SIGNIN.pityMisses) {
+    shards = C.SIGNIN.pityShards; missStreak = 0; pity = true;
+  } else {
+    var list = C.SIGNIN.shardChances, tw = 0, i;
+    for (i = 0; i < list.length; i++) tw += list[i].weight;
+    var r = rng() * tw, acc = 0, hit = list[list.length - 1];
+    for (i = 0; i < list.length; i++) { acc += list[i].weight; if (r < acc) { hit = list[i]; break; } }
+    if (hit.shards) { shards = hit.shards; missStreak = 0; }
+    else { bonusCoins = hit.coins || 0; missStreak++; }
+  }
+  var staminaReq = C.SIGNIN.staminaDaily;
+  var staminaAdd = Math.min(staminaReq, Math.max(0, C.META_ECON.staminaStoreMax - p.energy));
+  p.energy += staminaAdd;
+  p.heroShard = Math.min(999999, intVal(p.heroShard, 0, 0, 999999) + shards);
+  var coinsGain = baseCoins + bonusCoins;
+  p.coins = Math.min(MAX_COINS, p.coins + coinsGain);
+  var milestoneWeapon = null;
+  if (total % C.SIGNIN.milestoneEvery === 0 && C.SIGNIN.milestoneWeapons.length) {
+    var mw = C.SIGNIN.milestoneWeapons;
+    var wid = mw[Math.floor(rng() * mw.length) % mw.length];
+    if (U.WEAPONS[wid]) {
+      var inst = makeInstance(p, wid, 'blue');
+      var eq = autoEquipFor(p, inst.id);
+      if (!p.newWeapons || typeof p.newWeapons.push !== 'function') p.newWeapons = [];
+      p.newWeapons.push(inst.id);
+      if (p.newWeapons.length > 30) p.newWeapons.shift();
+      milestoneWeapon = { id: inst.id, d: wid, q: 'blue', name: U.WEAPONS[wid].name, equippedTo: eq };
+    }
+  }
+  p.signin = {
+    date: today, streak: streak, total: total, missStreak: missStreak,
+    doubleDate: prev.doubleDate || '', lastCoins: coinsGain, lastShards: shards, lastStamina: staminaAdd
+  };
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return {
+    ok: true, coins: coinsGain, baseCoins: baseCoins, bonusCoins: bonusCoins, shards: shards,
+    stamina: staminaAdd, staminaRequested: staminaReq, streak: streak, total: total, pity: pity,
+    milestoneWeapon: milestoneWeapon, heroShard: p.heroShard, energy: p.energy
+  };
+}
+function claimSigninDouble(p, now) {
+  now = resolveNow(now);
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  var today = dateKey(now);
+  if (!isObject(p.signin) || p.signin.date !== today) return { ok: false, error: 'not_claimed' };
+  if (p.signin.doubleDate === today) return { ok: false, error: 'already_doubled' };
+  syncEnergyDay(p, now);
+  var addCoins = intVal(p.signin.lastCoins, 0, 0, 100000);
+  var addShards = intVal(p.signin.lastShards, 0, 0, 100000);
+  var addStamina = Math.min(intVal(p.signin.lastStamina, 0, 0, C.SIGNIN.staminaDaily), Math.max(0, C.META_ECON.staminaStoreMax - p.energy));
+  p.coins = Math.min(MAX_COINS, p.coins + addCoins);
+  p.heroShard = Math.min(999999, intVal(p.heroShard, 0, 0, 999999) + addShards);
+  p.energy += addStamina;
+  p.signin.doubleDate = today;
+  p.lastAt = now;
+  p.timeHigh = Math.max(p.timeHigh || 0, now);
+  return { ok: true, coins: addCoins, shards: addShards, stamina: addStamina, heroShard: p.heroShard, energy: p.energy };
+}
+function unlockHeroWithShards(p, heroId, now) {
+  if (!isObject(p)) return { ok: false, error: 'bad_profile' };
+  if (now !== undefined && resolveNow(now) < (p.timeHigh || 0)) return { ok: false, error: 'time_rollback' };
+  var cost = UNL.heroShardCost ? UNL.heroShardCost[heroId] : 0;
+  if (!U.HEROES[heroId] || !(cost > 0)) return { ok: false, error: 'shard_not_supported' };
+  if (canUseHero(p, heroId)) return { ok: false, error: 'already_unlocked' };
+  var have = intVal(p.heroShard, 0, 0, 999999);
+  if (have < cost) return { ok: false, error: 'shards', need: cost, have: have };
+  if (!isObject(p.heroShardUnlock)) p.heroShardUnlock = {};
+  if (!isObject(p.heroUnlocked)) p.heroUnlocked = {};
+  if (!isObject(p.equipped)) p.equipped = {};
+  p.heroShard = have - cost;
+  p.heroShardUnlock[heroId] = true;
+  p.heroUnlocked[heroId] = true;
+  if (!p.equipped[heroId]) p.equipped[heroId] = instanceFor(p, U.HEROES[heroId].weapon, heroId);
+  // 注意：不自动加入 p.roster.heroes（D3 A 玩家自主决定字池）
+  return { ok: true, hero: heroId, cost: cost, heroShard: p.heroShard };
 }
 
 // ---------- 排行榜 ----------
@@ -917,12 +1659,14 @@ function equipWeapon(p, targetId, instanceId) {
     if (!U.TROOPS[type]) return { ok: false, error: 'bad_target' };
   } else {
     heroId = targetId;
-    if (!U.HEROES[heroId] || !p.heroUnlocked[heroId]) return { ok: false, error: 'not_unlocked' };
+    if (!U.HEROES[heroId]) return { ok: false, error: 'bad_target' };
   }
+  // 卸装备始终允许（哪怕之后门槛调整导致该将暂时不可上阵），避免武器被锁死在武将身上
   if (instanceId === null) {
     if (p.equipped[targetId]) { delete p.equipped[targetId]; return { ok: true }; }
     return { ok: false, error: 'not_equipped' };
   }
+  if (heroId && !canUseHero(p, heroId)) return { ok: false, error: 'not_unlocked' };
   inst = p.weapons[instanceId];
   if (!inst) return { ok: false, error: 'bad_weapon' };
   def = U.WEAPONS[inst.d];
@@ -955,6 +1699,16 @@ module.exports = {
   resetProfile: resetProfile,
   staminaInfo: staminaInfo,
   spendStamina: spendStamina,
+  staminaAdInfo: staminaAdInfo,
+  claimStaminaAd: claimStaminaAd,
+  signinInfo: signinInfo,
+  claimSignin: claimSignin,
+  claimSigninDouble: claimSigninDouble,
+  unlockHeroWithShards: unlockHeroWithShards,
+  canUseHero: canUseHero,
+  canUseTroop: canUseTroop,
+  defaultRoster: defaultRoster,
+  refreshStarUnlocks: refreshStarUnlocks,
   settleMatch: settleMatch,
   rankOf: rankOf,
   rankLabelFor: rankLabelFor,
@@ -969,9 +1723,17 @@ module.exports = {
   dateKey: dateKey,
   // 技能
   skillState: skillState,
-  drawSkill: drawSkill,
+  ensureSkillsDay: ensureSkillsDay,
+  startDrawSkill: startDrawSkill,
+  canStartDraw: canStartDraw,
+  skillPoolFor: skillPoolFor,
+  openSkillShop: openSkillShop,
+  markAdFreePaid: markAdFreePaid,
   chooseSkill: chooseSkill,
   skipSkillOffer: skipSkillOffer,
+  resetSkillOffer: resetSkillOffer,
+  equipBagSkill: equipBagSkill,
+  unequipSlot: unequipSlot,
   skillInfo: skillInfo,
   skillLoadOf: skillLoadOf,
   // 约战
@@ -980,10 +1742,35 @@ module.exports = {
   makeDuelResultPayload: makeDuelResultPayload,
   parseDuelResult: parseDuelResult,
   addDuelRecord: addDuelRecord,
-  // 天赋序列 / 每日地图
+  // 天赋序列 / 每日地图 / 段位解锁与阵容（2026-12-29 WD-185）
   talentState: talentState,
   upgradeTalent: upgradeTalent,
   normalizeTalents: normalizeTalents,
   dailyMapId: dailyMapId,
-  resolveMapRotation: resolveMapRotation
+  dailyMapForProfile: dailyMapForProfile,
+  resolveMapRotation: resolveMapRotation,
+  unlockedHero: starsUnlockHero,
+  unlockedTroop: starsUnlockTroop,
+  unlockedSkill: starsUnlockSkill,
+  unlockedMap: starsUnlockMap,
+  starsUnlockHero: starsUnlockHero,
+  starsUnlockTroop: starsUnlockTroop,
+  starsUnlockSkill: starsUnlockSkill,
+  starsUnlockMap: starsUnlockMap,
+  unlockAt: function (kind, id) { return UNL[kind] && UNL[kind][id] !== undefined ? UNL[kind][id] : 0; },
+  shardCostAt: function (heroId) { return UNL.heroShardCost && UNL.heroShardCost[heroId] ? UNL.heroShardCost[heroId] : 0; },
+  limits: UNL.limits,
+  rosterPriority: (UNL.rosterPriority || U.HERO_ORDER).slice(),
+  rosterCfg: rosterCfg,
+  defaultRosterFor: function (stars, admin) {
+    // 给对手/AI 用：按星数与后台门槛算默认池（第 2 参若误传旧 heroUnlocked 映射不当作 admin）
+    var a = (admin && (admin.unlockOverrides || admin.heroes || admin.troops)) ? admin : null;
+    var s = (typeof stars === 'number' && isFinite(stars)) ? stars : 0;
+    return defaultRoster({ stars: s, heroShardUnlock: {} }, a);
+  },
+  setRosterTroops: setRosterTroops,
+  rosterAddHero: rosterAddHero,
+  rosterReplaceHero: rosterReplaceHero,
+  rosterRemoveHero: rosterRemoveHero,
+  applyRecommendedRoster: applyRecommendedRoster
 };
