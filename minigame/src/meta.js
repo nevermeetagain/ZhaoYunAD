@@ -784,7 +784,7 @@ function normalize(raw, now) {
   normalizeWeapons(p, raw);
   normalizeShards(p, raw);
   p.minLevel = intVal(raw.minLevel, EN.WAVES.levelBase, 1, EN.WAVES.levelMax);
-  ensureBasics(p);
+  // 先从存档恢复已装配武器，再补齐新解锁/坏档缺失项；反序会先凭空造出孤立武器并推进 nextWeaponId，破坏 normalize 幂等。
   normalizeEquipped(p, raw);
   ensureBasics(p);
   // 2026-12-29 WD-185：玩家阵容（兵种上阵 4、武将池 12..15），新档/坏档回默认

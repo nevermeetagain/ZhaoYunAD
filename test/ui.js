@@ -190,16 +190,24 @@ function screenText(page, setup) {
   return (game.visibleText || '').replace(/\|/g, ' ');
 }
 var nt = screenText('notice');
-check('公告：四条文案准确（不再宣传隐藏武将/boss 解锁），且面板内无本地复刻说明',
-  /桃园结义/.test(nt) && /约战/.test(nt) && /19 名武将全部默认解锁/.test(nt) && /孙尚香/.test(nt) && /守关将/.test(nt) && /技能抽奖/.test(nt) && /体力/.test(nt) && /已阅/.test(nt) && !/已上线/.test(nt) && !/击杀对应boss/.test(nt) && !/本地复刻说明/.test(nt), nt.slice(0, 200));
+check('公告：四条文案准确（20 将段位解锁、补给共用、签到与体力暂存、匹配口径），且面板内无本地复刻说明',
+  /桃园结义/.test(nt) && /约战/.test(nt) && /初始 12 名武将/.test(nt) &&
+  /20 个武将碎片兑换/.test(nt) && /新解锁\s*只进候补/.test(nt) && /字池 12~15/.test(nt) &&
+  /每局结束得 1 次补给机会/.test(nt) && /固定 1 级、每天 0 点清空/.test(nt) &&
+  /取消购买保留机会/.test(nt) && /取消不替换才\s*消耗机会/.test(nt) &&
+  /每日签到/.test(nt) && /暂存上限 30/.test(nt) && /匹配实力相近的对手/.test(nt) &&
+  /已阅/.test(nt) && !/19 名武将全部默认解锁/.test(nt) && !/已上线/.test(nt) &&
+  !/击杀对应boss/.test(nt) && !/本地复刻说明/.test(nt) && !/没有真人|对面是电脑|镜像/.test(nt), nt.slice(0, 340));
 var st = screenText('settings');
 check('设置：勾选/音乐/音效/uid/复制齐全', /显示伤害数字/.test(st) && /流畅模式/.test(st) && /低配手机建议开启/.test(st) && /音乐/.test(st) && /音效/.test(st) && /uid/.test(st) && /复制/.test(st), st.slice(0, 200));
 check('设置：两条滑条按钮存在', ['musicSlide', 'soundSlide'].every(function (id) { return game.buttons.some(function (b) { return b.id === id; }); }), game.buttons.map(function (b) { return b.id; }));
 var vt = screenText('stamina');
-check('体力：获取体力/体力状态/两入口齐全', /获取体力/.test(vt) && /(体力充沛|再来一点体力)/.test(vt) && /看视频/.test(vt) && /分享/.test(vt), vt.slice(0, 160));
-check('体力：只有视频/分享两按钮（原版无刀币购买）',
-  ['staminaVideo', 'staminaShare'].every(function (id) { return game.buttons.some(function (b) { return b.id === id; }); }) &&
-  !game.buttons.some(function (b) { return b.id === 'buyStamina'; }), game.buttons.map(function (b) { return b.id; }));
+check('体力：获取体力/体力状态/看视频与刀币购买入口齐全',
+  /获取体力/.test(vt) && /(体力充沛|体力未满|暂存已满)/.test(vt) && /看视频/.test(vt) &&
+  /刀币 30 买 \+5/.test(vt) && /暂存上限 30/.test(vt), vt.slice(0, 220));
+check('体力：只有看视频/刀币购买两按钮（D7 取消分享补体力）',
+  ['back', 'buyStamina', 'staminaVideo'].every(function (id) { return game.buttons.some(function (b) { return b.id === id; }); }) &&
+  !game.buttons.some(function (b) { return b.id === 'staminaShare'; }), game.buttons.map(function (b) { return b.id; }));
 var rt = screenText('rank', function () { game.rankTab = 'total'; });
 check('排行榜：牌坊标题/两tab/俸禄小钮/本机真实战绩标注齐全（无假玩家）',
   /排行榜/.test(rt) && /省榜/.test(rt) && /总榜/.test(rt) && /俸/.test(rt) && /士兵 1-1/.test(rt) && /本机真实战绩/.test(rt) && /未联网/.test(rt) && !/一页风云散/.test(rt), rt.slice(0, 200));
@@ -213,7 +221,7 @@ console.log('[武器背包]');
 tapButton(p, game, 'weapons');
 p.run(32);
 check('武器格按实例画出来', game.buttons.filter(function (b) { return /^w:\d+$/.test(b.id); }).length >= 6, game.buttons.map(function (b) { return b.id; }));
-check('我的武将 19 格（2026-12-26 马忠进名单）', game.buttons.filter(function (b) { return /^hero:/.test(b.id); }).length === 19);
+check('我的武将 20 格（D1 张翼补入基础 12、总名单 20 将）', game.buttons.filter(function (b) { return /^hero:/.test(b.id); }).length === 20);
 check('基础兵种 7 格（刀弓枪锤矛骑弩）且独占第一行（在武将格上方）', function () {
   var tb = game.buttons.filter(function (b) { return b.id.indexOf('troop:') === 0; });
   var hb = game.buttons.filter(function (b) { return b.id.indexOf('hero:') === 0; });
@@ -326,16 +334,25 @@ check('点武将打开详情并有一键装备', game.overlay === 'heroDetail' &
     /主动技能「七进七出」/.test(hd) && /每 8 次普攻触发/.test(hd) && /每段 [0-9]+ 伤害/.test(hd) && /武器效果/.test(hd) &&
     /专属武器：龙胆亮银枪（枪系 · 攻击力 10/.test(hd) && /每击杀 6 名敌人触发「枪出如龙」/.test(hd), hd.slice(-360));
 })();
-// 2026-12-27 用户反馈：张郃默认拿李典的梨花枪，详情里不应出现“李典专属”，只写张郃实际生效的基础效果
-game.data.heroUnlocked.zhanghe = true;   // 2026-12-29 WD-185：张郃 30 星解锁，测试里先解锁
+// D2：图鉴已收录不等于实战资格；先测 0 星锁定详情，再升 30 星测解锁后的默认武器详情
+game.data.heroUnlocked.zhanghe = true;
 game.metaHero = 'zhanghe'; game.overlay = 'heroDetail'; p.run(32);
+(function () {
+  var hd = (game.visibleText || '').replace(/\|/g, ' ');
+  check('张郃 0 星图鉴已收录但实战资格未达成：只显示门槛与“李典专属”不出现',
+    /图鉴已收录 · 实战资格未达成/.test(hd) && /星数门槛：30 星解锁/.test(hd) &&
+    !/默认武器：梨花枪/.test(hd) && !/李典专属/.test(hd), hd.slice(-260));
+})();
+game.data.stars = 30;
+p.run(32);
 (function () {
   var hd = (game.visibleText || '').replace(/\|/g, ' ');
   var i = hd.lastIndexOf('张郃 等级 1/3'), tail = i >= 0 ? hd.slice(i) : hd;
   check('张郃武将详情：默认武器梨花枪只写基础效果，不出现“李典专属”',
     /默认武器：梨花枪（枪系 · 攻击力 6/.test(tail) && !/李典/.test(tail) && !/追踪最靠前/.test(tail) &&
-    /随机打击 8 个敌人，每朵 50% 攻击力/.test(tail) && /每 5 次普攻触发/.test(tail), tail);
+    /随机打击 8 个敌人，每朵 50% 攻击力/.test(tail) && /每 5 次普攻触发/.test(tail), tail.slice(0, 420));
 })();
+game.data.stars = 0;
 game.overlay = null; game.metaHero = 'zhaoyun'; p.run(32);
 tapButton(p, game, 'equipHeroWeapon');
 p.run(32);
@@ -435,22 +452,38 @@ if (plus) {
   p.run(32);
 }
 check('点加号进入体力二级界面', game.screen === 'stamina', game.screen);
-check('体力页只有 看视频/分享 两入口（原版构图）',
-  ['staminaVideo', 'staminaShare'].every(function (id) {
+check('体力页只有 看视频/刀币购买 两入口（D7 取消分享补体力）',
+  ['back', 'buyStamina', 'staminaVideo'].every(function (id) {
     return game.buttons.some(function (b) { return b.id === id; });
-  }) && !game.buttons.some(function (b) { return b.id === 'buyStamina'; }), game.buttons.map(function (b) { return b.id; }));
-// 看视频 +10（先留出余量）
-game.data.energy = Math.max(0, cfg.meta.META_ECON.maxStamina - 12);
+  }) && !game.buttons.some(function (b) { return b.id === 'staminaShare'; }), game.buttons.map(function (b) { return b.id; }));
+// D7：真看广告 +5、每日限 3 次、暂存上限 30；另有 30 刀币买 +5
+p.adReady = true;
+p.showAd = function (cb) { cb(true); };
+game.data.energy = 5;
+game.data.energyDate = meta.dateKey(p.now());
+game.data.staminaAd = { date: meta.dateKey(p.now()), count: 0 };
+game.data.timeHigh = p.now();
+p.run(32);
 var enV = game.data.energy;
 tapButton(p, game, 'staminaVideo');
 p.run(32);
-check('看视频补体力 +10', game.data.energy === Math.min(cfg.meta.META_ECON.maxStamina, enV + 10), game.data.energy);
-// 分享 +5（先留出余量）
-game.data.energy = Math.max(0, cfg.meta.META_ECON.maxStamina - 8);
-var enS = game.data.energy;
-tapButton(p, game, 'staminaShare');
+check('看视频补体力 +5（D7 真广告、每日限 3 次）',
+  game.data.energy === enV + 5 && game.data.staminaAd.count === 1 && /体力 \+5/.test(game.toastMsg || ''),
+  { energy: game.data.energy, ad: game.data.staminaAd, toast: game.toastMsg });
+tapButton(p, game, 'staminaVideo'); p.run(32);
+tapButton(p, game, 'staminaVideo'); p.run(32);
+var tap4 = tapButton(p, game, 'staminaVideo');
 p.run(32);
-check('分享补体力 +5', game.data.energy === Math.min(cfg.meta.META_ECON.maxStamina, enS + 5), game.data.energy);
+check('广告补体力满 3 次后拒绝第 4 次',
+  tap4 && game.data.energy === enV + 15 && game.data.staminaAd.count === 3 && /今日广告次数已用完/.test(game.toastMsg || ''),
+  { tap4: tap4, energy: game.data.energy, ad: game.data.staminaAd, toast: game.toastMsg, screen: game.screen, overlay: game.overlay, ids: game.buttons.map(function (b) { return b.id; }) });
+game.data.coins = 60;
+var enS = game.data.energy;
+tapButton(p, game, 'buyStamina');
+p.run(32);
+check('刀币 30 买体力 +5（不超暂存上限 30）',
+  game.data.coins === 30 && game.data.energy === enS + 5, { coins: game.data.coins, energy: game.data.energy, toast: game.toastMsg });
+p.adReady = false; // 还原广告开关，保证后续「未接广告不出现广告铲子」用例条件成立
 tapButton(p, game, 'back');
 p.run(32);
 check('体力页返回主页', game.screen === 'home', game.screen);
@@ -461,8 +494,8 @@ tapButton(p, game, 'start');
 p.run(64);
 check('开始游戏扣体力、进入匹配页', game.screen === 'match' && game.data.energy === energy0 - cfg.meta.META_ECON.matchStaminaCost, { screen: game.screen, energy: game.data.energy });
 check('匹配页画出了双方胜率', /胜率/.test(game.visibleText || '') && /正在进入战场/.test(game.visibleText || ''), game.visibleText);
-p.run(2000);
-check('匹配页自动进入战斗', game.screen === 'battle' && game.battle, game.screen);
+p.run(3200);
+check('匹配页自动进入战斗（过渡 3000ms）', game.screen === 'battle' && game.battle, game.screen);
 p.run(700);
 check('开局 VS 横幅画出双方胜率', /胜率/.test(game.visibleText || '') && /主公/.test(game.visibleText || ''), game.visibleText);
 // 2026-12-27 用户要求：开局我方信息在右侧（右下）、对方信息在左侧（左上）
@@ -1288,26 +1321,34 @@ check('主页有技能入口（可点）', g3.buttons.some(function (b) { return
 tapButton(p3, g3, 'skills');
 p3.run(32);
 var skText = (g3.visibleText || '').replace(/\|/g, ' ');
-check('技能页：主动 2 槽 / 被动 3 槽；没有旧的分享/金币抽奖入口',
-  g3.screen === 'skills' && /主动技能/.test(skText) && /被动技能/.test(skText) &&
+check('技能页：主动 2 槽 / 被动 3 槽、固定 1 级每天 0 点清空、商店/转盘双 tab',
+  g3.screen === 'skills' && /上阵槽位/.test(skText) && /固定 1 级 · 每天 0 点清空/.test(skText) &&
+  /今日背包/.test(skText) && /当前没有可用补给机会/.test(skText) &&
   !/分享抽奖/.test(skText) && !/20 刀币抽一次/.test(skText) &&
-  ['back'].every(function (id) { return g3.buttons.some(function (b) { return b.id === id; }); }),
+  ['skillClose', 'skillTabShop', 'skillTabDraw'].every(function (id) { return g3.buttons.some(function (b) { return b.id === id; }); }) &&
+  g3.buttons.filter(function (b) { return /^skillSlotTap:/.test(b.id); }).length === 5,
   { screen: g3.screen, ids: g3.buttons.map(function (b) { return b.id; }), text: skText.slice(0, 240) });
 check('新玩家无局后奖励：不出现旧的免费抽奖钮', !g3.buttons.some(function (b) { return b.id === 'skillDrawFree'; }),
   g3.buttons.map(function (b) { return b.id; }));
 
-// 每局结束二选一：奖励可选状态（旧存档兜底入口也在技能页）
+// D5：商店购买与转盘抽奖共用 1 次机会，双仓互不清洗；抽奖必须先看完广告，未确认不装槽
 g3.data.skillReward = { open: true, mode: '' };
+g3.data.skillShopOffer = null;
+g3.data.skillDrawResult = null;
 p3.run(32);
-check('有局后奖励且未生成候选时技能页出现二选一：随机抽奖 / 三选一购买',
-  g3.buttons.some(function (b) { return b.id === 'postDraw'; }) &&
-  g3.buttons.some(function (b) { return b.id === 'postShop'; }),
-  g3.buttons.map(function (b) { return b.id; }));
+check('有局后奖励时切商店 tab 自动展开 3 个候选，同时可切转盘 tab',
+  tapButton(p3, g3, 'skillTabShop') && !!g3.data.skillShopOffer && g3.data.skillShopOffer.ids.length === 3 &&
+  g3.buttons.some(function (b) { return b.id === 'skillTabDraw'; }),
+  { shop: g3.data.skillShopOffer, ids: g3.buttons.map(function (b) { return b.id; }) });
+var shopBeforeDraw = JSON.stringify(g3.data.skillShopOffer);
+tapButton(p3, g3, 'skillTabDraw');
+p3.run(32);
 tapButton(p3, g3, 'postDraw');
 p3.run(32);
-check('广告没接入（adReady=false）点随机抽奖：提示不能抽、不发奖励',
-  /广告暂未接入/.test(g3.toastMsg || '') && g3.data.skillOffer === null && g3.data.skillReward.open === true,
-  { toast: g3.toastMsg, offer: g3.data.skillOffer });
+check('广告没接入（adReady=false）点随机抽奖：提示不能抽、机会与商店候选都保留',
+  /广告暂未接入/.test(g3.toastMsg || '') && g3.data.skillDrawResult === null &&
+  g3.data.skillReward.open === true && JSON.stringify(g3.data.skillShopOffer) === shopBeforeDraw,
+  { toast: g3.toastMsg, draw: g3.data.skillDrawResult, shop: g3.data.skillShopOffer });
 var adCalls = 0;
 p3.showAd = function (cb) { adCalls++; cb(true); };
 p3.adReady = true;
@@ -1315,43 +1356,62 @@ var skillsBeforeDraw3 = JSON.stringify(g3.data.skills);
 p3.run(32);
 tapButton(p3, g3, 'postDraw');
 p3.run(32);
-check('看激励视频后随机抽 1 个并直接到账（不用再点一下）',
-  adCalls === 1 && g3.data.skillReward.open === false && g3.data.skillOffer === null &&
-  JSON.stringify(g3.data.skills) !== skillsBeforeDraw3 && /抽到/.test(g3.toastMsg || ''),
-  { calls: adCalls, reward: g3.data.skillReward, offer: g3.data.skillOffer, toast: g3.toastMsg });
+check('看完广告后出转盘动画与抽中结果仓，但不自动装槽、商店候选不被洗掉',
+  adCalls === 1 && !!g3.wheelSpin && !!g3.data.skillDrawResult &&
+  g3.data.skillReward.open === true && JSON.stringify(g3.data.skillShopOffer) === shopBeforeDraw &&
+  JSON.stringify(g3.data.skills) === skillsBeforeDraw3 &&
+  g3.buttons.some(function (b) { return b.id === 'wheelSkip'; }),
+  { calls: adCalls, wheel: !!g3.wheelSpin, draw: g3.data.skillDrawResult, shopKept: JSON.stringify(g3.data.skillShopOffer) === shopBeforeDraw });
+tapButton(p3, g3, 'wheelSkip');
+p3.run(32);
+check('跳过转盘后显示「确认装备 / 取消不替换」，仍未装槽',
+  !g3.wheelSpin && g3.buttons.some(function (b) { return b.id === 'skillDrawConfirm'; }) &&
+  g3.buttons.some(function (b) { return b.id === 'skillSkipOffer'; }) &&
+  JSON.stringify(g3.data.skills) === skillsBeforeDraw3,
+  g3.buttons.map(function (b) { return b.id; }));
+tapButton(p3, g3, 'skillDrawConfirm');
+p3.run(32);
 var st3 = g3.skillState();
-check('抽到的技能已装进槽位，奖励关闭',
-  st3.offer === null && st3.reward.open === false &&
-  (st3.skills.active.some(function (x) { return !!x; }) || st3.skills.passive.some(function (x) { return !!x; })),
-  { skills: st3.skills, toast: g3.toastMsg });
+check('确认抽中才免费装 Lv.1 槽并进背包，双仓清空、机会关闭',
+  st3.reward.open === false && st3.shopOffer === null && st3.drawResult === null &&
+  (st3.skills.active.some(function (x) { return !!x && x.level === 1; }) ||
+   st3.skills.passive.some(function (x) { return !!x && x.level === 1; })) &&
+  g3.data.skillBag.length >= 1,
+  { skills: st3.skills, bag: g3.data.skillBag, toast: g3.toastMsg });
 
-// 三选一购买：3 个候选、花刀币买 1 个
+// 三选一商店购买：3 个候选、按标价扣刀币、固定 Lv.1
 g3.data.skillReward = { open: true, mode: '' };
+g3.data.skillShopOffer = null;
+g3.data.skillDrawResult = null;
 g3.data.coins = 100;
 p3.run(32);
-tapButton(p3, g3, 'postShop');
+tapButton(p3, g3, 'skillTabShop');
 p3.run(32);
-var shop3 = g3.data.skillOffer;
-check('三选一购买：3 个不重复候选，每个都有买按钮',
-  !!shop3 && shop3.mode === 'shop' && shop3.ids.length === 3 &&
-  g3.buttons.filter(function (b) { return /^skillChoose:\d$/.test(b.id); }).length === 3 &&
-  g3.buttons.some(function (b) { return b.id === 'skillSkipOffer'; }),
+var shop3 = g3.data.skillShopOffer;
+var buyIdx3 = 0;
+if (shop3 && shop3.adFree === 0) buyIdx3 = 1;
+check('商店 3 选 1：3 个不重复候选，每个都有价格按钮',
+  !!shop3 && shop3.ids.length === 3 &&
+  g3.buttons.filter(function (b) { return /^skillBuy:\d$/.test(b.id); }).length === 3,
   { offer: shop3, ids: g3.buttons.map(function (b) { return b.id; }) });
-var price3 = shop3 ? shop3.prices[0] : 0;
-tapButton(p3, g3, 'skillChoose:0');
+var price3 = shop3 ? shop3.prices[buyIdx3] : 0;
+tapButton(p3, g3, 'skillBuy:' + buyIdx3);
 p3.run(32);
-check('买下 1 个技能：按标价扣刀币、奖励关闭',
-  g3.data.skillReward.open === false && g3.data.coins === 100 - price3 && g3.data.skillOffer === null,
-  { coins: g3.data.coins, price: price3, reward: g3.data.skillReward, toast: g3.toastMsg });
+check('买下 1 个技能：按标价扣刀币、固定 Lv.1、奖励关闭',
+  g3.data.skillReward.open === false && g3.data.coins === 100 - price3 && g3.data.skillShopOffer === null &&
+  g3.data.skillBag.indexOf(shop3.ids[buyIdx3]) >= 0,
+  { coins: g3.data.coins, price: price3, reward: g3.data.skillReward, bag: g3.data.skillBag, toast: g3.toastMsg });
 
 // 三选一广告免费名额
 g3.data.skillReward = { open: true, mode: '' };
+g3.data.skillShopOffer = null;
+g3.data.skillDrawResult = null;
 g3.data.coins = 0;
 p3.run(32);
-tapButton(p3, g3, 'postShop');
+tapButton(p3, g3, 'skillTabShop');
 p3.run(32);
-g3.data.skillOffer.adFree = 1;
-g3.data.skillOffer.adFreePaid = false;
+g3.data.skillShopOffer.adFree = 1;
+g3.data.skillShopOffer.adFreePaid = false;
 p3.run(32);
 check('出现“看广告免费”按钮', g3.buttons.some(function (b) { return b.id === 'skillAdFree:1'; }),
   g3.buttons.map(function (b) { return b.id; }));
@@ -1359,37 +1419,51 @@ var adBefore = adCalls;
 tapButton(p3, g3, 'skillAdFree:1');
 p3.run(32);
 check('看广告免费拿：走广告钩子、不扣刀币、奖励关闭',
-  adCalls === adBefore + 1 && g3.data.coins === 0 && g3.data.skillReward.open === false && g3.data.skillOffer === null,
+  adCalls === adBefore + 1 && g3.data.coins === 0 && g3.data.skillReward.open === false && g3.data.skillShopOffer === null,
   { calls: adCalls, coins: g3.data.coins, reward: g3.data.skillReward, toast: g3.toastMsg });
 
-// 槽满一触即买（自动替换同级最低）& 同名升级（新版 3 被动槽）
-g3.data.skills.active = [{ id: 'gongsufu', level: 2 }, { id: 'shenbingfu', level: 1 }];
+// D4 + D5：固定 1 级、同名不再升级；满槽需选槽替换，取消购买保留机会与刀币
+g3.data.skills.active = [{ id: 'gongsufu', level: 1 }, { id: 'shenbingfu', level: 1 }];
 g3.data.skills.passive = [{ id: 'nongmin', level: 1 }, null, null];
+g3.data.skillBag = ['gongsufu', 'shenbingfu', 'nongmin'];
 g3.data.skillReward = { open: true, mode: 'shop' };
+g3.data.skillShopOffer = { ids: ['maobi', 'nongmin', 'dilei'], mode: 'shop', prices: [30, 30, 30], adFree: -1, adFreePaid: false };
+g3.data.skillDrawResult = null;
 g3.data.coins = 100;
-g3.data.skillOffer = { ids: ['maobi', 'nongmin', 'dilei'], mode: 'shop', prices: [30, 30, 30], adFree: -1, adFreePaid: false };
 g3.skillReplace = null;
 p3.run(32);
-tapButton(p3, g3, 'skillChoose:0');
+tapButton(p3, g3, 'skillBuy:0');
 p3.run(32);
-check('主动槽满时点一次价格：直接买下并自动替换等级最低的槽（不再多点一次替换）',
-  !g3.skillReplace && g3.data.skills.active[0].id === 'gongsufu' && g3.data.skills.active[0].level === 2 &&
-  g3.data.skills.active[1].id === 'maobi' && g3.data.skills.active[1].level === 1 &&
-  g3.data.skillOffer === null && g3.data.coins === 70,
-  { active: g3.data.skills.active, replace: g3.skillReplace, offer: g3.data.skillOffer, coins: g3.data.coins, ids: g3.buttons.map(function (b) { return b.id; }) });
+check('主动槽满时点价格进入选槽预览，不扣刀币、不消耗机会',
+  !!g3.skillReplace && g3.skillReplace.type === 'active' && g3.data.coins === 100 &&
+  g3.data.skillReward.open === true && /槽位已满/.test(g3.toastMsg || ''),
+  { replace: g3.skillReplace, coins: g3.data.coins, toast: g3.toastMsg });
+tapButton(p3, g3, 'skillReplaceCancel');
+p3.run(32);
+check('取消购买保留机会与商店候选', !g3.skillReplace && g3.data.skillReward.open === true &&
+  !!g3.data.skillShopOffer && g3.data.coins === 100, { toast: g3.toastMsg });
+tapButton(p3, g3, 'skillBuy:0');
+p3.run(32);
+tapButton(p3, g3, 'skillSlotTap:active:0');
+p3.run(32);
+check('选主动槽完成替换：固定 Lv.1、扣价、双仓与机会同清',
+  g3.data.skills.active[0].id === 'maobi' && g3.data.skills.active[0].level === 1 &&
+  g3.data.skills.active[1].id === 'shenbingfu' && g3.data.coins === 70 &&
+  g3.data.skillReward.open === false && g3.data.skillShopOffer === null,
+  { active: g3.data.skills.active, coins: g3.data.coins, reward: g3.data.skillReward });
 g3.data.skillReward = { open: true, mode: 'shop' };
-g3.data.skillOffer = { ids: ['nongmin', 'dilei', 'baozi'], mode: 'shop', prices: [30, 30, 25], adFree: -1, adFreePaid: false };
+g3.data.skillShopOffer = { ids: ['nongmin', 'dilei', 'baozi'], mode: 'shop', prices: [30, 30, 25], adFree: -1, adFreePaid: false };
 g3.data.coins = 100;
 p3.run(32);
-tapButton(p3, g3, 'skillChoose:0');
+tapButton(p3, g3, 'skillBuy:0');
 p3.run(32);
-check('选中已有同名技能：升到 2 级（不占新槽）',
-  g3.data.skills.passive[0].id === 'nongmin' && g3.data.skills.passive[0].level === 2 &&
-  g3.data.skillOffer === null && /升到 2 级/.test(g3.toastMsg || ''),
-  { passive: g3.data.skills.passive, toast: g3.toastMsg });
-tapButton(p3, g3, 'back');
+check('同名技能不升级（固定 1 级、当日不重复获得）',
+  g3.data.skills.passive[0].id === 'nongmin' && g3.data.skills.passive[0].level === 1 &&
+  g3.data.coins === 100 && g3.data.skillReward.open === true && /已经获得过/.test(g3.toastMsg || ''),
+  { passive: g3.data.skills.passive, coins: g3.data.coins, toast: g3.toastMsg });
+tapButton(p3, g3, 'skillClose');
 p3.run(32);
-check('技能页返回主页', g3.screen === 'home', g3.screen);
+check('技能页返回主页（保留未用机会）', g3.screen === 'home' && g3.data.skillReward.open === true, g3.screen);
 
 console.log('[新版：匹配页与主动技释放]');
 // 士兵段位：不进队列，直接展示对手段位后再开战
@@ -1403,8 +1477,8 @@ check('士兵开局：扣 1 体力和进入匹配页', g3.data.energy === 9 && g
 var mText = (g3.visibleText || '').replace(/\|/g, ' ');
 check('匹配页不暴露对手来源（无真人/电脑/镜像/机器人字样）', /正在进入战场/.test(mText) && /胜率/.test(mText) &&
   !/真人|电脑|镜像|机器人|人机/.test(mText), mText.slice(0, 200));
-p3.run(1800);
-check('匹配展示结束自动进入战斗', g3.screen === 'battle' && !!g3.battle && g3.battle.boards[0].activeSkills.length === 2 &&
+p3.run(3200);
+check('匹配展示结束自动进入战斗（过渡 3000ms）', g3.screen === 'battle' && !!g3.battle && g3.battle.boards[0].activeSkills.length === 2 &&
   g3.battle.boards[0].activeSkills[0] && g3.battle.boards[0].activeSkills[0].id === 'baozi',
   { screen: g3.screen, active: g3.battle && g3.battle.boards[0].activeSkills });
 p3.run(2800);
@@ -1447,8 +1521,8 @@ check('5 秒没人应战：落到同图同段位镜像并进入揭示', g8.match
   g8.match.oppRankName.split(' ')[0] === g8.rank().name && g8.match.oppSkills &&
   JSON.stringify(g8.match.oppSkills) === JSON.stringify(g8.match.mySkills),
   { state: g8.match.state, opp: g8.match.oppRankName, mine: g8.rank().label });
-p8.run(1800);
-check('揭示结束进入战斗', g8.screen === 'battle' && !!g8.battle, g8.screen);
+p8.run(3200);
+check('揭示结束进入战斗（过渡 3000ms）', g8.screen === 'battle' && !!g8.battle, g8.screen);
 // 真人匹配回调：把服务端给的对手接进战斗
 g8.goHome();
 p8.run(64);
@@ -1459,9 +1533,9 @@ if (lastMatchCb) lastMatchCb({ stars: 80, rate: '61.5', skills: { active: [{ id:
 p8.run(32);
 check('真人匹配回调：对手段位/胜率/技能用服务端数据', g8.match.state === 'reveal' && g8.match.oppStars === 80 &&
   g8.match.oppRate === '61.5' && g8.match.oppRankName === '校尉 2-3', { stars: g8.match.oppStars, rate: g8.match.oppRate, name: g8.match.oppRankName });
-p8.run(1800);
-check('真人对手进战斗：对手技能装进 AI 方（攻速符 2 级）', g8.screen === 'battle' &&
-  g8.battle.boards[1].activeSkills[0] && g8.battle.boards[1].activeSkills[0].id === 'gongsufu' && g8.battle.boards[1].activeSkills[0].level === 2,
+p8.run(3200);
+check('外部对手进战斗：对手技能装进 AI 方并按 D4 固定压为 1 级', g8.screen === 'battle' &&
+  g8.battle.boards[1].activeSkills[0] && g8.battle.boards[1].activeSkills[0].id === 'gongsufu' && g8.battle.boards[1].activeSkills[0].level === 1,
   g8.battle && g8.battle.boards[1].activeSkills);
 // 跳过匹配：等待中点跳过立刻开打
 g8.goHome();
@@ -1480,51 +1554,64 @@ while (!g8.battle.ended && guard8++ < 40000) g8.step();
 g8.quiet = false;
 p8.run(1800);
 var rp8 = (g8.visibleText || '').replace(/\|/g, '');
-check('神秘商人：结算时直接弹出 3 个技能候选 + 点一下价格就能买',
+check('战报结算：直接弹出共用补给面板（商店 3 候选 + 转盘双 tab + 槽位条）',
   g8.overlay === 'result' && g8.screen === 'battle' &&
-  /神秘商人/.test(rp8) && /我的道具/.test(rp8) && /直接买/.test(rp8) && /刀币 \+/.test(rp8) &&
-  !!g8.data.skillOffer && g8.data.skillOffer.mode === 'shop' && g8.data.skillOffer.ids.length === 3 &&
-  ['merchantClose', 'restart', 'postDraw', 'home', 'skillChoose:0', 'skillChoose:1', 'skillChoose:2'].every(function (id) {
+  /战报结算/.test(rp8) && /战后补给/.test(rp8) && /刀币 \+/.test(rp8) &&
+  !!g8.data.skillShopOffer && g8.data.skillShopOffer.ids.length === 3 &&
+  ['merchantClose', 'restart', 'roster', 'home', 'skillTabShop', 'skillTabDraw',
+   'skillSlotTap:active:0', 'skillSlotTap:passive:2'].every(function (id) {
     return g8.buttons.some(function (b) { return b.id === id; });
-  }) && !g8.buttons.some(function (b) { return b.id === 'postShop'; }),
-  { overlay: g8.overlay, screen: g8.screen, offer: g8.data.skillOffer, text: rp8.slice(0, 260), ids: g8.buttons.map(function (b) { return b.id; }) });
+  }) && g8.buttons.filter(function (b) { return /^skillBuy:\d$/.test(b.id); }).length === 3,
+  { overlay: g8.overlay, screen: g8.screen, offer: g8.data.skillShopOffer, text: rp8.slice(0, 260), ids: g8.buttons.map(function (b) { return b.id; }) });
 p8.run(32);
-var price8 = g8.data.skillOffer ? g8.data.skillOffer.prices[0] : 0;
+var buyIdx8 = g8.data.skillShopOffer.adFree === 0 ? 1 : 0;
+var price8 = g8.data.skillShopOffer.prices[buyIdx8];
+var offerId8 = g8.data.skillShopOffer.ids[buyIdx8];
 g8.data.coins = 100;
-tapButton(p8, g8, 'skillChoose:0');
+tapButton(p8, g8, 'skillBuy:' + buyIdx8);
 p8.run(32);
 var rp8b = (g8.visibleText || '').replace(/\|/g, '');
-check('神秘商人里点一下技能价格直接买到手（不跳技能页、不再多按，其余两张变已售完）',
+check('战报里商店购买：按标价扣刀币、固定 Lv.1、不跳页',
   g8.screen === 'battle' && g8.overlay === 'result' && g8.data.skillReward.open === false &&
-  g8.data.skillOffer === null && g8.data.coins === 100 - price8 &&
-  /已售完/.test(rp8b) &&
-  !g8.buttons.some(function (b) { return /^skillChoose:/.test(b.id); }),
+  g8.data.skillShopOffer === null && g8.data.coins === 100 - price8 &&
+  g8.data.skillBag.indexOf(offerId8) >= 0 &&
+  !g8.buttons.some(function (b) { return /^skillBuy:/.test(b.id); }),
   { screen: g8.screen, overlay: g8.overlay, coins: g8.data.coins, price: price8, reward: g8.data.skillReward, toast: g8.toastMsg, text: rp8b.slice(0, 200) });
-// 同一份战报里补测随机抽奖：看完广告直接到账，不跳页、不用再点“选它”
+// 同一份战报里补测转盘：看完广告出转盘动画，未确认不装槽，确认后才成交
 g8.data.skillReward = { open: true, mode: '' };
-g8.data.skillOffer = null;
+g8.data.skillShopOffer = null;
+g8.data.skillDrawResult = null;
+g8.skillViewMode = 'draw';
 p8.run(32);
 p8.adReady = true;
 p8.showAd = function (cb) { cb(true); };
 var skillsBeforeDraw8 = JSON.stringify(g8.data.skills);
 tapButton(p8, g8, 'postDraw');
 p8.run(32);
-check('神秘商人里点随机抽奖：看完广告直接到账并出现转盘轮转动画',
-  g8.screen === 'battle' && g8.overlay === 'result' && g8.data.skillReward.open === false &&
-  g8.data.skillOffer === null && JSON.stringify(g8.data.skills) !== skillsBeforeDraw8 && /抽到/.test(g8.toastMsg || '') &&
-  !!g8.wheelSpin && /随机抽奖/.test((g8.visibleText || '').replace(/\|/g, '')) &&
+check('战报里点转盘抽奖：看完广告出转盘轮转动画，未确认不装槽',
+  g8.screen === 'battle' && g8.overlay === 'result' && g8.data.skillReward.open === true &&
+  !!g8.data.skillDrawResult && JSON.stringify(g8.data.skills) === skillsBeforeDraw8 &&
+  !!g8.wheelSpin && /转盘抽奖/.test((g8.visibleText || '').replace(/\|/g, '')) &&
   g8.buttons.some(function (b) { return b.id === 'wheelSkip'; }),
-  { screen: g8.screen, overlay: g8.overlay, reward: g8.data.skillReward, offer: g8.data.skillOffer, toast: g8.toastMsg, wheel: !!g8.wheelSpin, wheelText: (g8.visibleText || '').slice(-80), ids: g8.buttons.map(function (b) { return b.id; }) });
+  { screen: g8.screen, overlay: g8.overlay, reward: g8.data.skillReward, draw: g8.data.skillDrawResult, wheel: !!g8.wheelSpin, ids: g8.buttons.map(function (b) { return b.id; }) });
 p8.run(2680);
 var wt8 = (g8.visibleText || '').replace(/\|/g, '');
-check('转盘转完停在抽到的技能上并展示结果', !!g8.wheelSpin && /抽到/.test(wt8), { wheel: !!g8.wheelSpin, text: wt8.slice(-140) });
-p8.run(1200);
-check('转盘展示结束后自动收起，回到神秘商人弹窗', !g8.wheelSpin &&
-  g8.buttons.some(function (b) { return b.id === 'home'; }),
+check('转盘转完停在抽到的技能上并展示结果', !!g8.wheelSpin && /抽中|抽到|待你确认/.test(wt8), { wheel: !!g8.wheelSpin, text: wt8.slice(-140) });
+tapButton(p8, g8, 'wheelSkip');
+p8.run(32);
+check('跳过转盘后回到战报补给面板并显示确认装备', !g8.wheelSpin &&
+  g8.buttons.some(function (b) { return b.id === 'skillDrawConfirm'; }),
   { wheel: !!g8.wheelSpin, ids: g8.buttons.map(function (b) { return b.id; }) });
+tapButton(p8, g8, 'skillDrawConfirm');
+p8.run(32);
+check('确认抽中才装 Lv.1 槽并关闭机会', g8.data.skillReward.open === false &&
+  g8.data.skillDrawResult === null &&
+  (g8.data.skills.active.some(function (x) { return !!x && x.level === 1; }) ||
+   g8.data.skills.passive.some(function (x) { return !!x && x.level === 1; })),
+  { skills: g8.data.skills, reward: g8.data.skillReward, toast: g8.toastMsg });
 tapButton(p8, g8, 'home');
 p8.run(32);
-check('战报回到主页', g8.screen === 'home', g8.screen);
+check('战报回到主页（保留未用机会）', g8.screen === 'home', g8.screen);
 // 道具仅当天有效：在线跨过本地 0 点后清空技能并提示
 var dayT8 = meta.dateKey(p8.now());
 g8.data.skills.active[0] = { id: 'gongsufu', level: 1 };
@@ -1533,7 +1620,7 @@ g8.persist();
 p8.t += 24 * 60 * 60 * 1000;
 p8.run(120);
 check('在线跨过 0 点：道具每天重置清空并提示', g8.data.skills.active[0] === null &&
-  g8.data.skillsDay !== dayT8 && /道具已重置/.test(g8.toastMsg || ''),
+  g8.data.skillsDay !== dayT8 && /今日技能与补给机会已重置/.test(g8.toastMsg || ''),
   { skills: g8.data.skills, day: g8.data.skillsDay, oldDay: dayT8, toast: g8.toastMsg });
 
 // 我发出约战加好友应战
@@ -1559,11 +1646,11 @@ tapButton(p6, g6, 'duelAccept');
 p6.run(64);
 check('点应战：扣 1 体力、用好友的地图/种子/段位/技能开局', g6.data.energy === 9 && g6.screen === 'match' &&
   g6.match.duel && g6.match.mapId === 'julu' && g6.match.seed === 123456 && g6.match.oppStars === 45 &&
-  g6.match.oppSkills.active[0] && g6.match.oppSkills.active[0].id === 'gongsufu' && g6.match.oppSkills.active[0].level === 2 &&
+  g6.match.oppSkills.active[0] && g6.match.oppSkills.active[0].id === 'gongsufu' && g6.match.oppSkills.active[0].level === 1 &&
   g6.match.oppSkills.passive[1] && g6.match.oppSkills.passive[1].id === 'nongmin',
   { screen: g6.screen, energy: g6.data.energy, map: g6.match.mapId, seed: g6.match.seed, stars: g6.match.oppStars, oppSkills: g6.match.oppSkills, duel: !!g6.match.duel });
-p6.run(1800);
-check('应战进入战斗', g6.screen === 'battle' && !!g6.battle, g6.screen);
+p6.run(3200);
+check('应战进入战斗（过渡 3000ms）', g6.screen === 'battle' && !!g6.battle, g6.screen);
 g6.quiet = true;
 var guard6 = 0;
 while (!g6.battle.ended && guard6++ < 40000) g6.step();
@@ -1737,7 +1824,7 @@ check('约战邀请：点背景板关闭并露出正常首页', g11.overlay === 
 var p12 = new Platform(), g12 = boot(p12);
 p12.run(200);
 tapButton(p12, g12, 'start');
-p12.run(1900);
+p12.run(3200);
 p12.run(2800);
 check('进入战斗且开场横幅结束', g12.screen === 'battle' && g12.overlay === null && !!g12.battle, { screen: g12.screen, overlay: g12.overlay });
 tapButton(p12, g12, 'pause'); p12.run(32);
@@ -1772,7 +1859,7 @@ console.log('[新版：拖动时的攻击范围圆形预览]');
   var p13 = new Platform(), g13 = boot(p13);
   p13.run(200);
   tapButton(p13, g13, 'start');
-  p13.run(1900);
+  p13.run(3200);
   p13.run(2800);
   check('进入战斗用于射程预览测试', g13.screen === 'battle' && g13.overlay === null && !!g13.battle, [g13.screen, g13.overlay]);
   var B13 = g13.battle.boards[0], L13 = g13.L, CC = L13.board.cell;
@@ -1955,24 +2042,25 @@ console.log('[模拟的微信环境：假的 wx 接口，不是真的开发者�
     check('战绩用 wx.setStorageSync 存了下来', !!store.zyad_save && JSON.parse(store.zyad_save).plays >= 1, store.zyad_save && JSON.parse(store.zyad_save).plays);
     handlers.resize(); run(100);
     check('窗口变化后重新排版不报错', game2.L.board.w === game2.L.board.cell * 8);
-    // 战报直接弹出神秘商人 3 个候选，点一下价格就能买（微信入口未配广告位也能买）
-    check('微信入口结算战报直接弹出神秘商人 3 个技能候选',
-      game2.overlay === 'result' && !!game2.data.skillOffer && game2.data.skillOffer.mode === 'shop' &&
-      game2.buttons.filter(function (b) { return /^skillChoose:\d$/.test(b.id); }).length === 3 &&
+    // 战报直接弹出共用补给面板的商店 3 候选，点价格即可买（微信入口未配广告位也能买）
+    check('微信入口结算战报直接弹出商店 3 个技能候选',
+      game2.overlay === 'result' && !!game2.data.skillShopOffer && game2.data.skillShopOffer.ids.length === 3 &&
+      game2.buttons.filter(function (b) { return /^skillBuy:\d$/.test(b.id); }).length === 3 &&
       game2.buttons.some(function (b) { return b.id === 'merchantClose'; }),
-      { screen: game2.screen, offer: game2.data.skillOffer, ids: game2.buttons.map(function (b) { return b.id; }) });
+      { screen: game2.screen, offer: game2.data.skillShopOffer, ids: game2.buttons.map(function (b) { return b.id; }) });
     game2.data.coins = 100; run(50);
-    tapBtn('skillChoose:0'); run(100);
-    check('微信入口神秘商人点一下价格直接买到手',
-      game2.data.skillReward.open === false && game2.data.skillOffer === null &&
+    var buyIdxW = game2.data.skillShopOffer.adFree === 0 ? 1 : 0;
+    tapBtn('skillBuy:' + buyIdxW); run(100);
+    check('微信入口战报里点价格直接买到手（固定 Lv.1）',
+      game2.data.skillReward.open === false && game2.data.skillShopOffer === null &&
       game2.screen === 'battle' && game2.overlay === 'result' &&
-      !game2.buttons.some(function (b) { return /^skillChoose:/.test(b.id); }),
+      !game2.buttons.some(function (b) { return /^skillBuy:/.test(b.id); }),
       { screen: game2.screen, overlay: game2.overlay, reward: game2.data.skillReward, toast: game2.toastMsg });
     tapBtn('merchantClose'); run(100);
     check('微信入口点神秘商人左上角 × 回主页', game2.screen === 'home' && game2.overlay === null, { screen: game2.screen, overlay: game2.overlay });
     tapBtn('taoyuan'); run(100);
     tapBtn('share'); run(100);
-    check('微信入口桃园分享带约战码 query', !!global.__lastShare && /^duel=d1%7C/.test(global.__lastShare.query || '') && /约战/.test(global.__lastShare.title || ''),
+    check('微信入口桃园分享带约战码 query', !!global.__lastShare && /^duel=d2%7C/.test(global.__lastShare.query || '') && /约战/.test(global.__lastShare.title || ''),
       global.__lastShare);
   } catch (e) {
     check('微信适配层流程不报错', false, e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : String(e));
