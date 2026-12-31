@@ -1360,10 +1360,18 @@ Battle.prototype.waveSize = function (B) {
   return Math.min(W.countCap, W.countBase + Math.floor((B.wave - 1) / stepW) * W.countStep + B.rng.int(W.countJitter + 1));
 };
 
-var hpMul = { pct: null, list: [] };
+var hpMul = { key: null, list: [] };
+// 每波血量倍率（第 1 波 = 1000 = ×1.0）。2026-12-30 T4：新增后段破局成长——
+// 第 hpRampFromWave 波起每波成长改用 hpRampPct；缓存键带上这两个值，改配置不会读到旧倍率。
 function waveMul(W, w) {
-  if (hpMul.pct !== W.hpStepPct) { hpMul.pct = W.hpStepPct; hpMul.list = [1000]; }
-  while (hpMul.list.length < w) hpMul.list.push(Math.floor(hpMul.list[hpMul.list.length - 1] * (100 + W.hpStepPct) / 100));
+  var from = W.hpRampFromWave || 0, late = W.hpRampPct || 0;
+  var key = W.hpStepPct + '|' + from + '|' + late;
+  if (hpMul.key !== key) { hpMul.key = key; hpMul.list = [1000]; }
+  while (hpMul.list.length < w) {
+    var n = hpMul.list.length + 1;
+    var pct = (from > 0 && n >= from) ? late : W.hpStepPct;
+    hpMul.list.push(Math.floor(hpMul.list[hpMul.list.length - 1] * (100 + pct) / 100));
+  }
   return hpMul.list[w - 1];
 }
 
@@ -3306,10 +3314,12 @@ Battle.prototype.checkEnd = function () {
   if (d0 || d1) this.finish(d0 && d1 ? -1 : (d0 ? 1 : 0), 'hearts');
 };
 // 2026-12-28 WD-173：第 30 波天劫裁决——最多打到第 30 波必分胜负。
+// 2026-12-31：再加一条整局时长硬上限（WAVES.maxTicks=18000 帧 = 15 分钟），到点无论打到第几波都按同一套规则裁决。
 Battle.prototype.checkFinalJudge = function () {
   if (this.ended) return;
   var W = this.cfg.enemies.WAVES, b0 = this.boards[0], b1 = this.boards[1];
-  var reach = false, i, B;
+  var maxTicks = W.maxTicks || 18000;
+  var reach = this.tick >= maxTicks, i, B;
   for (i = 0; i < 2; i++) {
     B = this.boards[i];
     if (B.wave < W.finalWave || B.dead) continue;

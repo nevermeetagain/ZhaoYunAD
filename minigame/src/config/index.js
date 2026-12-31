@@ -10,7 +10,7 @@ var homeLayout = require('./home-layout.js');
 var talents = require('./talents.js');
 var unlocks = require('./unlocks.js');   // 2026-12-29 WD-193~195：段位解锁与容量限制
 
-var CONFIG_VERSION = '0.6.73';   // 2026-12-29 WD-193~195：D1~D8 裁决落地（字池自主/技能固定1级每日清空/补给机会共用/签到碎片/星数无硬顶）
+var CONFIG_VERSION = '0.6.75';   // 2026-12-31 节奏改造（85 号文档）：血量成长/波间隔/抽卡权重 + 15 分钟硬上限 + 电脑拼将解卡；只改数值和电脑策略
 
 // 每种攻击方式一个编号，从 0 开始不重复（电脑算格子覆盖率时用它做缓存下标）
 var coverId = 0;

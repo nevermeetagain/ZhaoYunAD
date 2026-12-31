@@ -238,6 +238,13 @@ __m["src/ai/opponent.js"] = function (module, exports, require) {
 // 电脑对手。和真人走同一条路：读棋盘、下命令，从不直接改棋盘数据。
 // 每次决策先拿一份棋盘副本，在副本上用同一份规则代码预演；预演不通的命令不会发出去。
 // 这样电脑下的命令一定合法，而且同一局可以原样重演。
+// 2026-12-31 v0.6.75（配合 85 号文档「每局 3~4 将、20~30 波」的节奏改造）：
+//   改之前电脑有三个毛病，直接导致它一局常常 0 个武将、馒头堆到 300 多不花：
+//   ① 征兵栏 5 格全是凑不成的名字字、棋盘又没有空格、手里没铲子时，它既不能征兵也不能落牌，彻底卡死；
+//   ② 场上两个能成将的散字没挨着，它不会挪过去拼；手里和场上能凑对的字，它先扔到空格里占着位置；
+//   ③ 同名多出来的字不会喂给已有武将升级（同字吃字），只会一直占着征兵栏。
+//   现在：先拼将（栏里配对 → 场上散字挪一起 → 把字补到场上搭档旁边 → 多余的字喂给已有武将升级），
+//   铲子到手就挖，名字字只在「放下去马上成将」或「栏满 / 空地宽裕」时才落地，真卡死了才卖一个最低级小兵腾格子。
 var Rng = require('../core/rng.js').Rng;
 
 var DUMMY = { emit: function () {} };
@@ -253,12 +260,14 @@ function tryCmd(B, cmd) {
   if (cmd.t === 'back') return B.doBack(DUMMY, cmd.f, cmd.h);
   if (cmd.t === 'summon') return B.doSummon(DUMMY);
   if (cmd.t === 'train') return B.doTrain(DUMMY);
+  if (cmd.t === 'sell') return B.doSell(DUMMY, cmd.c);
   if (cmd.t === 'farmer') return B.doFarmer(DUMMY, cmd.c);
   return 'none';
 }
 
 AI.prototype.decide = function (battle, bi) {
   var R = battle.boards[bi], cfg = this.cfg, rules = battle.cfg, names = rules.units.NAMES, maxLv = rules.eco.maxLevel;
+  var heroCap = rules.units.heroMaxLevel || {};
   if (R.dead) return 0;
   if (R.aiRng.int(100) < cfg.idlePct) return 0;
 
@@ -309,7 +318,94 @@ AI.prototype.decide = function (battle, bi) {
     }
     return null;
   }
-
+  // 把名字字 ch 放到哪个空格，能马上和旁边的散字拼成（还没成型的）两字武将；找不到返回 -1。
+  // 两字名有顺序：ch 在前要挨在搭档左边或上边，ch 在后要挨在右边或下边（和 tryFormHero 的读法一致）。
+  function joinCellFor(ch) {
+    var x, mch, id, cand, k;
+    for (x = 0; x < n; x++) {
+      mch = charAt(x);
+      if (!mch || mch === ch) continue;
+      cand = [];
+      id = names[ch + mch];
+      if (id && !B.hasHero(id)) {
+        if (x % cols > 0) cand.push(x - 1);
+        if (x - cols >= 0) cand.push(x - cols);
+      }
+      id = names[mch + ch];
+      if (id && !B.hasHero(id)) {
+        if (x % cols < cols - 1) cand.push(x + 1);
+        if (x + cols < n) cand.push(x + cols);
+      }
+      for (k = 0; k < cand.length; k++) {
+        if (B.mine(cand[k]) && B.buildable(cand[k]) && !B.cellUnit[cand[k]]) return cand[k];
+      }
+    }
+    return -1;
+  }
+  // 场上能成将的两个散字没挨着：把其中一个挪到另一个旁边（用 move 命令，规则和真人一样）。
+  // 返回 {f, c}；没得挪返回 null。
+  function pairMove() {
+    var f1, f2, a, b2, id, cand, k, x, free;
+    for (f1 = 0; f1 < n; f1++) {
+      a = charAt(f1);
+      if (!a || !B.mine(f1)) continue;
+      for (f2 = 0; f2 < n; f2++) {
+        if (f2 === f1) continue;
+        b2 = charAt(f2);
+        if (!b2 || !B.mine(f2)) continue;
+        cand = [];
+        id = names[a + b2];
+        if (id && !B.hasHero(id)) {
+          if (f2 % cols > 0) cand.push(f2 - 1);
+          if (f2 - cols >= 0) cand.push(f2 - cols);
+        }
+        id = names[b2 + a];
+        if (id && !B.hasHero(id)) {
+          if (f2 % cols < cols - 1) cand.push(f2 + 1);
+          if (f2 + cols < n) cand.push(f2 + cols);
+        }
+        for (k = 0; k < cand.length; k++) {
+          x = cand[k];
+          if (x === f1 || !B.buildable(x) || B.cellUnit[x]) continue;
+          return { f: f1, c: x };
+        }
+      }
+    }
+    return null;
+  }
+  // 这个字（在征兵栏第 skip 格）还有没有可能凑成一个新武将的搭档（栏里或场上别的散字）
+  function hasNewMate(ch, skip) {
+    var x, o, id;
+    for (x = 0; x < B.bench.length; x++) {
+      if (x === skip) continue;
+      o = B.bench[x];
+      if (!o || o.kind !== 'char') continue;
+      id = names[ch + o.ch] || names[o.ch + ch];
+      if (id && !B.hasHero(id)) return true;
+    }
+    for (x = 0; x < n; x++) {
+      o = charAt(x);
+      if (!o) continue;
+      id = names[ch + o] || names[o + ch];
+      if (id && !B.hasHero(id)) return true;
+    }
+    return false;
+  }
+  // 名字里带这个字、还没满级的已有武将，返回它占的第一格（喂同字升级用）；没有返回 -1
+  function heroCellFor(ch) {
+    var x, u, def, cap;
+    for (x = 0; x < n; x++) {
+      u = B.cellUnit[x];
+      if (!u || u.kind !== 'hero' || u.cell !== x) continue;
+      def = rules.units.HEROES[u.hero];
+      if (!def || !def.chars || def.chars.indexOf(ch) < 0) continue;
+      cap = heroCap[def.quality] || maxLv;
+      if (u.level >= cap) continue;
+      if (!B.buildable(x)) continue;
+      return x;
+    }
+    return -1;
+  }
   var more = true;
 
   // 1 凑武将：征兵栏里两个字能拼成两字名，就并排放下（一次最多下两条命令）
@@ -333,30 +429,56 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
-  // 2 场上有落单的字：把搭档放到它旁边（左、右、上、下）
+  // 1.5 场上两个能成将的散字没挨着：挪一个过去拼（成型的同时还腾出一格）
   if (more && issued < cfg.maxCmds) {
-    var placed = false;
+    var mv = pairMove();
+    if (mv) more = go({ t: 'move', f: mv.f, c: mv.c });
+  }
+
+  // 2 场上有落单的字：把征兵栏里的搭档放到它旁边（左、右、上、下）
+  if (more && issued < cfg.maxCmds) {
+    var placed = false, jc;
     for (h = 0; h < B.bench.length && more && !placed; h++) {
       var card = B.bench[h];
       if (!card || card.kind !== 'char') continue;
-      for (c = 0; c < n && more && !placed; c++) {
-        var mateCh = charAt(c);
-        if (!mateCh || mateCh === card.ch) continue;
-        var opts = [];
-        if (names[card.ch + mateCh] && !B.hasHero(names[card.ch + mateCh])) {
-          if (c % cols > 0) opts.push(c - 1);
-          if (c - cols >= 0) opts.push(c - cols);
-        }
-        if (names[mateCh + card.ch] && !B.hasHero(names[mateCh + card.ch])) {
-          if (c % cols < cols - 1) opts.push(c + 1);
-          if (c + cols < n) opts.push(c + cols);
-        }
-        for (i = 0; i < opts.length; i++) {
-          if (!B.buildable(opts[i]) || B.cellUnit[opts[i]]) continue;
-          if (go({ t: 'place', h: h, c: opts[i] })) placed = true;
-          break;
-        }
-      }
+      jc = joinCellFor(card.ch);
+      if (jc >= 0 && go({ t: 'place', h: h, c: jc })) placed = true;
+    }
+  }
+
+  // 2.5 多余的名字字喂给已有武将升级（同字吃字）：征兵栏里的直接拖到武将格上，
+  //     场上多出来的（已经成过同名武将、又找不到新搭档的）挪过去。既清地方，又让武将变强
+  //     （规则上和真人把字拖到武将格上完全一样）。这个字在栏里和场上都找不到能凑新将的搭档时才喂
+  if (more && issued < cfg.maxCmds) {
+    var fdCell;
+    for (h = 0; h < B.bench.length && more; h++) {
+      var fc = B.bench[h];
+      if (!fc || fc.kind !== 'char') continue;
+      if (hasNewMate(fc.ch, h)) continue;
+      fdCell = heroCellFor(fc.ch);
+      if (fdCell >= 0) more = go({ t: 'place', h: h, c: fdCell });
+    }
+  }
+  if (more && issued < cfg.maxCmds) {
+    var bx, bch;
+    for (bx = 0; bx < n && more; bx++) {
+      bch = charAt(bx);
+      if (!bch || !B.buildable(bx)) continue;
+      if (hasNewMate(bch, -1)) continue;
+      fdCell = heroCellFor(bch);
+      if (fdCell >= 0 && fdCell !== bx) more = go({ t: 'move', f: bx, c: fdCell });
+    }
+  }
+
+  // 2.8 征兵栏里的小兵并到场上同级同种的小兵上（合成升级）：不占新格子，还把征兵栏腾出一格。
+  //   以前只有「只剩一格空地」时才这么干，平时都放到新格子上，格子很快被一级兵占满、征兵栏也腾不出来
+  if (more && issued < cfg.maxCmds) {
+    var mh, mt, mbuddy;
+    for (mh = 0; mh < B.bench.length && more; mh++) {
+      mt = B.bench[mh];
+      if (!mt || mt.kind !== 'troop' || mt.level >= maxLv) continue;
+      mbuddy = unitWhere(function (x) { return x.kind === 'troop' && x.type === mt.type && x.level === mt.level && x.level < maxLv; });
+      if (mbuddy >= 0) more = go({ t: 'place', h: mh, c: mbuddy });
     }
   }
 
@@ -394,10 +516,10 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
-  // 3.5 手里有铲子、场上有荒地：偶尔先挖开一块（荒地是死格，挖开能多放单位）
+  // 3.5 手里有铲子、场上有荒地：直接挖开（以前有 40% 概率拖着不挖，荒地一直闲着、征兵栏被铲子占着）
   if (more && issued < cfg.maxCmds) {
     var hs1 = benchWhere(function (x) { return x.kind === 'shovel'; }), ws1 = wastes(), dig1 = -1, best1 = -1, sc1;
-    if (hs1 >= 0 && ws1.length && B.aiRng.int(100) < 40) {
+    if (hs1 >= 0 && ws1.length) {
       for (i = 0; i < ws1.length; i++) {
         sc1 = battle.coverage(bi, ws1[i], 'dao') + battle.coverage(bi, ws1[i], 'gong');
         if (sc1 > best1) { best1 = sc1; dig1 = ws1[i]; }
@@ -406,7 +528,9 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
-  // 4 上阵：小兵放到最能打到敌人路线的空格；名字字在空格宽裕时才拿出来
+  // 4 上阵：小兵放到最能打到敌人路线的空格（但给名字字留出工位）；
+  //   名字字先留在征兵栏等搭档（扔到场上只占格子），只有「放下去马上就成将」「栏已满，得腾位置继续征兵」
+  //   「空地还宽裕」三种情况才让它落地
   if (more && issued < cfg.maxCmds) {
     var free = empties();
     for (h = 0; h < B.bench.length && more; h++) {
@@ -414,13 +538,15 @@ AI.prototype.decide = function (battle, bi) {
       if (!it) continue;
       if (it.kind === 'troop') {
         if (!free.length) continue;
-        var buddy2 = unitWhere(function (x) { return x.kind === 'troop' && x.type === it.type && x.level === it.level && x.level < maxLv; });
-        if (free.length <= 1 && buddy2 >= 0) { more = go({ t: 'place', h: h, c: buddy2 }); continue; }
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, it.type, true) });
         free = empties();
-      } else if (it.kind === 'char' && (free.length >= 2 || benchCount() >= B.bench.length)) {
-        more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, 'dao', false) });
-        free = empties();
+      } else if (it.kind === 'char') {
+        if (!free.length) continue;
+        jc = joinCellFor(it.ch);
+        if (jc >= 0 || benchCount() >= B.bench.length || free.length >= 1) {
+          more = go({ t: 'place', h: h, c: jc >= 0 ? jc : battle.pickCell(bi, free, 'dao', false) });
+          free = empties();
+        }
       }
     }
     // 空着两个以上的格子、馒头也宽裕时，放一个农民（2026-12-21 农民暂不做，farmerOpen=false 关闭）
@@ -429,10 +555,60 @@ AI.prototype.decide = function (battle, bi) {
     }
   }
 
-  // 5 征兵：馒头够（留一点余量）或者征兵栏空了
+  // 5 征兵：花一份钱把征兵栏的空位一次补齐（空 5 格和空 1 格都是同一个价），
+  //   所以栏里至少空出 2 格才值得征；馒头很多时放宽到 1 格，免得钱堆着不花
   if (more) {
-    var cost = B.summonCost();
-    if (B.gold >= cost + cfg.summonReserve || (benchCount() === 0 && B.gold >= cost)) go({ t: 'summon' });
+    var cost = B.summonCost(), emptySlots = 0, bx2;
+    for (bx2 = 0; bx2 < B.bench.length; bx2++) if (!B.bench[bx2]) emptySlots++;
+    if (emptySlots > 0 && B.gold >= cost + cfg.summonReserve && (emptySlots >= 2 || B.gold >= cost + 10)) go({ t: 'summon' });
+    else if (benchCount() === 0 && B.gold >= cost) go({ t: 'summon' });
+  }
+
+  // 6 解卡：征兵栏满了、棋盘一个空地都没有、手里也没有能挖的铲子——这时什么都下不了。
+  //   卖一个单位腾出格子：① 优先卖「场上某个字旁边的一格」，让栏里能和它成将的字能落下来；
+  //   ② 否则卖等级最低的小兵；③ 连小兵都没有就卖场上最没用的散字。
+  //   不腾格子的话，栏里的字永远放不下来，整局就冻住了（以前电脑一局 0 个武将的另一个原因）
+  if (more && issued === 0 && benchCount() >= B.bench.length && empties().length === 0) {
+    var hasDig = benchWhere(function (x) { return x.kind === 'shovel'; }) >= 0 && wastes().length > 0;
+    if (!hasDig) {
+      var sellC = -1, sellLv = 99, x2, u2, h6, c6, mch, nb6, k6, cands;
+      for (h6 = 0; h6 < B.bench.length && sellC < 0; h6++) {
+        c6 = B.bench[h6];
+        if (!c6 || c6.kind !== 'char') continue;
+        for (x2 = 0; x2 < n && sellC < 0; x2++) {
+          mch = charAt(x2);
+          if (!mch || mch === c6.ch) continue;
+          if (!((names[c6.ch + mch] && !B.hasHero(names[c6.ch + mch])) || (names[mch + c6.ch] && !B.hasHero(names[mch + c6.ch])))) continue;
+          cands = [];
+          if (x2 % cols > 0) cands.push(x2 - 1);
+          if (x2 % cols < cols - 1) cands.push(x2 + 1);
+          if (x2 - cols >= 0) cands.push(x2 - cols);
+          if (x2 + cols < n) cands.push(x2 + cols);
+          for (k6 = 0; k6 < cands.length; k6++) {
+            nb6 = cands[k6];
+            u2 = B.cellUnit[nb6];
+            if (u2 && u2.cell === nb6 && (u2.kind === 'troop' || u2.kind === 'char') && B.buildable(nb6)) { sellC = nb6; break; }
+          }
+        }
+      }
+      if (sellC < 0) {
+        for (x2 = 0; x2 < n; x2++) {
+          u2 = B.cellUnit[x2];
+          if (!u2 || u2.cell !== x2 || u2.kind !== 'troop' || !B.buildable(x2)) continue;
+          if (u2.level < sellLv) { sellLv = u2.level; sellC = x2; }
+        }
+      }
+      if (sellC < 0) {
+        var firstChar = -1;
+        for (x2 = 0; x2 < n; x2++) {
+          if (!charAt(x2) || !B.buildable(x2)) continue;
+          if (firstChar < 0) firstChar = x2;
+          if (!hasNewMate(charAt(x2), -1)) { sellC = x2; break; }
+        }
+        if (sellC < 0) sellC = firstChar;
+      }
+      if (sellC >= 0) go({ t: 'sell', c: sellC });
+    }
   }
   return issued;
 };
@@ -698,11 +874,13 @@ module.exports = {
   benchStart: 0,          // 开局征兵营空白待征兵（原版 frame-63：空营）
   autoPlace: 0,           // 开局棋盘空盘（原版 frame-63：6 个白格但无兵）
   // 征兵抽卡权重：小兵 / 名字字 / 铲子
-  // 2026-12-28 用户裁决（WD-169）：名字字 20%、铲子 20%、小兵 60%；每张牌独立按概率抽，不保证每次征兵都有文字。
-  rollWeights: { troop: 60, char: 20, shovel: 20 },
-  // 2026-12-28 用户裁决：取消“成双成对”的搭档偏置（原 70%）。原版通常一个武将很难凑齐，拿七八个文字也不一定出将。
-  // 机制保留但设为 0；如以后想调回可改这里，0 = 完全随机。
-  partnerBiasPct: 0,
+  // 2026-12-31 v0.6.75：按 85 号文档「一局自然成型 3~4 将、20~30 波」目标 + 用户裁决调整，
+  //   名字字 20%→45%、小兵 60%→40%、铲子 20%→15%（替代 2026-12-28 WD-169 的 60/20/20）。
+  //   原因：实测 WD-169 权重下电脑 26 局里 20 局 0 将，凑不齐字池；新权重下新档 16 局 3~4 将 8 局、≥3 将 10 局。
+  rollWeights: { troop: 40, char: 45, shovel: 15 },
+  // 搭档偏置：2026-12-28 WD-169 设为 0（完全随机），2026-12-31 调回 95（替代 WD-169）；
+  //   含义：抽到名字字时 95% 直接给「场上/栏里落单字」的搭档，5% 仍完全随机。不改字池（仍 12~15 将），只调发字节奏。
+  partnerBiasPct: 95,
   // 农民：原版属于被动技能体系。2026-12-21 用户裁决"暂不做农民"：
   //   玩家可见入口（营帐的"农"按钮、AI 放农民、帮助文案）关闭，底层规则保留；
   //   第二版做被动技能体系时把 farmerOpen 置 true 即可恢复。
@@ -894,7 +1072,12 @@ module.exports = {
     // 例如贼26→37帧(1.85秒)、卒34→28帧(1.4秒)、兵21→46帧(2.3秒)、其他20→48帧(2.4秒)。
     spawnSpacingMilli: 950,
     bossSpawnSpacingMilli: 1300,   // 守关将登场前与上一只普通兵留约 1.3 格，别和大字叠在一起
-    waveGapTicks: 300,      // 上一波最后一只出完后到下一波开始：15 秒（配合数量约 22~25 秒一轮，对齐实机 22~31 秒）
+    // 2026-12-31 v0.6.75（依据 docs/02-需求/85 号文档 + 三份实机录像）：目标「每局 20~30 波、平均约 10 分钟、最多 15 分钟、成型 3~4 将」。
+    // 撤销 T4（第 10 波起 +150%/波 会把对局压到 11~12 波），改成轻度后段成长：前 11 波每波 +8%（hpStepPct），
+    // 第 12 波起改用 hpRampPct=15%；波间等待 15 秒缩到 8 秒（160 帧）。
+    // 2026-12-31 模拟（新档 AI 对 AI，16 局，seed 1..16）：无技能均 9.2 分钟 / 最长 13.9 分钟 / 均 22.5 波；
+    // 镜像 3 被动技能（洛阳铲+金铲铲+升职令）均 10.2 分钟 / 最长 13.5 分钟 / 均 24.8 波。
+    waveGapTicks: 160,      // 上一波最后一只出完后到下一波开始：8 秒（配合数量约 18~20 秒一轮）
     countBase: 4,
     countStep: 1,
     countStepWaves: 2,      // 每 2 波数量 +1：第1波4~5、第3波5~6、第5波6~7、第10波8~9、第15波11~12、封顶12
@@ -905,7 +1088,13 @@ module.exports = {
     levelMax: 6,
     levelJitterPct: 35,
     hpPerLevel: 3,          // 普通敌兵每级基础生命系数（原 ENEMIES.zei.hpPerLevel）
-    hpStepPct: 20,          // 每波生命复利增长 20%
+    hpStepPct: 8,           // 前段每波生命复利增长 8%（2026-12-31 由 20% 下调，避免第 15 波前就滚雪球结束）
+    // 2026-12-30 T4 的后段破局成长（第 10 波起 +150%/波）已于 2026-12-31 撤销——太猛，对局 11~12 波就结束，
+    // 13 波以后的技能节奏、15 波起守关将显示名字、30 波天劫裁决都看不到。
+    // 现在改成轻度版本：第 12 波起每波 +15%（hpRampPct），只负责把带技能的长局收在 15 分钟内。
+    // 把 hpRampFromWave / hpRampPct 置 0 即关闭，全程沿用 hpStepPct。
+    hpRampFromWave: 12,
+    hpRampPct: 15,
     bossEvery: 5,
     knockGuardTicks: 160,   // 2026-12-28 WD-173：防连退 5→8 秒，敌人不能被推得走不动
     // 硬控（眩晕/冻结）：控制结束后的免疫期 + 波次抗性，第 30 波完全免疫
@@ -922,7 +1111,8 @@ module.exports = {
     stallRushTicks: 120,
     stallSpeedPct: 130,
     finalWave: 30,          // 2026-12-28 WD-173：最多打到第 30 波，不再开第 31 波
-    finalJudgeDelayTicks: 500   // 第 30 波最后一只出完后最多再等 25 秒强制裁决
+    finalJudgeDelayTicks: 500,  // 第 30 波最后一只出完后最多再等 25 秒强制裁决
+    maxTicks: 18000         // 2026-12-31：整局硬上限 15 分钟（18000 帧 = 900 秒）；到点无论打到第几波都按同一套裁决规则分胜负
   }
 };
 
@@ -1074,7 +1264,7 @@ var homeLayout = require('./home-layout.js');
 var talents = require('./talents.js');
 var unlocks = require('./unlocks.js');   // 2026-12-29 WD-193~195：段位解锁与容量限制
 
-var CONFIG_VERSION = '0.6.73';   // 2026-12-29 WD-193~195：D1~D8 裁决落地（字池自主/技能固定1级每日清空/补给机会共用/签到碎片/星数无硬顶）
+var CONFIG_VERSION = '0.6.75';   // 2026-12-31 节奏改造（85 号文档）：血量成长/波间隔/抽卡权重 + 15 分钟硬上限 + 电脑拼将解卡；只改数值和电脑策略
 
 // 每种攻击方式一个编号，从 0 开始不重复（电脑算格子覆盖率时用它做缓存下标）
 var coverId = 0;
@@ -3871,10 +4061,18 @@ Battle.prototype.waveSize = function (B) {
   return Math.min(W.countCap, W.countBase + Math.floor((B.wave - 1) / stepW) * W.countStep + B.rng.int(W.countJitter + 1));
 };
 
-var hpMul = { pct: null, list: [] };
+var hpMul = { key: null, list: [] };
+// 每波血量倍率（第 1 波 = 1000 = ×1.0）。2026-12-30 T4：新增后段破局成长——
+// 第 hpRampFromWave 波起每波成长改用 hpRampPct；缓存键带上这两个值，改配置不会读到旧倍率。
 function waveMul(W, w) {
-  if (hpMul.pct !== W.hpStepPct) { hpMul.pct = W.hpStepPct; hpMul.list = [1000]; }
-  while (hpMul.list.length < w) hpMul.list.push(Math.floor(hpMul.list[hpMul.list.length - 1] * (100 + W.hpStepPct) / 100));
+  var from = W.hpRampFromWave || 0, late = W.hpRampPct || 0;
+  var key = W.hpStepPct + '|' + from + '|' + late;
+  if (hpMul.key !== key) { hpMul.key = key; hpMul.list = [1000]; }
+  while (hpMul.list.length < w) {
+    var n = hpMul.list.length + 1;
+    var pct = (from > 0 && n >= from) ? late : W.hpStepPct;
+    hpMul.list.push(Math.floor(hpMul.list[hpMul.list.length - 1] * (100 + pct) / 100));
+  }
   return hpMul.list[w - 1];
 }
 
@@ -5817,10 +6015,12 @@ Battle.prototype.checkEnd = function () {
   if (d0 || d1) this.finish(d0 && d1 ? -1 : (d0 ? 1 : 0), 'hearts');
 };
 // 2026-12-28 WD-173：第 30 波天劫裁决——最多打到第 30 波必分胜负。
+// 2026-12-31：再加一条整局时长硬上限（WAVES.maxTicks=18000 帧 = 15 分钟），到点无论打到第几波都按同一套规则裁决。
 Battle.prototype.checkFinalJudge = function () {
   if (this.ended) return;
   var W = this.cfg.enemies.WAVES, b0 = this.boards[0], b1 = this.boards[1];
-  var reach = false, i, B;
+  var maxTicks = W.maxTicks || 18000;
+  var reach = this.tick >= maxTicks, i, B;
   for (i = 0; i < 2; i++) {
     B = this.boards[i];
     if (B.wave < W.finalWave || B.dead) continue;
