@@ -305,18 +305,35 @@ AI.prototype.decide = function (battle, bi) {
     for (x = 0; x < n; x++) if (B.cellUnit[x] && B.cellUnit[x].cell === x && pred(B.cellUnit[x])) return x;
     return -1;
   }
+  // 场上能打的单位数（小兵或武将）：名字字不能攻击，只算材料
+  function attackers() {
+    var k = 0, x, u;
+    for (x = 0; x < n; x++) {
+      u = B.cellUnit[x];
+      if (u && u.cell === x && (u.kind === 'troop' || u.kind === 'hero')) k++;
+    }
+    return k;
+  }
   function charAt(x) { var u = B.cellUnit[x]; return u && u.kind === 'char' ? u.ch : ''; }
   // 找一个能给两个字并排的位置。返回 {a: 放第一个字的格, b: 第二个字应该放的格}
+  // 2026-12-31：在能并排的空格里挑「两格加起来能打到路线最多」的那一对。
+  //   以前直接取第一个能并排的位置，开局可能把唯一的武将放到打不到敌人的角落里，三只怪漏过去就没了三颗心。
   function pairSpot(chA, chB) {
-    var free = empties(), k, cell, right, down;
+    var free = empties(), k, cell, right, down, best = null, bestScore = -1, sc;
     for (k = 0; k < free.length; k++) {
       cell = free[k];
       right = cell + 1;
       down = cell + cols;
-      if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) return { a: cell, b: right };
-      if (Math.floor(down / cols) < B.map.rows && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
+      if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) {
+        sc = battle.coverage(bi, cell, 'dao') + battle.coverage(bi, right, 'dao');
+        if (sc > bestScore) { bestScore = sc; best = { a: cell, b: right }; }
+      }
+      if (Math.floor(down / cols) < B.map.rows && B.buildable(down) && !B.cellUnit[down]) {
+        sc = battle.coverage(bi, cell, 'dao') + battle.coverage(bi, down, 'dao');
+        if (sc > bestScore) { bestScore = sc; best = { a: cell, b: down }; }
+      }
     }
-    return null;
+    return best;
   }
   // 把名字字 ch 放到哪个空格，能马上和旁边的散字拼成（还没成型的）两字武将；找不到返回 -1。
   // 两字名有顺序：ch 在前要挨在搭档左边或上边，ch 在后要挨在右边或下边（和 tryFormHero 的读法一致）。
@@ -541,10 +558,17 @@ AI.prototype.decide = function (battle, bi) {
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, it.type, true) });
         free = empties();
       } else if (it.kind === 'char') {
-        if (!free.length) continue;
         jc = joinCellFor(it.ch);
-        if (jc >= 0 || benchCount() >= B.bench.length || free.length >= 1) {
-          more = go({ t: 'place', h: h, c: jc >= 0 ? jc : battle.pickCell(bi, free, 'dao', false) });
+        // 2026-12-31：名字字不能打，平时先留在征兵栏等搭档。
+        // 能立刻成将就直接放到搭档旁边；否则只有在「栏满了」「马上要征兵、先把字挪到场上腾出栏位
+        // （征兵是按整栏补齐的，空 1 格和空 5 格同价，只补 1 张就亏大了）且场上已经有能打的单位」时才落地。
+        // 以前「有空地就落盘」会在开局一手全字时把格子占满、场上一个兵都没有，三波就输。
+        if (jc >= 0) {
+          more = go({ t: 'place', h: h, c: jc });
+          free = empties();
+        } else if (free.length && (benchCount() >= B.bench.length ||
+            (attackers() > 0 && B.gold >= B.summonCost() + cfg.summonReserve))) {
+          more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, 'dao', false) });
           free = empties();
         }
       }
@@ -552,6 +576,24 @@ AI.prototype.decide = function (battle, bi) {
     // 空着两个以上的格子、馒头也宽裕时，放一个农民（2026-12-21 农民暂不做，farmerOpen=false 关闭）
     if (more && rules.eco.farmerOpen && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
       go({ t: 'farmer', c: battle.pickCell(bi, free, 'dao', false) });
+    }
+  }
+
+  // 4.7 开局兜底（2026-12-31：搭档偏置降到 15% 后，一手全是名字字的情况变多）：
+  //   场上一个能打的都没有（0 兵 0 将），征兵栏里也没有兵——只剩名字字和铲子。
+  //   名字字不能打、也不能直接卖（撤兵只能撤场上的单位）：先挑一个放到最不挡路的空格，再把它卖掉换 2 馒头，
+  //   一个决策最多两条命令（放 + 卖）。凑够钱就能在步骤 5 重新征兵；不这么做的话没兵杀怪就没钱征兵，三波就输。
+  if (more && issued < cfg.maxCmds && attackers() === 0 && benchWhere(function (x) { return x.kind === 'troop'; }) < 0) {
+    var fr3 = empties(), bh3 = benchWhere(function (x) { return x.kind === 'char' || x.kind === 'shovel'; }), sC2 = -1, x4, u4;
+    if (bh3 >= 0 && fr3.length) more = go({ t: 'place', h: bh3, c: battle.pickCell(bi, fr3, 'dao', false) });
+    if (more) {
+      for (x4 = 0; x4 < n; x4++) {
+        u4 = B.cellUnit[x4];
+        if (!u4 || u4.cell !== x4 || !B.buildable(x4)) continue;
+        if (u4.kind === 'char') { if (!hasNewMate(u4.ch, -1)) { sC2 = x4; break; } }
+        else if (sC2 < 0) sC2 = x4;
+      }
+      if (sC2 >= 0) more = go({ t: 'sell', c: sC2 });
     }
   }
 
@@ -874,13 +916,14 @@ module.exports = {
   benchStart: 0,          // 开局征兵营空白待征兵（原版 frame-63：空营）
   autoPlace: 0,           // 开局棋盘空盘（原版 frame-63：6 个白格但无兵）
   // 征兵抽卡权重：小兵 / 名字字 / 铲子
-  // 2026-12-31 v0.6.75：按 85 号文档「一局自然成型 3~4 将、20~30 波」目标 + 用户裁决调整，
-  //   名字字 20%→45%、小兵 60%→40%、铲子 20%→15%（替代 2026-12-28 WD-169 的 60/20/20）。
-  //   原因：实测 WD-169 权重下电脑 26 局里 20 局 0 将，凑不齐字池；新权重下新档 16 局 3~4 将 8 局、≥3 将 10 局。
+  // 2026-12-31 v0.6.76：搭档偏置降到 20% 后，仍保持「兵 40 / 字 45 / 铲 15」（替代 2026-12-28 WD-169 的 60/20/20）：
+  //   字占 45% 才够自然凑成 2~4 个将（实测新档无技能一局平均 2 个将、带技能 4~5 个）；
+  //   退回 60/20/20 时 12 局里 8 局 0 将、平均只有 5.6 分钟。
   rollWeights: { troop: 40, char: 45, shovel: 15 },
-  // 搭档偏置：2026-12-28 WD-169 设为 0（完全随机），2026-12-31 调回 95（替代 WD-169）；
-  //   含义：抽到名字字时 95% 直接给「场上/栏里落单字」的搭档，5% 仍完全随机。不改字池（仍 12~15 将），只调发字节奏。
-  partnerBiasPct: 95,
+  // 搭档偏置：2026-12-28 WD-169 设为 0（完全随机），2026-12-31 上午曾调到 95，同日第二轮按用户裁决降到 20
+  //   （用户原话「搭档偏置不合理，最多改到 10%-20% 即可」）：只有 20% 的抽字会去配场上/栏里落单字的搭档，
+  //   另外 80% 完全随机。不改字池（仍 12~15 将），只影响发字节奏；武将成型变慢由 enemies.js 的波次曲线补偿。
+  partnerBiasPct: 20,
   // 农民：原版属于被动技能体系。2026-12-21 用户裁决"暂不做农民"：
   //   玩家可见入口（营帐的"农"按钮、AI 放农民、帮助文案）关闭，底层规则保留；
   //   第二版做被动技能体系时把 farmerOpen 置 true 即可恢复。
@@ -1072,29 +1115,32 @@ module.exports = {
     // 例如贼26→37帧(1.85秒)、卒34→28帧(1.4秒)、兵21→46帧(2.3秒)、其他20→48帧(2.4秒)。
     spawnSpacingMilli: 950,
     bossSpawnSpacingMilli: 1300,   // 守关将登场前与上一只普通兵留约 1.3 格，别和大字叠在一起
-    // 2026-12-31 v0.6.75（依据 docs/02-需求/85 号文档 + 三份实机录像）：目标「每局 20~30 波、平均约 10 分钟、最多 15 分钟、成型 3~4 将」。
-    // 撤销 T4（第 10 波起 +150%/波 会把对局压到 11~12 波），改成轻度后段成长：前 11 波每波 +8%（hpStepPct），
-    // 第 12 波起改用 hpRampPct=15%；波间等待 15 秒缩到 8 秒（160 帧）。
-    // 2026-12-31 模拟（新档 AI 对 AI，16 局，seed 1..16）：无技能均 9.2 分钟 / 最长 13.9 分钟 / 均 22.5 波；
-    // 镜像 3 被动技能（洛阳铲+金铲铲+升职令）均 10.2 分钟 / 最长 13.5 分钟 / 均 24.8 波。
-    waveGapTicks: 160,      // 上一波最后一只出完后到下一波开始：8 秒（配合数量约 18~20 秒一轮）
-    countBase: 4,
+    // 2026-12-31 第二次调参（用户裁决：搭档偏置最多 10%~20%，不能靠强制裁决分胜负，天劫裁决选 B「后段成长拉陡、自然分胜负」）：
+    //   偏置从 95% 降到 20% 后武将成型变慢、一局只剩 1~2 将，原曲线（前段 +8%、第 12 波起 +15%）下 20 局有 8 局不到 150 秒就输。
+    //   重定曲线：前期放缓给运气差的一方留时间（每波 +4%、每波兵数 4→3、每级血量系数 3→2、敌方升 1 级所需波数 4→6），
+    //   第 16 波起每波血量 +40% 收尾，让胜负在 21~28 波之间自然打出来（心被打光），不靠第 30 波裁决。
+    //   实测（新档 AI 对 AI，minLevel=2，seed 1 起）：无技能 20 局均 8.4 分钟 / 最长 13.1 / 均 21.9 波 / 裁决 0；
+    //   3 被动技能 16 局均 10.0 分钟 / 最长 11.9 / 均 24.7 波 / 裁决 0；
+    //   5 星 5 技能 16 局均 11.3 分钟 / 最长 13.2 / 均 27.3 波 / 裁决 0。52 局里 2 局不到 150 秒（96 秒、119 秒，都是运气一边倒）。
+    waveGapTicks: 180,      // 上一波最后一只出完后到下一波开始：9 秒（配合数量约 18~22 秒一轮）
+    countBase: 3,
     countStep: 1,
-    countStepWaves: 2,      // 每 2 波数量 +1：第1波4~5、第3波5~6、第5波6~7、第10波8~9、第15波11~12、封顶12
+    countStepWaves: 2,      // 每 2 波数量 +1：第1波3~4、第3波4~5、第5波5~6、第10波7~8、第15波10~11、第20波封顶12
     countCap: 12,
     countJitter: 1,
     levelBase: 2,           // 新存档的敌方波次最小等级（v0.6.26 起胜负会改存档 minLevel，范围 1..levelMax）
-    levelStepWaves: 4,
+    levelStepWaves: 6,      // 每 6 波才升 1 级（2026-12-31 由 4 改 6：前 12 波保持 2~3 级，弱阵容也能撑过中段）
     levelMax: 6,
     levelJitterPct: 35,
-    hpPerLevel: 3,          // 普通敌兵每级基础生命系数（原 ENEMIES.zei.hpPerLevel）
-    hpStepPct: 8,           // 前段每波生命复利增长 8%（2026-12-31 由 20% 下调，避免第 15 波前就滚雪球结束）
+    hpPerLevel: 2,          // 普通敌兵每级基础生命系数（2026-12-31 由 3 改 2，配合低偏置调低整体血量）
+    hpStepPct: 4,           // 前 15 波每波生命复利增长 4%（2026-12-31 由 8% 再下调）
     // 2026-12-30 T4 的后段破局成长（第 10 波起 +150%/波）已于 2026-12-31 撤销——太猛，对局 11~12 波就结束，
     // 13 波以后的技能节奏、15 波起守关将显示名字、30 波天劫裁决都看不到。
-    // 现在改成轻度版本：第 12 波起每波 +15%（hpRampPct），只负责把带技能的长局收在 15 分钟内。
+    // 2026-12-31 第二轮（用户选「天劫裁决 B」）：后段成长拉陡，但拐点从第 12 波挪到第 16 波、幅度改 +40%/波，
+    // 只负责在 21~28 波把强弱双方自然打穿；实测三场景 52 局没有一局走到第 30 波强制裁决。
     // 把 hpRampFromWave / hpRampPct 置 0 即关闭，全程沿用 hpStepPct。
-    hpRampFromWave: 12,
-    hpRampPct: 15,
+    hpRampFromWave: 16,
+    hpRampPct: 40,
     bossEvery: 5,
     knockGuardTicks: 160,   // 2026-12-28 WD-173：防连退 5→8 秒，敌人不能被推得走不动
     // 硬控（眩晕/冻结）：控制结束后的免疫期 + 波次抗性，第 30 波完全免疫
@@ -1264,7 +1310,7 @@ var homeLayout = require('./home-layout.js');
 var talents = require('./talents.js');
 var unlocks = require('./unlocks.js');   // 2026-12-29 WD-193~195：段位解锁与容量限制
 
-var CONFIG_VERSION = '0.6.75';   // 2026-12-31 节奏改造（85 号文档）：血量成长/波间隔/抽卡权重 + 15 分钟硬上限 + 电脑拼将解卡；只改数值和电脑策略
+var CONFIG_VERSION = '0.6.76';   // 2026-12-31 第二轮节奏调参：搭档偏置 95→20；血量前段 +4%/波、第 16 波起 +40%/波；每波兵数 4→3、每级血量 3→2、每 6 波升 1 级、波间隔 9 秒
 
 // 每种攻击方式一个编号，从 0 开始不重复（电脑算格子覆盖率时用它做缓存下标）
 var coverId = 0;

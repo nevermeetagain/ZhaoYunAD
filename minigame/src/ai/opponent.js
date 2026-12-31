@@ -8,7 +8,16 @@
 //   ② 场上两个能成将的散字没挨着，它不会挪过去拼；手里和场上能凑对的字，它先扔到空格里占着位置；
 //   ③ 同名多出来的字不会喂给已有武将升级（同字吃字），只会一直占着征兵栏。
 //   现在：先拼将（栏里配对 → 场上散字挪一起 → 把字补到场上搭档旁边 → 多余的字喂给已有武将升级），
-//   铲子到手就挖，名字字只在「放下去马上成将」或「栏满 / 空地宽裕」时才落地，真卡死了才卖一个最低级小兵腾格子。
+//   铲子到手就挖，名字字只在「放下去马上成将」或「栏满 / 有能打的兵且马上要征兵时腾栏」才落地，真卡死了才卖一个最低级小兵腾格子。
+// 2026-12-31 v0.6.76（用户裁决「搭档偏置不合理，最多改到 10%~20%」，名字字搭档偏置 95→20）：
+//   偏置一降，一手 5 个字全是凑不成的名字字成了常态，旧逻辑还有两个洞：
+//   ① 场上一个能打的单位都没有（attackers()===0）、栏里全字时，旧条件「空地宽裕就落地」会把字直接铺到场上占格，
+//      三波就被打死；现在只有「栏满 / 有能打的单位且马上要征兵」才把字铺场上；
+//   ② 一手全是字时没有兵可杀 → 拿不到击杀馒头 → 没钱征兵，死锁；新增第 4.7 步「开局兜底」：
+//      场上没兵可打、栏里也没小兵时，把栏里的字/铲子先铺到场上再卖掉一个（优先卖凑不成将的名字字）换钱征兵；
+//   ③ 场上散字配对时 `pairSpot` 改为在所有能并排的位置里选「两个字的覆盖格数之和最大」的那一对，
+//      不再取第一个能拼的位置（拼完更靠近敌人，打得更早）。
+//   电脑仍只走合法命令，不改规则、不改确定性。
 var Rng = require('../core/rng.js').Rng;
 
 var DUMMY = { emit: function () {} };
@@ -69,18 +78,35 @@ AI.prototype.decide = function (battle, bi) {
     for (x = 0; x < n; x++) if (B.cellUnit[x] && B.cellUnit[x].cell === x && pred(B.cellUnit[x])) return x;
     return -1;
   }
+  // 场上能打的单位数（小兵或武将）：名字字不能攻击，只算材料
+  function attackers() {
+    var k = 0, x, u;
+    for (x = 0; x < n; x++) {
+      u = B.cellUnit[x];
+      if (u && u.cell === x && (u.kind === 'troop' || u.kind === 'hero')) k++;
+    }
+    return k;
+  }
   function charAt(x) { var u = B.cellUnit[x]; return u && u.kind === 'char' ? u.ch : ''; }
   // 找一个能给两个字并排的位置。返回 {a: 放第一个字的格, b: 第二个字应该放的格}
+  // 2026-12-31：在能并排的空格里挑「两格加起来能打到路线最多」的那一对。
+  //   以前直接取第一个能并排的位置，开局可能把唯一的武将放到打不到敌人的角落里，三只怪漏过去就没了三颗心。
   function pairSpot(chA, chB) {
-    var free = empties(), k, cell, right, down;
+    var free = empties(), k, cell, right, down, best = null, bestScore = -1, sc;
     for (k = 0; k < free.length; k++) {
       cell = free[k];
       right = cell + 1;
       down = cell + cols;
-      if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) return { a: cell, b: right };
-      if (Math.floor(down / cols) < B.map.rows && B.buildable(down) && !B.cellUnit[down]) return { a: cell, b: down };
+      if (cell % cols < cols - 1 && B.buildable(right) && !B.cellUnit[right]) {
+        sc = battle.coverage(bi, cell, 'dao') + battle.coverage(bi, right, 'dao');
+        if (sc > bestScore) { bestScore = sc; best = { a: cell, b: right }; }
+      }
+      if (Math.floor(down / cols) < B.map.rows && B.buildable(down) && !B.cellUnit[down]) {
+        sc = battle.coverage(bi, cell, 'dao') + battle.coverage(bi, down, 'dao');
+        if (sc > bestScore) { bestScore = sc; best = { a: cell, b: down }; }
+      }
     }
-    return null;
+    return best;
   }
   // 把名字字 ch 放到哪个空格，能马上和旁边的散字拼成（还没成型的）两字武将；找不到返回 -1。
   // 两字名有顺序：ch 在前要挨在搭档左边或上边，ch 在后要挨在右边或下边（和 tryFormHero 的读法一致）。
@@ -305,10 +331,17 @@ AI.prototype.decide = function (battle, bi) {
         more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, it.type, true) });
         free = empties();
       } else if (it.kind === 'char') {
-        if (!free.length) continue;
         jc = joinCellFor(it.ch);
-        if (jc >= 0 || benchCount() >= B.bench.length || free.length >= 1) {
-          more = go({ t: 'place', h: h, c: jc >= 0 ? jc : battle.pickCell(bi, free, 'dao', false) });
+        // 2026-12-31：名字字不能打，平时先留在征兵栏等搭档。
+        // 能立刻成将就直接放到搭档旁边；否则只有在「栏满了」「马上要征兵、先把字挪到场上腾出栏位
+        // （征兵是按整栏补齐的，空 1 格和空 5 格同价，只补 1 张就亏大了）且场上已经有能打的单位」时才落地。
+        // 以前「有空地就落盘」会在开局一手全字时把格子占满、场上一个兵都没有，三波就输。
+        if (jc >= 0) {
+          more = go({ t: 'place', h: h, c: jc });
+          free = empties();
+        } else if (free.length && (benchCount() >= B.bench.length ||
+            (attackers() > 0 && B.gold >= B.summonCost() + cfg.summonReserve))) {
+          more = go({ t: 'place', h: h, c: battle.pickCell(bi, free, 'dao', false) });
           free = empties();
         }
       }
@@ -316,6 +349,24 @@ AI.prototype.decide = function (battle, bi) {
     // 空着两个以上的格子、馒头也宽裕时，放一个农民（2026-12-21 农民暂不做，farmerOpen=false 关闭）
     if (more && rules.eco.farmerOpen && free.length >= 3 && B.gold >= rules.eco.farmerCost + 20 && B.aiRng.int(100) < 35) {
       go({ t: 'farmer', c: battle.pickCell(bi, free, 'dao', false) });
+    }
+  }
+
+  // 4.7 开局兜底（2026-12-31：搭档偏置降到 15% 后，一手全是名字字的情况变多）：
+  //   场上一个能打的都没有（0 兵 0 将），征兵栏里也没有兵——只剩名字字和铲子。
+  //   名字字不能打、也不能直接卖（撤兵只能撤场上的单位）：先挑一个放到最不挡路的空格，再把它卖掉换 2 馒头，
+  //   一个决策最多两条命令（放 + 卖）。凑够钱就能在步骤 5 重新征兵；不这么做的话没兵杀怪就没钱征兵，三波就输。
+  if (more && issued < cfg.maxCmds && attackers() === 0 && benchWhere(function (x) { return x.kind === 'troop'; }) < 0) {
+    var fr3 = empties(), bh3 = benchWhere(function (x) { return x.kind === 'char' || x.kind === 'shovel'; }), sC2 = -1, x4, u4;
+    if (bh3 >= 0 && fr3.length) more = go({ t: 'place', h: bh3, c: battle.pickCell(bi, fr3, 'dao', false) });
+    if (more) {
+      for (x4 = 0; x4 < n; x4++) {
+        u4 = B.cellUnit[x4];
+        if (!u4 || u4.cell !== x4 || !B.buildable(x4)) continue;
+        if (u4.kind === 'char') { if (!hasNewMate(u4.ch, -1)) { sC2 = x4; break; } }
+        else if (sC2 < 0) sC2 = x4;
+      }
+      if (sC2 >= 0) more = go({ t: 'sell', c: sC2 });
     }
   }
 

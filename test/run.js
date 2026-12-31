@@ -947,10 +947,10 @@ test('农民定时产馒头', function () {
   assert.ok(B.gold > g, '农民应当产出馒头');
 });
 
-test('2026-12-31 抽卡权重 小兵40/名字字45/铲子15、搭档偏置95且不保证每次征兵出字（替代 WD-169）', function () {
+test('2026-12-31 抽卡权重 小兵40/名字字45/铲子15、搭档偏置20（用户裁决 10%~20%，替代 WD-169 与 95%）且不保证每次征兵出字', function () {
   var b = noWaves(plain(17)), B = b.boards[0], hits = 0, i, card, nChar = 0, nShovel = 0, nTroop = 0, N = 3000;
   assert.deepStrictEqual(cfg.eco.rollWeights, { troop: 40, char: 45, shovel: 15 }, '抽卡权重应为 40/45/15');
-  assert.strictEqual(cfg.eco.partnerBiasPct, 95, '搭档偏置 95%：抽到字时绝大多数直接给落单字的搭档');
+  assert.strictEqual(cfg.eco.partnerBiasPct, 20, '搭档偏置 20%（用户裁决上限 10%~20%）：只有 20% 的抽字给落单字的搭档');
   // 抽样 3000 张：三类比例应接近 40/45/15（允许统计波动）
   for (i = 0; i < N; i++) {
     card = B.rollCard();
@@ -961,7 +961,8 @@ test('2026-12-31 抽卡权重 小兵40/名字字45/铲子15、搭档偏置95且�
   assert.ok(nChar / N > 0.40 && nChar / N < 0.50, '名字字比例应约 45%，实测 ' + (nChar / N * 100).toFixed(1) + '%');
   assert.ok(nShovel / N > 0.11 && nShovel / N < 0.19, '铲子比例应约 15%，实测 ' + (nShovel / N * 100).toFixed(1) + '%');
   assert.ok(nTroop / N > 0.35 && nTroop / N < 0.45, '小兵比例应约 40%，实测 ' + (nTroop / N * 100).toFixed(1) + '%');
-  // 搭档偏置 95%：场上有一张「赵」，2000 次抽字里「云」被强拉成搭档（约 95%，远高于完全随机的 ~1/26）
+  // 搭档偏置 20%：场上有一张「赵」，2000 次抽字里「云」约 20% 被强拉 + 80% 靠随机（约 1/27），
+  //   总命中数应约 450 次，远低于 95% 偏置的约 1900 次（实测 448/2000）
   clearUnits(B);
   for (i = 0; i < 2000; i++) {
     clearUnits(B);
@@ -969,7 +970,7 @@ test('2026-12-31 抽卡权重 小兵40/名字字45/铲子15、搭档偏置95且�
     card = B.rollCharCard();
     if (card.ch === '云') hits++;
   }
-  assert.ok(hits > 1700, '偏置 95% 下「云」应大量出现（实测 ' + hits + '/2000）');
+  assert.ok(hits > 330 && hits < 580, '偏置 20% 下「云」应约 20%+随机（实测 ' + hits + '/2000）');
   // 不是每次征兵必出一个文字：多次整栏 5 张一起补，仍会出现“全无文字”的征兵结果
   var zeroChar = 0, withChar = 0, trial, j;
   for (trial = 0; trial < 200; trial++) {
@@ -1251,33 +1252,37 @@ test('最小等级：传给 Battle 后决定出怪起始等级，并夹在 1..le
   assert.strictEqual(new Battle(cfg, { seed: 33, mapId: cfg.MAP_ORDER[0], controllers: [null, null], minLevel: 99 }).minLevel, W.levelMax);
 });
 
-// 2026-12-31 v0.6.75：撤销 T4（第 10 波起 +150%），改成轻量后段成长——前 11 波每波 +8%，第 12 波起 +15%。
-test('对局节奏：每波血量 +8%，第 12 波起改用 hpRampPct 15%，关闭即回退', function () {
-  var W = cfg.enemies.WAVES, b = plain(24), h8, h9, h11, h12, h13, savedFrom, savedPct, savedStep;
-  assert.strictEqual(W.hpStepPct, 8, '前段每波血量 +8%');
-  assert.strictEqual(W.hpRampFromWave, 12, '第 12 波起进入后段成长');
-  assert.strictEqual(W.hpRampPct, 15, '第 12 波起每波血量 +15%');
-  h8 = b.enemyBaseHp(8, 5, 100);
-  h9 = b.enemyBaseHp(9, 5, 100);
-  h11 = b.enemyBaseHp(11, 5, 100);
-  h12 = b.enemyBaseHp(12, 5, 100);
-  h13 = b.enemyBaseHp(13, 5, 100);
-  assert.ok(h9 / h8 > 1.05 && h9 / h8 < 1.11, '第 9 波仍是 +8%，实际 ' + (h9 / h8).toFixed(3));
-  assert.ok(h11 / h9 > 1.14 && h11 / h9 < 1.19, '第 11 波之前仍是每波 +8%（两波约 1.166），实际 ' + (h11 / h9).toFixed(3));
-  assert.ok(h12 / h11 > 1.11 && h12 / h11 < 1.19, '第 12 波改用 +15%，实际 ' + (h12 / h11).toFixed(3));
-  assert.ok(h13 / h12 > 1.11 && h13 / h12 < 1.19, '第 13 波继续 +15%，实际 ' + (h13 / h12).toFixed(3));
+// 2026-12-31 v0.6.76（用户裁决：搭档偏置最多 20%、天劫裁决选 B「后段陡增、自然分胜负」）：
+// 前 15 波每波血量 +4%，第 16 波起改用 hpRampPct 40%（让心被打光、在 21~28 波自然结束）。
+test('对局节奏：每波血量 +4%，第 16 波起改用 hpRampPct 40%，关闭即回退', function () {
+  var W = cfg.enemies.WAVES, b = plain(24), h13, h14, h15, h16, h17, h18, savedFrom, savedPct, savedStep;
+  assert.strictEqual(W.hpStepPct, 4, '前段每波血量 +4%');
+  assert.strictEqual(W.hpRampFromWave, 16, '第 16 波起进入后段成长');
+  assert.strictEqual(W.hpRampPct, 40, '第 16 波起每波血量 +40%');
+  // 用 6 级「其他」精英（血量基数大，取整误差小）验倍率
+  h13 = b.enemyBaseHp(13, 6, 240);
+  h14 = b.enemyBaseHp(14, 6, 240);
+  h15 = b.enemyBaseHp(15, 6, 240);
+  h16 = b.enemyBaseHp(16, 6, 240);
+  h17 = b.enemyBaseHp(17, 6, 240);
+  h18 = b.enemyBaseHp(18, 6, 240);
+  assert.ok(h14 / h13 > 1.02 && h14 / h13 < 1.07, '第 14 波仍是 +4%，实际 ' + (h14 / h13).toFixed(3));
+  assert.ok(h15 / h14 > 1.02 && h15 / h14 < 1.07, '第 15 波仍是 +4%，实际 ' + (h15 / h14).toFixed(3));
+  assert.ok(h16 / h15 > 1.33 && h16 / h15 < 1.47, '第 16 波改用 +40%，实际 ' + (h16 / h15).toFixed(3));
+  assert.ok(h17 / h16 > 1.33 && h17 / h16 < 1.47, '第 17 波继续 +40%，实际 ' + (h17 / h16).toFixed(3));
+  assert.ok(h18 / h17 > 1.33 && h18 / h17 < 1.47, '第 18 波继续 +40%，实际 ' + (h18 / h17).toFixed(3));
   // 关掉后段成长就全程按 hpStepPct（缓存键必须认这两个值，不能读到旧倍率）
   savedFrom = W.hpRampFromWave; savedPct = W.hpRampPct; savedStep = W.hpStepPct;
   try {
     W.hpRampFromWave = 0; W.hpRampPct = 0;
-    h11 = b.enemyBaseHp(11, 5, 100);
-    h12 = b.enemyBaseHp(12, 5, 100);
-    assert.ok(h12 / h11 > 1.05 && h12 / h11 < 1.11, '关闭后回到 +8%，实际 ' + (h12 / h11).toFixed(3));
-    // 改 hpStepPct 也必须让缓存失效（旧缓存按 8% 算的不能复用）
+    h15 = b.enemyBaseHp(15, 6, 240);
+    h16 = b.enemyBaseHp(16, 6, 240);
+    assert.ok(h16 / h15 > 1.02 && h16 / h15 < 1.07, '关闭后回到 +4%，实际 ' + (h16 / h15).toFixed(3));
+    // 改 hpStepPct 也必须让缓存失效（旧缓存按 4% 算的不能复用）
     W.hpStepPct = 20;
-    h11 = b.enemyBaseHp(11, 5, 100);
-    h12 = b.enemyBaseHp(12, 5, 100);
-    assert.ok(h12 / h11 > 1.16 && h12 / h11 < 1.24, '改 hpStepPct 后应按新值重新算，实际 ' + (h12 / h11).toFixed(3));
+    h15 = b.enemyBaseHp(15, 6, 240);
+    h16 = b.enemyBaseHp(16, 6, 240);
+    assert.ok(h16 / h15 > 1.15 && h16 / h15 < 1.25, '改 hpStepPct 后应按新值重新算，实际 ' + (h16 / h15).toFixed(3));
   } finally {
     W.hpRampFromWave = savedFrom; W.hpRampPct = savedPct; W.hpStepPct = savedStep;
   }
@@ -1295,6 +1300,26 @@ test('整局 15 分钟硬上限：到 18000 帧还没分出胜负就按裁决规
   b2.tick = 1000;
   b2.step();
   assert.ok(!b2.ended, '没到 15 分钟不应被硬上限结束');
+});
+
+// 2026-12-31 v0.6.76：搭档偏置降到 20% 后，开局一手可能全是名字字（不能打、也不能直接卖），
+// 电脑以前会把字全扔到场上去挨打、又凑不够钱再征兵，三波就输。现在它会先把字落到场上再撤掉换钱重新征兵。
+test('电脑开局一手全是名字字：会卖字换钱重新征兵，不会空场等死', function () {
+  var b = noWaves(ais(88, 'julu')), B = b.boards[0], i, k, sold = false, summoned = false;
+  clearUnits(B);
+  B.gold = 10; B.summons = 1;   // 下一次征兵要 12 馒头（10 + 2×1），手上只有 10
+  B.bench = [char('刘'), char('马'), char('黄'), char('赵'), char('张')];
+  for (i = 0; i < 900 && !summoned; i++) {
+    b.step();
+    for (k = 0; k < b.events.length; k++) {
+      if (b.events[k].b !== 0) continue;
+      if (b.events[k].t === 'sell') sold = true;
+      if (b.events[k].t === 'summon') summoned = true;
+    }
+    b.events.length = 0;
+  }
+  assert.ok(sold, '场上没有能打的单位时，电脑应撤掉名字字换钱');
+  assert.ok(summoned, '凑够钱后电脑应重新征兵');
 });
 
 test('武器决定武将攻击力和射程，品质加攻', function () {
@@ -2479,11 +2504,12 @@ test('2026-12-28 敌方阵容配置：12 图 × 3 将 36 名不重名、不撞�
 test('2026-12-27 波次兵种配比逐波递增 + 地图血量系数 + 守关将顺序每 5 波循环', function () {
   var b = noWaves(plain(71, 'julu')), B = b.boards[0], i, k, e, cnt, w, allowed, otherCharSeen, zero;
   B.wave = 1;
-  assert.strictEqual(b.enemyBaseHp(1, 2, 100), 6, '第 1 波 2 级基准血量 6');
-  assert.strictEqual(b.enemyBaseHp(1, 2, 240), 14, '其他精英 ×2.40 取整=14');
+  assert.strictEqual(b.enemyBaseHp(1, 2, 100), 4, '第 1 波 2 级基准血量 4（每级系数 2）');
+  assert.strictEqual(b.enemyBaseHp(1, 2, 240), 9, '其他精英 ×2.40 取整=9');
   var bj = noWaves(plain(71, 'jiange')), Bj = bj.boards[0];
   Bj.wave = 1;
-  assert.strictEqual(bj.enemyBaseHp(1, 2, 100), 7, 'Ⅳ 档地图血量 ×1.24：floor(6×1.24)=7');
+  assert.strictEqual(b.enemyBaseHp(1, 3, 100), 6, '巨鹿 Ⅰ 档 3 级基准血量 6');
+  assert.strictEqual(bj.enemyBaseHp(1, 3, 100), 7, 'Ⅳ 档地图血量 ×1.24：floor(6×1.24)=7');
   // 2026-12-28（WD-170）：同一波内 60 次抽取必须是同一个兵种；重新开波（清空 waveType）再抽 400 次，配比 0 绝不出现、>0 都出现
   [1, 3, 6, 9, 12, 15, 18].forEach(function (wv) {
     B.wave = wv; B.waveType = '';
@@ -2526,15 +2552,17 @@ test('2026-12-27 波次兵种配比逐波递增 + 地图血量系数 + 守关将
 test('2026-12-28 每波只出一种兵种（井然有序）+ 出怪间隔/数量按 20261228 实机视频校准（WD-170/WD-171）', function () {
   var W = cfg.enemies.WAVES, b = noWaves(plain(74, 'julu')), B = b.boards[0], i, e, types = {};
   assert.strictEqual(W.spawnGapBase, 32); assert.strictEqual(W.spawnGapStep, 1); assert.strictEqual(W.spawnGapMin, 8);
-  assert.strictEqual(W.waveGapTicks, 160, '波与波间隔应为 8 秒（2026-12-31 由 15 秒缩短，加快对局节奏）');
+  assert.strictEqual(W.waveGapTicks, 180, '波与波间隔应为 9 秒（2026-12-31 第二轮调参：8→9 秒，配合每波兵数 4→3）');
   assert.strictEqual(W.countCap, 12, '每波上限应为 12 只');
-  assert.strictEqual(W.countBase, 4); assert.strictEqual(W.countStepWaves, 2);
-  // 真实走一次开波：第 10 波（旧 12~14 只、22 帧）→ 现在 8~9 只、间隔 22 帧
+  assert.strictEqual(W.countBase, 3); assert.strictEqual(W.countStepWaves, 2);
+  assert.strictEqual(W.hpPerLevel, 2, '每级生命系数 2（2026-12-31 由 3 下调）');
+  assert.strictEqual(W.levelStepWaves, 6, '每 6 波升 1 级（2026-12-31 由 4 改 6）');
+  // 真实走一次开波：第 10 波 7~8 只、间隔 22 帧
   B.wave = 9; B.nextWaveTick = b.tick; B.spawnLeft = 0; B.bossLeft = 0;
   b.step();
   assert.strictEqual(B.wave, 10);
   assert.ok(B.waveType === 'zei' || B.waveType === 'zu' || B.waveType === 'bing' || B.waveType === 'other', '开波应定下一个本波兵种');
-  assert.ok(B.spawnLeft >= 7 && B.spawnLeft <= 8, '第 10 波共 8~9 只（已出 1 只后剩 ' + B.spawnLeft + '）');
+  assert.ok(B.spawnLeft >= 6 && B.spawnLeft <= 7, '第 10 波共 7~8 只（已出 1 只后剩 ' + B.spawnLeft + '）');
   for (i = 0; i < 40; i++) { e = b.rollEnemy(B, false); types[e.type] = true; }
   assert.strictEqual(Object.keys(types).length, 1, '整波 40 次抽取只能出现 1 种兵种');
   assert.ok(types[B.waveType], '抽到的兵种应等于开波定下的 B.waveType');
@@ -2542,15 +2570,15 @@ test('2026-12-28 每波只出一种兵种（井然有序）+ 出怪间隔/数量
   var spd10 = cfg.enemies.ENEMY_TYPES[B.waveType].speed;
   var expGap10 = Math.max(8, 32 - 10, Math.ceil(cfg.enemies.WAVES.spawnSpacingMilli / spd10));
   assert.strictEqual(B.spawnTick - b.tick, expGap10, '第 10 波同波间隔应保证队列间距');
-  // 上一波最后一只出完后的等待：nextWaveTick 与当前 tick 相差 160 帧（8 秒）
+  // 上一波最后一只出完后的等待：nextWaveTick 与当前 tick 相差 180 帧（9 秒）
   B.spawnLeft = 1; B.bossLeft = 0; B.spawnTick = b.tick; B.nextWaveTick = b.tick + 9999;
   b.step();
-  assert.strictEqual(B.nextWaveTick - b.tick, 160, '波间等待应为 8 秒');
-  // 每波数量曲线（20261228 视频第1~6波每波约4~7只）：第1波4~5、第5波6~7、第10波8~9、第15波11~12
-  B.wave = 1; for (i = 0; i < 30; i++) { var n1 = b.waveSize(B); assert.ok(n1 >= 4 && n1 <= 5, '第 1 波应为 4~5 只（实际 ' + n1 + '）'); }
-  B.wave = 5; for (i = 0; i < 30; i++) { var n5 = b.waveSize(B); assert.ok(n5 >= 6 && n5 <= 7, '第 5 波应为 6~7 只（实际 ' + n5 + '）'); }
-  B.wave = 10; for (i = 0; i < 30; i++) { var n10 = b.waveSize(B); assert.ok(n10 >= 8 && n10 <= 9, '第 10 波应为 8~9 只（实际 ' + n10 + '）'); }
-  B.wave = 15; for (i = 0; i < 30; i++) { var n15 = b.waveSize(B); assert.ok(n15 >= 11 && n15 <= 12, '第 15 波应为 11~12 只（实际 ' + n15 + '）'); }
+  assert.strictEqual(B.nextWaveTick - b.tick, 180, '波间等待应为 9 秒');
+  // 每波数量曲线（2026-12-31 第二轮：countBase 4→3）：第1波3~4、第5波5~6、第10波7~8、第15波10~11
+  B.wave = 1; for (i = 0; i < 30; i++) { var n1 = b.waveSize(B); assert.ok(n1 >= 3 && n1 <= 4, '第 1 波应为 3~4 只（实际 ' + n1 + '）'); }
+  B.wave = 5; for (i = 0; i < 30; i++) { var n5 = b.waveSize(B); assert.ok(n5 >= 5 && n5 <= 6, '第 5 波应为 5~6 只（实际 ' + n5 + '）'); }
+  B.wave = 10; for (i = 0; i < 30; i++) { var n10 = b.waveSize(B); assert.ok(n10 >= 7 && n10 <= 8, '第 10 波应为 7~8 只（实际 ' + n10 + '）'); }
+  B.wave = 15; for (i = 0; i < 30; i++) { var n15 = b.waveSize(B); assert.ok(n15 >= 10 && n15 <= 11, '第 15 波应为 10~11 只（实际 ' + n15 + '）'); }
   B.wave = 20; assert.strictEqual(b.waveSize(B), 12, '封顶 12 只');
 });
 test('2026-12-28 敌方小兵受击摇晃（WD-171）：命中写入 6 帧倒计时、逐帧衰减；Boss 不摇晃；守关将名字从第 15 波起显示', function () {
